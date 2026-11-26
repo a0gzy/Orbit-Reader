@@ -7,6 +7,7 @@ pub mod dropbox;
 pub mod http;
 pub mod moon;
 pub mod progress;
+pub mod shelf;
 pub mod statistics;
 
 pub use progress::{Progress, Snapshot};

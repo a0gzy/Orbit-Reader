@@ -1,0 +1,15 @@
+package dev.orbit.reader
+
+import android.app.Application
+import dev.orbit.reader.core.OrbitLibrary
+import dev.orbit.reader.data.Settings
+import java.io.File
+
+class OrbitApp : Application() {
+    /** The library of this device; a failure to open it is shown, not hidden. */
+    val library: Result<OrbitLibrary> by lazy {
+        runCatching { OrbitLibrary.open(File(filesDir, "library").absolutePath) }
+    }
+
+    val settings: Settings by lazy { Settings(this) }
+}

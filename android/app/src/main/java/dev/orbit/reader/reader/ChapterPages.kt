@@ -1,0 +1,346 @@
+package dev.orbit.reader.reader
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.style.RelativeSizeSpan
+import android.text.style.ReplacementSpan
+import android.util.LruCache
+import dev.orbit.reader.core.ChapterContent
+import dev.orbit.reader.core.ImageRef
+import java.util.Locale
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Everything that changes where lines and pages break. */
+data class PageStyle(
+    val pageWidth: Int,
+    val pageHeight: Int,
+    val textSize: Float,
+    val lineSpacing: Float,
+    val justify: Boolean,
+    val density: Float,
+)
+
+/** Decoded illustrations, shared by all pages and limited by memory. */
+object Pictures {
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 6).coerceAtMost(96L * 1024 * 1024).toInt()
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    /** Size of the image in its own pixels, or null when it cannot be read. */
+    fun size(path: String): Pair<Int, Int>? {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, options)
+        return if (options.outWidth > 0 && options.outHeight > 0) {
+            options.outWidth to options.outHeight
+        } else {
+            null
+        }
+    }
+
+    /** The image scaled down to about the size it is shown at. */
+    fun load(path: String, width: Int, height: Int): Bitmap? {
+        val key = "$path@$width"
+        cache.get(key)?.let { return it }
+        val (nativeWidth, nativeHeight) = size(path) ?: return null
+        var sample = 1
+        while (nativeWidth / (sample * 2) >= width && nativeHeight / (sample * 2) >= height) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = try {
+            BitmapFactory.decodeFile(path, options)
+        } catch (_: OutOfMemoryError) {
+            null
+        } ?: return null
+        cache.put(key, bitmap)
+        return bitmap
+    }
+}
+
+/**
+ * An illustration inside the text. It replaces the U+FFFC character the core
+ * puts at its place and makes its line as tall as the picture.
+ */
+private class PictureSpan(
+    private val image: ImageRef,
+    private val pageWidth: Int,
+    maxHeight: Int,
+    density: Float,
+) : ReplacementSpan() {
+    private val width: Int
+    private val height: Int
+    private val readable: Boolean
+
+    init {
+        val native = Pictures.size(image.path)
+        readable = native != null
+        if (native == null) {
+            width = pageWidth
+            height = (56 * density).roundToInt().coerceAtMost(maxHeight)
+        } else {
+            // A real illustration fills the page; small ornaments keep their
+            // natural size on a screen of this density.
+            val fit = min(pageWidth.toFloat() / native.first, maxHeight.toFloat() / native.second)
+            val large = native.first * density >= pageWidth * 0.4f
+            val scale = if (large) fit else min(density, fit)
+            width = (native.first * scale).roundToInt().coerceAtLeast(1)
+            height = (native.second * scale).roundToInt().coerceAtLeast(1)
+        }
+    }
+
+    override fun getSize(
+        paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?
+    ): Int {
+        if (fm != null) {
+            fm.ascent = -height
+            fm.top = -height
+            fm.descent = 0
+            fm.bottom = 0
+        }
+        return width
+    }
+
+    override fun draw(
+        canvas: Canvas, text: CharSequence?, start: Int, end: Int,
+        x: Float, top: Int, y: Int, bottom: Int, paint: Paint
+    ) {
+        // Pictures stand alone on their line in the extracted text: centre them.
+        val left = if (x <= 1f) (pageWidth - width) / 2f else x
+        val box = RectF(left, (y - height).toFloat(), left + width, y.toFloat())
+        val bitmap = if (readable) Pictures.load(image.path, width, height) else null
+        if (bitmap != null) {
+            val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+            canvas.drawBitmap(bitmap, null, box, smooth)
+        } else {
+            val note = Paint(paint).apply {
+                textSize = paint.textSize * 0.7f
+                textAlign = Paint.Align.CENTER
+                alpha = 150
+            }
+            canvas.drawText(
+                image.alt.ifBlank { "Иллюстрация недоступна" },
+                box.centerX(), box.centerY() - (note.ascent() + note.descent()) / 2, note
+            )
+        }
+    }
+}
+
+/**
+ * One chapter laid out for a page size and cut into pages. A page is a run of
+ * whole lines; its position is the offset of its first character, the same
+ * unit the Windows app saves.
+ */
+class ChapterPages private constructor(
+    val index: Int,
+    val content: ChapterContent,
+    val style: PageStyle,
+    private val layout: StaticLayout,
+    private val map: TextMap,
+    /** First line of every page, ascending; the first page starts at line 0. */
+    private val breaks: IntArray,
+    /**
+     * Index of the page that must stay a left page of a two-page spread, or
+     * -1 when the chapter is paged from its start.
+     */
+    val anchorPage: Int,
+) {
+    val pageCount: Int get() = breaks.size
+
+    /** Offset of the first character of a page, in characters of the chapter. */
+    fun pageStart(page: Int): Int =
+        map.toChars(layout.getLineStart(breaks[page.coerceIn(0, pageCount - 1)]))
+
+    /**
+     * The position to save for a page. A page that had to start in the middle
+     * of a hyphenated word is saved at the start of that word, so another
+     * device never opens on half a word.
+     */
+    fun savedStart(page: Int): Int {
+        var at = layout.getLineStart(breaks[page.coerceIn(0, pageCount - 1)])
+        var steps = 0
+        while (map.insideWord(at) && steps < 48) {
+            at--
+            steps++
+        }
+        return map.toChars(at)
+    }
+
+    /** Offset just past the last character of a page. */
+    fun pageEnd(page: Int): Int =
+        if (page + 1 < pageCount) pageStart(page + 1) else map.chars
+
+    /** The page that shows the character at `offset`. */
+    fun pageAt(offset: Int): Int {
+        val line = layout.getLineForOffset(map.toDisplay(offset))
+        var page = breaks.binarySearch(line)
+        if (page < 0) page = -page - 2
+        return page.coerceIn(0, pageCount - 1)
+    }
+
+    /** Text of a page as the core has it, without the added hyphens. */
+    fun pageText(page: Int): String {
+        val text = content.text
+        val from = text.offsetByCodePoints(0, pageStart(page).coerceIn(0, map.chars))
+        val to = text.offsetByCodePoints(0, pageEnd(page).coerceIn(0, map.chars))
+        return text.substring(from, to.coerceAtLeast(from))
+    }
+
+    fun draw(canvas: Canvas, page: Int, color: Int) {
+        if (page !in 0 until pageCount) return
+        val first = breaks[page]
+        var last = (if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount) - 1
+        while (last > first && blank(layout, last)) last--
+        val top = layout.getLineTop(first)
+        val bottom = layout.getLineBottom(last)
+        layout.paint.color = color
+        canvas.save()
+        canvas.clipRect(0f, 0f, style.pageWidth.toFloat(), (bottom - top).toFloat())
+        canvas.translate(0f, -top.toFloat())
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    companion object {
+        private fun blank(layout: Layout, line: Int): Boolean =
+            layout.text.subSequence(layout.getLineStart(line), layout.getLineEnd(line)).isBlank()
+
+        /** Length of the chapter heading when the text opens with it. */
+        private fun headingLength(content: ChapterContent): Int {
+            val line = content.text.indexOf('\n').let { if (it < 0) content.text.length else it }
+            val title = content.title.trim()
+            return if (line in 1..200 && content.text.substring(0, line) == title) line else 0
+        }
+
+        /**
+         * Lays the chapter out. With `anchor` (an offset in characters) the
+         * page breaks are placed so that one page starts exactly at the line
+         * holding that offset: a position from another device or a bookmark
+         * then opens at the top of the screen, not in the middle of a page.
+         */
+        fun build(index: Int, content: ChapterContent, style: PageStyle, anchor: Int?): ChapterPages {
+            val map = TextMap(content.text, style.justify)
+            val text = SpannableString(map.display)
+            val heading = headingLength(content)
+            if (heading > 0) {
+                text.setSpan(
+                    RelativeSizeSpan(1.3f), 0, map.toDisplay(content.text.codePointCount(0, heading)),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            // A picture line must fit on one page together with its spacing.
+            val pictureHeight = (style.pageHeight / style.lineSpacing).toInt() - 2
+            for (image in content.images) {
+                val at = map.toDisplay(image.offset.toInt())
+                if (at < text.length && text[at] == '￼') {
+                    text.setSpan(
+                        PictureSpan(image, style.pageWidth, pictureHeight, style.density),
+                        at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                textSize = style.textSize
+                typeface = Typeface.SERIF
+                // Hyphenation rules follow the language of the text.
+                textLocale = if (content.text.take(400).any { it in 'Ѐ'..'ӿ' }) {
+                    Locale.forLanguageTag("ru")
+                } else {
+                    Locale.getDefault()
+                }
+            }
+            val layout = StaticLayout.Builder
+                .obtain(text, 0, text.length, paint, style.pageWidth)
+                .setLineSpacing(0f, style.lineSpacing)
+                .setIncludePad(false)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                .setHyphenationFrequency(
+                    if (style.justify) Layout.HYPHENATION_FREQUENCY_NORMAL
+                    else Layout.HYPHENATION_FREQUENCY_NONE
+                )
+                .setJustificationMode(
+                    if (style.justify) Layout.JUSTIFICATION_MODE_INTER_WORD
+                    else Layout.JUSTIFICATION_MODE_NONE
+                )
+                .build()
+
+            val canonical = forward(layout, map, 0, style.pageHeight)
+            if (anchor == null || anchor <= 0) {
+                return ChapterPages(index, content, style, layout, map, canonical.toIntArray(), -1)
+            }
+            var line = layout.getLineForOffset(map.toDisplay(anchor))
+            while (line < layout.lineCount - 1 && blank(layout, line)) line++
+            val known = canonical.binarySearch(line)
+            if (known >= 0) {
+                // The anchor already is a page start of the natural paging.
+                return ChapterPages(index, content, style, layout, map, canonical.toIntArray(), known)
+            }
+            val before = backward(layout, map, line, style.pageHeight)
+            val breaks = before + forward(layout, map, line, style.pageHeight)
+            return ChapterPages(index, content, style, layout, map, breaks.toIntArray(), before.size)
+        }
+
+        /** Page starts from `from` to the end of the chapter. */
+        private fun forward(layout: Layout, map: TextMap, from: Int, height: Int): List<Int> {
+            val starts = ArrayList<Int>()
+            val count = layout.lineCount
+            var line = from
+            while (line < count) {
+                starts.add(line)
+                val top = layout.getLineTop(line)
+                var end = line
+                while (end + 1 < count && layout.getLineBottom(end + 1) - top <= height) end++
+                // A word is not split between two pages when a line or two can
+                // be moved to the next page instead.
+                var moved = 0
+                while (moved < 2 && end > line && end + 1 < count &&
+                    map.insideWord(layout.getLineStart(end + 1))
+                ) {
+                    end--
+                    moved++
+                }
+                line = end + 1
+                // The empty line between paragraphs belongs to the page that
+                // ends there, so no page starts with an empty row.
+                while (line < count && blank(layout, line)) line++
+            }
+            if (starts.isEmpty()) starts.add(0)
+            return starts
+        }
+
+        /** Page starts covering the lines before `before`, filled from the end. */
+        private fun backward(layout: Layout, map: TextMap, before: Int, height: Int): List<Int> {
+            val starts = ArrayList<Int>()
+            var end = before - 1
+            while (end >= 0 && blank(layout, end)) end--
+            while (end >= 0) {
+                val bottom = layout.getLineBottom(end)
+                var start = end
+                while (start > 0 && bottom - layout.getLineTop(start - 1) <= height) start--
+                while (start < end && blank(layout, start)) start++
+                var moved = 0
+                while (moved < 2 && start < end && map.insideWord(layout.getLineStart(start))) {
+                    start++
+                    moved++
+                }
+                starts.add(start)
+                end = start - 1
+                while (end >= 0 && blank(layout, end)) end--
+            }
+            starts.reverse()
+            if (starts.isNotEmpty()) starts[0] = 0
+            return starts
+        }
+    }
+}

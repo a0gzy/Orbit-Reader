@@ -1,140 +1,184 @@
 package dev.orbit.reader
 
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.orbit.reader.core.BookSummary
-import dev.orbit.reader.core.parseBook
-import dev.orbit.reader.core.parserVersion
-import dev.orbit.reader.core.sampleBook
+import dev.orbit.reader.core.BookCard
+import dev.orbit.reader.core.OrbitLibrary
+import dev.orbit.reader.data.Settings
+import dev.orbit.reader.library.LibraryScreen
+import dev.orbit.reader.reader.ReaderScreen
 import dev.orbit.reader.ui.OrbitTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MainActivity : ComponentActivity() {
+    /**
+     * Set by the reader while a book is open: receives +1 for volume down and
+     * -1 for volume up and tells whether it used the key.
+     */
+    var volumeKeys: ((Int) -> Boolean)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val app = application as OrbitApp
         setContent {
-            OrbitTheme {
-                CoreCheckScreen()
+            OrbitTheme(app.settings.theme) {
+                val library = app.library
+                library.fold(
+                    onSuccess = { Orbit(it, app.settings) },
+                    onFailure = { Broken(it.message ?: it.toString()) },
+                )
             }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val direction = when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> +1
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_PAGE_UP -> -1
+            else -> 0
+        }
+        val handler = volumeKeys
+        if (direction != 0 && handler != null) {
+            // The key release is swallowed too, or the system shows its volume panel.
+            if (event.action != KeyEvent.ACTION_DOWN) return true
+            if (handler(direction)) return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+}
+
+@Composable
+private fun Broken(message: String) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Библиотека не открылась.\n$message", style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
 
-private sealed interface Parsed {
-    data object Working : Parsed
-    data class Done(val book: BookSummary, val parser: UInt) : Parsed
-    data class Failed(val message: String) : Parsed
-}
-
-/** Stage 2 check: the sample book is parsed by the Rust core and listed here. */
 @Composable
-private fun CoreCheckScreen() {
-    val state by produceState<Parsed>(Parsed.Working) {
-        value = withContext(Dispatchers.Default) {
+private fun Orbit(library: OrbitLibrary, settings: Settings) {
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var books by remember { mutableStateOf<List<BookCard>>(emptyList()) }
+    var lastBook by remember { mutableStateOf<String?>(null) }
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    suspend fun refresh() {
+        val (list, last) = withContext(Dispatchers.IO) { library.books() to library.lastBook() }
+        books = list
+        lastBook = last
+    }
+
+    suspend fun add(files: List<Pair<String, () -> ByteArray>>) {
+        if (files.isEmpty()) return
+        busy = true
+        val problems = ArrayList<String>()
+        var added = 0
+        for ((name, read) in files) {
             try {
-                Parsed.Done(parseBook("sample.epub", sampleBook()), parserVersion())
-            } catch (error: Throwable) {
-                Parsed.Failed(error.message ?: error.toString())
+                withContext(Dispatchers.IO) { library.addBook(name, read()) }
+                added++
+            } catch (failure: Exception) {
+                problems += "$name: ${failure.message ?: failure}"
             }
         }
-    }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-    ) {
-        Text(
-            "ORBIT",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.height(8.dp))
-        when (val parsed = state) {
-            Parsed.Working -> Text("Разбираем книгу…", style = MaterialTheme.typography.bodyLarge)
-            is Parsed.Failed -> Text(
-                "Ядро не ответило: ${parsed.message}",
-                color = MaterialTheme.colorScheme.error
-            )
-            is Parsed.Done -> BookOutline(parsed.book, parsed.parser)
+        refresh()
+        busy = false
+        status = when {
+            problems.isNotEmpty() -> "Не удалось добавить: ${problems.joinToString("; ")}"
+            added == 1 -> "Книга добавлена"
+            else -> "Добавлено книг: $added"
         }
+    }
+
+    LaunchedEffect(library) {
+        refresh()
+        // Books copied over USB into the app's "import" folder are picked up
+        // at start; a convenient way to load many files at once.
+        val folder = context.getExternalFilesDir("import")
+        val waiting = withContext(Dispatchers.IO) {
+            folder?.listFiles { file -> file.isFile && supported(file.name) }?.toList().orEmpty()
+        }
+        add(waiting.map { file -> file.name to { file.readBytes() } })
+        withContext(Dispatchers.IO) { waiting.forEach(File::delete) }
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        scope.launch {
+            add(uris.map { uri ->
+                displayName(context, uri) to {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("файл не читается")
+                }
+            })
+        }
+    }
+
+    val reading = open
+    if (reading != null) {
+        ReaderScreen(library, settings, reading) {
+            open = null
+            scope.launch { refresh() }
+        }
+    } else {
+        LibraryScreen(
+            books = books,
+            lastBook = lastBook,
+            status = status,
+            busy = busy,
+            onOpen = { open = it },
+            onAdd = { picker.launch(arrayOf("*/*")) },
+        )
     }
 }
 
-@Composable
-private fun BookOutline(book: BookSummary, parser: UInt) {
-    Text(book.title, style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Serif)
-    Text(
-        "${book.author} · ${book.format}",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Spacer(Modifier.height(4.dp))
-    Text(
-        "Разбор текста v$parser · ${book.textRevision.takeLast(12)}",
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Spacer(Modifier.height(16.dp))
-    Text("Главы", style = MaterialTheme.typography.titleMedium)
-    Spacer(Modifier.height(4.dp))
-    LazyColumn(Modifier.fillMaxSize()) {
-        itemsIndexed(book.chapters) { index, chapter ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "${index + 1}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    chapter.title,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontFamily = FontFamily.Serif,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    "${chapter.length} зн.",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
-    }
+private fun supported(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase() in setOf("epub", "fb2", "txt", "md")
+
+private fun displayName(context: Context, uri: Uri): String {
+    val found = context.contentResolver
+        .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    return found ?: uri.lastPathSegment?.substringAfterLast('/') ?: "book"
 }

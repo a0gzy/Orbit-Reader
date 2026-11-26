@@ -12,7 +12,7 @@ pub struct Chapter {
     #[serde(default)]
     pub anchors: std::collections::BTreeMap<String, usize>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TocEntry {
     pub title: String,
     pub chapter: usize,

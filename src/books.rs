@@ -789,3 +789,106 @@ pub fn relocate(old: &str, offset: usize, new: &str) -> usize {
     }
     at
 }
+
+#[cfg(test)]
+pub(crate) mod golden {
+    //! Fixed books whose extracted text must never change: reading positions
+    //! and bookmarks on every device are offsets into exactly this text.
+    use super::*;
+    use std::io::Write;
+
+    pub fn epub() -> Vec<u8> {
+        let files: [(&str, String); 9] = [
+            ("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"OPS/book.opf\"/></rootfiles></container>".into()),
+            ("OPS/book.opf", "<package><metadata><title>Golden EPUB</title><creator>Orbit Tests</creator><description>&lt;p&gt;A fixed &lt;b&gt;book&lt;/b&gt;.&lt;/p&gt;</description></metadata><manifest><item id=\"intro\" href=\"text/intro.xhtml\"/><item id=\"empty\" href=\"text/empty.xhtml\"/><item id=\"one\" href=\"text/one.xhtml\"/><item id=\"two\" href=\"text/two%20b.xhtml\"/><item id=\"bad\" href=\"text/bad.xhtml\"/><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"pic\" href=\"img/pic.png\"/></manifest><spine><itemref idref=\"intro\"/><itemref idref=\"empty\"/><itemref idref=\"one\"/><itemref idref=\"two\"/><itemref idref=\"bad\"/></spine></package>".into()),
+            ("OPS/toc.ncx", "<ncx><navMap><navPoint><navLabel><text>Вступление</text></navLabel><content src=\"text/intro.xhtml\"/></navPoint><navPoint><navLabel><text>Глава первая</text></navLabel><content src=\"text/one.xhtml\"/><navPoint><navLabel><text>Письмо</text></navLabel><content src=\"text/one.xhtml#letter\"/></navPoint></navPoint><navPoint><navLabel><text>Глава  вторая</text></navLabel><content src=\"text/two%20b.xhtml\"/></navPoint></navMap></ncx>".into()),
+            ("OPS/text/intro.xhtml", "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n<html><head><title>Skipped</title><style>p { margin: 0 }</style></head><body>\n  <div class=\"t\"><p>Вступление&nbsp;&mdash; короткое.</p>\n  <p>Мягкий пере\u{ad}нос, &laquo;кавычки&raquo; и&hellip; &amp; амперсанд.</p></div>\n</body></html>".into()),
+            ("OPS/text/empty.xhtml", "<html><body>  \n <p> </p></body></html>".into()),
+            ("OPS/text/one.xhtml", format!("<html><body>\n<h1 id=\"top\">Глава первая</h1>\n<p>Первый   абзац\n\tс  разрывами.<br/>После переноса строки.</p>\n<img src=\"../img/pic.png\" alt=\"Картинка\"/>\n<p>{}</p>\n<blockquote id=\"letter\"><p>Дорогой друг!</p><p>Пишу тебе \u{1f600} издалека.</p></blockquote>\n<ul><li>раз</li><li>два</li></ul>\n<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>\n<hr/>\n<pre>  код\n  ещё</pre>\n<p>Нет картинки: <img src=\"missing.png\" alt=\"[нет]\"/> и <img src=\"gone.png\"/>.</p>\n<h2>Раздел</h2><p>Конец главы.</p>\n</body></html>", "Слово за словом идёт строка. ".repeat(30)),
+            ),
+            ("OPS/text/two b.xhtml", "<html><body><section><h3>Глава вторая</h3><div>Текст в блоке<div>вложенный</div>хвост</div><dl><dt>Термин</dt><dd>Описание</dd></dl><figure><figcaption>Подпись</figcaption></figure><p><span>Встроенный</span> <em>курсив</em><script>var x = 1;</script>.</p></section></body></html>".into()),
+            ("OPS/text/bad.xhtml", "<html><body><p>Незакрытый <b>тег<p>Вторая строка &amp; всё &unknown; &nbsp;конец</body></html>".into()),
+            ("OPS/img/pic.png", "not really a png".into()),
+        ];
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, text) in files {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    pub fn fb2() -> Vec<u8> {
+        r##"<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>Golden FB2</book-title><author><first-name>Орбит</first-name><last-name>Тестов</last-name></author><annotation><p>Короткая   аннотация.</p></annotation><coverpage><image l:href="#cover.png"/></coverpage></title-info></description>
+<body>
+<title><p>Золотая книга</p></title>
+<epigraph><p>Эпиграф книги.</p><text-author>Автор эпиграфа</text-author></epigraph>
+<section><title><p>Часть первая</p></title>
+<p>Вводный абзац   части.</p>
+<section><title><p>Глава 1</p><p>Начало</p></title>
+<p>Первый абзац главы.</p><empty-line/><p>После пустой строки &#8212; тире.</p>
+<subtitle>* * *</subtitle>
+<poem><title><p>Стих</p></title><stanza><v>Строка один,</v><v>строка два.</v></stanza><stanza><v>Вторая строфа.</v></stanza><text-author>Поэт</text-author></poem>
+<image l:href="#pic.png"/>
+<p>Картинка выше, а этой нет: <image l:href="#none.png"/></p>
+<cite><p>Цитата.</p></cite>
+</section>
+<section><p>Глава без названия.</p></section>
+</section>
+<section><title><p>Часть вторая</p></title><p>Последний <emphasis>абзац</emphasis> <strong>книги</strong>.</p></section>
+</body>
+<body name="notes"><title><p>Примечания</p></title><section id="n1"><title><p>1</p></title><p>Сноска.</p></section></body>
+<binary id="cover.png" content-type="image/png">Y292
+ZXI=</binary><binary id="pic.png" content-type="image/png">cGlj</binary></FictionBook>"##
+            .as_bytes()
+            .to_vec()
+    }
+
+    pub fn txt() -> Vec<u8> {
+        "Первая строка.\r\nВторая строка.\n\n\tАбзац с табуляцией и   пробелами.  \n\nКонец.\n".as_bytes().to_vec()
+    }
+
+    /// Everything a reader shows or addresses, hashed: titles, chapter text,
+    /// anchors, illustrations, table of contents and the Moon+ chapter map.
+    pub fn structure(book: &Book) -> String {
+        digest(
+            &serde_json::to_vec(&(
+                &book.title,
+                &book.author,
+                &book.description,
+                &book.cover,
+                &book.chapters,
+                &book.toc,
+                &book.moon_chapters,
+            ))
+            .unwrap(),
+        )
+    }
+
+    pub fn revision(book: &Book) -> String {
+        text_revision(book.chapters.iter().map(|c| c.text.as_str()))
+    }
+
+    #[test]
+    fn extracted_text_is_frozen() {
+        let cases = [
+            ("golden.epub", epub(), "orbit-text-sha256:0f0e313ab1c87d37907eb2899e1d250a51f34d82b89669e5e59e4e669ed23335", "e32076b7c8805dd732d7ebf58c0876d3d23e99eaf4cde216417175e4ff107a93", 4usize),
+            ("golden.fb2", fb2(), "orbit-text-sha256:6d5e4d8d6a5f5cee88cdb7f36d485cf8e5bc0ec2635367d103244e2fc6b048a6", "81042859f14164b6fc4177dfaa5df9f357fedf058b3466bab90d3d5fd40ccd6d", 6),
+            ("golden.txt", txt(), "orbit-text-sha256:2a6545f1938bca70d8ac2e69e1da466bbe393255d95ebfb7e7de5226bca151f7", "f3f9c043a0d236edef68bcc2e3129a36e450c13dd684c3d02e904e12e8023606", 1),
+        ];
+        let mut wrong = Vec::new();
+        for (name, bytes, revision_expected, structure_expected, chapters) in cases {
+            let book = import_bytes(Path::new(name), name, &bytes).unwrap();
+            assert_eq!(book.parser, 3, "bump the expected values only together with PARSER");
+            let found = (revision(&book), structure(&book), book.chapters.len());
+            if (found.0.as_str(), found.1.as_str(), found.2)
+                != (revision_expected, structure_expected, chapters)
+            {
+                wrong.push(format!("{name}: {found:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "extracted text changed:\n{}", wrong.join("\n"));
+    }
+}

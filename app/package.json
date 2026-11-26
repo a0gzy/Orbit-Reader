@@ -1,1 +1,0 @@
-{"name":"orbit-reader-mobile","version":"0.1.0","private":true,"type":"module","scripts":{"build":"node build.mjs","test":"node --test reader.test.mjs"}}

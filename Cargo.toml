@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "core"]
+members = [".", "core", "android/rust"]
 # `cargo test` and `cargo build` in the root cover the Windows app and the core.
 default-members = [".", "core"]
 resolver = "2"

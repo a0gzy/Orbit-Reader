@@ -790,10 +790,11 @@ pub fn relocate(old: &str, offset: usize, new: &str) -> usize {
     at
 }
 
-#[cfg(test)]
-pub(crate) mod golden {
+#[doc(hidden)]
+pub mod golden {
     //! Fixed books whose extracted text must never change: reading positions
     //! and bookmarks on every device are offsets into exactly this text.
+    //! The EPUB doubles as the sample book of the Android app.
     use super::*;
     use std::io::Write;
 

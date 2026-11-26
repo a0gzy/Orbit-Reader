@@ -1,0 +1,28 @@
+[package]
+name = "orbit-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "Kotlin interface of the Orbit Reader core (UniFFI)"
+
+[lib]
+# Loaded on Android as liborbit.so.
+name = "orbit"
+crate-type = ["cdylib", "lib"]
+
+[features]
+# Only for the host tool that writes the Kotlin bindings.
+cli = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[dependencies]
+orbit-core = { path = "../../core" }
+uniffi = "0.33"
+
+# TLS only where the library really runs; the host builds it for tests and
+# for the bindings generator and needs no network stack.
+[target.'cfg(target_os = "android")'.dependencies]
+orbit-core = { path = "../../core", features = ["rustls"] }

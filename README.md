@@ -1,20 +1,38 @@
 # Orbit Reader
 
-Independent Rust / eframe desktop reader. Original APK remains unchanged.
+Independent e-book reader: a Windows app (Rust / eframe) and an Android app
+(Kotlin / Compose) on one shared Rust core. Original APK remains unchanged.
 
-## Mobile (Android / iPhone)
+## Layout
 
-`app/` contains a separate responsive, dependency-free web reader. Run
-`npm run build` and `npm test` inside `app/`, then publish `app/dist/` on an
-HTTPS static host. Open that URL on the phone; use the browser's Add to Home
-Screen action. This is a web app, not an Android APK or iOS store build.
-No public URL has been deployed by this change.
+```
+core/            Rust library without an interface (crate orbit-core): book
+                 parsing, Moon+ text model, statistics, Dropbox client,
+                 progress snapshot and merge rule, on-disk library (shelf)
+src/             Windows app, links the core
+android/rust/    Kotlin interface of the core (crate orbit-ffi, UniFFI)
+android/         Gradle project of the Android app
+```
 
-Mobile reads UTF-8 TXT/Markdown up to 10 MiB, keeps books and page positions
-in IndexedDB, and caches its shell after successful service-worker installation.
-Browser data can be cleared or evicted; keep original books. Mobile EPUB/FB2,
-desktop progress exchange, Google Drive and custom API sync are not implemented.
-Mobile pages use their own coordinates, not desktop or Moon Reader offsets.
+A reading position is "chapter + character offset" into the text the core
+extracts, so both apps must use the same core; the test
+`books::golden::extracted_text_is_frozen` fails if that text ever changes.
+Status, decisions and next steps are in `ROADMAP.md`; the Android task brief is
+`MOBILE_KICKOFF.md`.
+
+## Android
+
+`android\build.ps1` builds everything (core for Android, Kotlin bindings, APK)
+and puts `OrbitReader-debug.apk` into `dist\`; `-Install` also installs it on
+the connected device or, with `-Device host:port`, on an emulator.
+
+Works today: library with covers and progress, adding EPUB / FB2 / TXT files,
+the reader (pages, two-page spread on a wide screen, taps, swipes and volume
+keys, table of contents, text size, light and dark theme, hyphenation, saved
+position). Not there yet: Dropbox and sync, bookmarks, search, statistics
+screen, Moon+ import, release signing. Verified on an emulator only.
+
+The old web prototype (`app/`) was removed; it is in the git history.
 
 ## Desktop (Windows) — quick start
 
@@ -66,7 +84,7 @@ Word counting remains approximate. Idle time pauses after ten minutes without in
 Fast turning and rereading affect estimates.
 
 No web-library server was specified, so server-side book deletion is not connected.
-This work updates only desktop; the existing mobile prototype is unchanged.
+The Android app has its own section above.
 
 Open `target\debug\orbit-reader.exe` from Explorer. To rebuild and launch from
 PowerShell in the project directory, run `cargo run --locked`. Screenshot mode

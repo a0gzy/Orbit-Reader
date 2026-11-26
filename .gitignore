@@ -1,0 +1,41 @@
+# Build outputs
+target/
+/dist/*.exe
+/dist/*.apk
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/.kotlin/
+/android/.idea/
+*.apk
+
+# Signing keys and local secrets
+/android/local.properties
+*.keystore
+*.jks
+
+# Machine-specific build setup (local toolchain and its Cargo config)
+/tools/
+/.cargo/config.toml
+/rust-toolchain.toml
+
+# Local notes, plans and scratch folders
+/ROADMAP.md
+/MOBILE_KICKOFF.md
+/MECHANICS.md
+/mechanics.json
+/VALIDATION.md
+/analysis/
+/investigation.cany/
+/capture/
+/checks/
+/inbox/
+/pinned/
+/reference/
+/shots/
+/build-activity.log
+/craft.json
+/feed.json
+/usage.json
+/.claude/

@@ -1,23 +1,22 @@
-use crate::{dropbox::{Dropbox, MoonPosition}, Progress, Settings, Snapshot};
+//! Sync channels of the Windows app: Dropbox (through the core client), a
+//! shared folder, Google Drive and a custom HTTP API.
+use crate::{dropbox::{self, MoonPosition}, Settings, Snapshot};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+pub use orbit_core::http::client;
+pub use orbit_core::progress::{parse_po, read_snapshot};
+#[cfg(test)]
+pub use orbit_core::progress::legacy_coordinates;
+use orbit_core::progress::checked_snapshot as validate;
 use rand::RngCore;
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    fs,
     io::{Read, Write},
     net::TcpListener,
     time::{Duration, Instant},
 };
-pub fn client() -> Result<Client, String> {
-    Client::builder()
-        .timeout(Duration::from_secs(25))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())
-}
 fn checked(r: reqwest::blocking::Response) -> Result<reqwest::blocking::Response, String> {
     r.error_for_status().map_err(|e| e.to_string())
 }
@@ -151,30 +150,6 @@ fn drive_id(c: &Client, token: &str) -> Result<Option<String>, String> {
         .and_then(|x| x["id"].as_str())
         .map(str::to_string))
 }
-fn validate(v: Snapshot) -> Result<Snapshot, String> {
-    if v.version != 1
-        || v.progress
-            .iter()
-            .any(|p| !p.percent.is_finite() || p.percent < 0.0 || p.percent > 1.0)
-        || v.statistics.values().flat_map(|devices| devices.values())
-            .any(|s| !s.seconds.is_finite() || s.seconds < 0.0)
-    {
-        return Err("Неподдерживаемый формат прогресса".into());
-    }
-    Ok(v)
-}
-pub fn read_snapshot(path: &std::path::Path) -> Result<Snapshot, String> {
-    let b = fs::read(path).map_err(|e| e.to_string())?;
-    decode_snapshot(&b)
-}
-
-pub fn decode_snapshot(b: &[u8]) -> Result<Snapshot, String> {
-    if b.len() > 8_000_000 {
-        return Err("Файл прогресса слишком большой".into());
-    }
-    validate(serde_json::from_slice(b).map_err(|e| e.to_string())?)
-}
-
 pub struct Channels {
     pub regular: Vec<Snapshot>,
     pub regular_error: Option<String>,
@@ -195,7 +170,7 @@ pub fn read_channels(
         metadata_error: None, moon: vec![], moon_error: None,
     };
     if settings.dropbox.enabled {
-        let client = Dropbox::connect(&settings.dropbox)?;
+        let client = dropbox::connect(&settings.dropbox)?;
         match client.moon_positions(moon_names, moon_seen) {
             Ok(moon) => out.moon = moon,
             Err(error) => out.moon_error = Some(error),
@@ -231,7 +206,7 @@ pub fn publish_channels(
     let mut log = Vec::new();
     let mut moon_result = None;
     if settings.dropbox.enabled {
-        match Dropbox::connect(&settings.dropbox) {
+        match dropbox::connect(&settings.dropbox) {
             Ok(client) => {
                 moon_result = moon.map(|request| request.run(&client));
                 let result = dropbox_revision.and_then(|revision| client.write_snapshot(snapshot, revision));
@@ -395,41 +370,3 @@ pub fn push(s: &Settings, snap: &Snapshot) -> Vec<String> {
     }
     log
 }
-pub fn parse_po(s: &str) -> Result<(String, String), String> {
-    let (device, rest) = s
-        .trim()
-        .split_once('*')
-        .ok_or("Ожидается device*position|extra")?;
-    let pos = rest;
-    if device.is_empty() || pos.is_empty() {
-        return Err("Пустая позиция".into());
-    }
-    legacy_coordinates(pos)?;
-    Ok((device.into(), pos.into()))
-}
-pub fn legacy_coordinates(raw: &str) -> Result<(i64, i64, i64, i64), String> {
-    let (position, extra) = match raw.split_once('|') {
-        Some((a, b)) => (
-            a,
-            Some(
-                b.parse::<i64>()
-                    .map_err(|_| "Некорректное дополнительное значение .po")?,
-            ),
-        ),
-        None => (raw, None),
-    };
-    let number = |s: &str| {
-        s.parse::<i64>()
-            .map_err(|_| "Некорректная числовая позиция .po".to_string())
-    };
-    let (chapter, split, rest) = if let Some((prefix, rest)) = position.split_once('#') {
-        let (chapter, split) = prefix.split_once('@').unwrap_or((prefix, "0"));
-        (number(chapter)?, number(split)?, rest)
-    } else {
-        (0, 0, position)
-    };
-    let offset = number(rest.split(':').next().unwrap_or(rest))?.max(0);
-    Ok((chapter, split, offset, extra.unwrap_or(-1)))
-}
-#[allow(dead_code)]
-fn _progress_type(_: Progress) {}

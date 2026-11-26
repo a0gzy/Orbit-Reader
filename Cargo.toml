@@ -1,9 +1,16 @@
+[workspace]
+members = [".", "core"]
+# `cargo test` and `cargo build` in the root cover the Windows app and the core.
+default-members = [".", "core"]
+resolver = "2"
+
 [package]
 name = "orbit-reader"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+orbit-core = { path = "core", features = ["native-tls"] }
 eframe = "0.31.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -12,8 +19,6 @@ sha2 = "0.10"
 base64 = "0.22"
 rand = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-roxmltree = "0.20"
-html2text = "0.12"
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 webbrowser = "1"

@@ -317,7 +317,7 @@ pub struct Located {
 }
 
 pub fn locate(book: &BookVersion, position: &Position) -> Result<Located, String> {
-    let (chapter, split, offset, _) = crate::sync::legacy_coordinates(&position.raw)?;
+    let (chapter, split, offset, _) = crate::progress::legacy_coordinates(&position.raw)?;
     let chapter = usize::try_from(chapter)
         .ok()
         .and_then(|index| book.chapter_map.get(index).copied())
@@ -643,7 +643,7 @@ pub struct Position {
 impl Position {
     pub fn parse(text: &str) -> Option<Self> {
         let (device, raw) =
-            crate::sync::parse_po(text.trim().trim_start_matches('\u{feff}')).ok()?;
+            crate::progress::parse_po(text.trim().trim_start_matches('\u{feff}')).ok()?;
         Some(Self { device, raw })
     }
 

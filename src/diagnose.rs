@@ -2,7 +2,7 @@
 //!
 //! Read-only report on how Moon+ Reader positions map onto the saved library.
 //! Nothing is written to the library or to Dropbox.
-use crate::{dropbox::Dropbox, moon, text_revision, ReadingState, Store};
+use crate::{moon, text_revision, ReadingState, Store};
 use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 
 fn snippet(book: &crate::books::Book, chapter: usize, offset: usize) -> String {
@@ -102,7 +102,7 @@ pub fn run(state: &Path, out: &Path, cloud: bool, samples: &[String]) -> Result<
     }
     if cloud && store.settings.dropbox.enabled {
         let _ = writeln!(report, "CLOUD");
-        let client = Dropbox::connect(&store.settings.dropbox)?;
+        let client = crate::dropbox::connect(&store.settings.dropbox)?;
         for found in client.moon_positions(&names, &BTreeMap::new())? {
             let Some(book) = store.books.iter().find(|b| b.id == found.book_id) else {
                 continue;

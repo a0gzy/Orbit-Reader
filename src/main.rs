@@ -1,15 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod books;
 mod cloud_ui;
 mod diagnose;
 mod dropbox;
-mod moon;
 mod reading;
-mod statistics;
 mod storage;
 mod sync;
 mod turn;
 use books::Book;
+// Book parsing, progress and the Moon+ bridge are shared with the Android app.
+use orbit_core::{books, moon, statistics};
+pub use orbit_core::{Progress, Snapshot};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -29,29 +29,6 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
-}
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
-pub struct Progress {
-    pub book_id: String,
-    pub title: String,
-    pub chapter: usize,
-    pub offset: usize,
-    pub percent: f32,
-    pub updated_at: u64,
-    pub device: String,
-    #[serde(default)]
-    pub bookmarks: Vec<(usize, usize)>,
-    #[serde(default)]
-    pub moon_raw: Option<String>,
-    #[serde(default)]
-    pub text_revision: Option<String>,
-}
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub version: u32,
-    pub progress: Vec<Progress>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub statistics: statistics::ByBook,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -591,11 +568,7 @@ impl App {
         }
     }
     fn archive(&mut self, old: Progress) {
-        if old.chapter != 0 || old.offset != 0 {
-            self.store.conflict_archive.push(old);
-            let extra = self.store.conflict_archive.len().saturating_sub(50);
-            self.store.conflict_archive.drain(..extra);
-        }
+        orbit_core::progress::archive(&mut self.store.conflict_archive, old);
     }
     fn log(&mut self, s: String) {
         self.status = s.clone();
@@ -604,16 +577,13 @@ impl App {
         self.save();
     }
     fn snapshot(&self) -> Snapshot {
-        let mut statistics = self.store.peer_statistics.clone();
-        for book_id in self.store.reading_seconds.keys().chain(self.store.reading_words.keys()) {
-            statistics.entry(book_id.clone()).or_default()
-                .insert(self.store.device.clone(), self.local_reading_stats(book_id));
-        }
-        Snapshot {
-            version: 1,
-            progress: self.store.progress.values().cloned().collect(),
-            statistics,
-        }
+        orbit_core::progress::snapshot(
+            &self.store.device,
+            &self.store.progress,
+            &self.store.reading_seconds,
+            &self.store.reading_words,
+            &self.store.peer_statistics,
+        )
     }
     fn local_reading_stats(&self, book_id: &str) -> statistics::Counters {
         statistics::Counters {
@@ -826,49 +796,19 @@ impl App {
         names
     }
     fn merge(&mut self, snap: Snapshot) {
-        for (book_id, devices) in snap.statistics {
-            for (device, counters) in devices {
-                if device == self.store.device {
-                    let local = self.local_reading_stats(&book_id);
-                    self.store.reading_seconds.insert(book_id.clone(), local.seconds.max(counters.seconds));
-                    self.store.reading_words.insert(book_id.clone(), local.words.max(counters.words));
-                } else {
-                    self.store.peer_statistics.entry(book_id.clone()).or_default()
-                        .entry(device).or_default().merge(counters);
-                }
-            }
+        // The rule itself is shared with the Android app.
+        let replaced = orbit_core::progress::Local {
+            device: &self.store.device,
+            progress: &mut self.store.progress,
+            seconds: &mut self.store.reading_seconds,
+            words: &mut self.store.reading_words,
+            peers: &mut self.store.peer_statistics,
+            archive: &mut self.store.conflict_archive,
         }
-        for remote in snap.progress {
-            if self.store.progress.get(&remote.book_id).is_some_and(|local| {
-                remote.device == self.store.device && local.device == self.store.device
-                    && remote.updated_at <= local.updated_at
-            }) {
-                continue;
-            }
-            if let Some(expected) = self.text_revisions.get(&remote.book_id) {
-                if remote.text_revision.as_ref() != Some(expected) {
-                    if !self.store.conflict_archive.contains(&remote) {
-                        self.store.conflict_archive.push(remote);
-                    }
-                    continue;
-                }
-            }
-            // The most recently read position wins; the other one is kept in the archive.
-            let newer = self.store.progress.get(&remote.book_id).is_none_or(|local| {
-                remote.updated_at > local.updated_at
-                    && (local.chapter, local.offset, &local.bookmarks)
-                        != (remote.chapter, remote.offset, &remote.bookmarks)
-            });
-            if newer {
-                let id = remote.book_id.clone();
-                if let Some(old) = self.store.progress.insert(id.clone(), remote) {
-                    self.archive(old);
-                }
-                if self.selected.is_some_and(|i| self.store.books[i].id == id) {
-                    self.history.clear();
-                    self.transition = None;
-                }
-            }
+        .merge(&self.text_revisions, snap);
+        if self.selected.is_some_and(|i| replaced.contains(&self.store.books[i].id)) {
+            self.history.clear();
+            self.transition = None;
         }
         self.save_reading();
     }
@@ -2322,7 +2262,7 @@ fn upgrade_library(store: &mut Store) -> Vec<String> {
 }
 
 fn text_revision(book: &Book) -> String {
-    books::text_revision(book.chapters.iter().map(|c| c.text.as_str()))
+    orbit_core::text_revision(book)
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

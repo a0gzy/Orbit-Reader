@@ -1,6 +1,6 @@
 use crate::{
     books::{self, Book},
-    dropbox::{self, Dropbox, File, MoonPosition},
+    dropbox::{self, File, MoonPosition},
     Settings,
 };
 use std::{
@@ -35,7 +35,7 @@ fn book_extension(name: &str) -> Option<String> {
 
 pub fn list(source: Source, settings: &Settings) -> Result<Vec<File>, String> {
     let files = match source {
-        Source::Dropbox => Dropbox::connect(&settings.dropbox)?.books()?,
+        Source::Dropbox => dropbox::connect(&settings.dropbox)?.books()?,
         Source::Folder => {
             let entries = fs::read_dir(&settings.folder)
                 .map_err(|e| format!("Не удалось открыть общую папку: {e}"))?;
@@ -116,7 +116,7 @@ pub fn download(
     seen: &BTreeMap<String, String>,
 ) -> Result<Download, String> {
     let dbx = if source == Source::Dropbox {
-        Some(Dropbox::connect(&settings.dropbox)?)
+        Some(dropbox::connect(&settings.dropbox)?)
     } else {
         None
     };
@@ -170,7 +170,7 @@ pub fn upload(
     config: &dropbox::Config,
     books: Vec<Upload>,
 ) -> Result<Vec<(String, String, Result<(), String>)>, String> {
-    let dbx = Dropbox::connect(config)?;
+    let dbx = dropbox::connect(config)?;
     let mut results = Vec::new();
     for book in books {
         let send = || -> Result<(), String> {

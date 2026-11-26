@@ -1,0 +1,23 @@
+[package]
+name = "orbit-core"
+version = "0.1.0"
+edition = "2021"
+description = "Book parsing, reading progress and sync shared by every Orbit Reader app"
+
+[features]
+default = []
+# Exactly one TLS backend is chosen by the application that links the core.
+# Windows keeps the system TLS stack; Android uses rustls with bundled roots.
+native-tls = ["reqwest/native-tls"]
+rustls = ["reqwest/rustls-tls"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+html2text = "0.12"

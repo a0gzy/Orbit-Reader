@@ -322,6 +322,13 @@ class ReaderController(
 
     fun removeBookmark(mark: BookmarkInfo) = change(listOf(mark.chapter.toInt() to mark.offset.toInt()))
 
+    /** A bookmark at a place in a chapter (from selected words); nothing if one is there. */
+    fun addBookmarkAt(chapter: Int, offset: Int) {
+        if (bookmarks.none { it.chapter.toInt() == chapter && it.offset.toInt() == offset }) {
+            change(listOf(chapter to offset))
+        }
+    }
+
     private fun change(marks: List<Pair<Int, Int>>) {
         scope.launch {
             try {
@@ -412,6 +419,95 @@ class ReaderController(
         }
     }
 
+    /** A newer position from elsewhere, waiting for the reader to say yes or no. */
+    var offered by mutableStateOf<Position?>(null)
+        private set
+
+    /** Like `followSaved`, but asks first (the dialog of Moon+ on opening a book). */
+    fun offerSaved() {
+        if (!located) return
+        scope.launch {
+            val saved = try {
+                withContext(saver) { library.openBook(bookId) }
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (saved.chapter.toInt() to saved.offset.toInt() == chapter to offset) {
+                position = saved
+                return@launch
+            }
+            offered = saved
+        }
+    }
+
+    /** Where the reader was before the book opened at a position from elsewhere. */
+    private var offeredBack: Pair<Int, Int>? = null
+
+    /** Share of the book where this device was, when it differs from the screen. */
+    var offeredFrom by mutableStateOf<Float?>(null)
+        private set
+
+    /**
+     * The book opened at a position another device set while it was closed:
+     * ask whether to stay there or go back to `place`.
+     */
+    fun offerLeft(place: dev.orbit.reader.core.PlaceLeft, ask: Boolean) {
+        val saved = position ?: return
+        val back = place.chapter.toInt() to place.offset.toInt()
+        if (back == chapter to offset) return
+        if (ask) {
+            offeredBack = back
+            offeredFrom = place.percent
+            offered = saved
+        } else {
+            before = back
+        }
+    }
+
+    fun acceptOffered() {
+        val saved = offered ?: return
+        offered = null
+        offeredFrom = null
+        if (offeredBack != null) {
+            // Already there: the book opened at the new position.
+            offeredBack = null
+            return
+        }
+        position = saved
+        before = chapter to offset
+        chapter = saved.chapter.toInt()
+        offset = saved.offset.toInt()
+        show()
+    }
+
+    /** Stays on this page: it is saved again as the newest position everywhere. */
+    fun declineOffered() {
+        offered = null
+        offeredFrom = null
+        offeredBack?.let { (chapter, offset) ->
+            offeredBack = null
+            goTo(chapter, offset)
+            return
+        }
+        scope.launch {
+            try {
+                position = withContext(saver) {
+                    library.setPosition(bookId, chapter.toUInt(), offset.toUInt())
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Title of the contents entry at a place in the book. */
+    fun sectionAt(chapter: Int, offset: Int): String {
+        val outline = outline ?: return ""
+        val entry = outline.toc.lastOrNull {
+            it.chapter.toInt() < chapter || (it.chapter.toInt() == chapter && it.offset.toInt() <= offset)
+        }
+        return entry?.title ?: outline.chapters.getOrNull(chapter)?.title.orEmpty()
+    }
+
     /** Goes back to the page left by `followSaved`. */
     fun goBack() {
         val (chapter, offset) = before ?: return
@@ -421,6 +517,48 @@ class ReaderController(
 
     fun forgetBack() {
         before = null
+    }
+
+    // ---- Continuous scrolling -------------------------------------------------
+
+    /** A chapter laid out for the current page size (from the cache when it is there). */
+    suspend fun chapterPages(index: Int): ChapterPages? {
+        val style = style ?: return null
+        val outline = outline ?: return null
+        if (index !in outline.chapters.indices) return null
+        return try {
+            layout(index, null, style)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    val chapterCount: Int get() = outline?.chapters?.size ?: 0
+
+    /** The screen this controller set last; the scroll view knows it set it itself. */
+    var scrolled: Screen? = null
+        private set
+
+    /**
+     * The scroll view stopped with `offset` of a chapter at the top: saved on
+     * the device; the words passed count as read.
+     */
+    fun scrolledTo(pages: ChapterPages, offset: Int, previous: ChapterPages?) {
+        val old = chapter to this.offset
+        if (old == pages.index to offset && current?.chapter === pages) return
+        val words = when {
+            pages.index == old.first && offset > old.second -> pages.wordsBetween(old.second, offset)
+            pages.index == old.first + 1 && previous?.index == old.first ->
+                previous.wordsFrom(old.second) + pages.wordsBetween(0, offset)
+            else -> 0
+        }
+        val screen = Screen(pages, pages.pageAt(offset), 1)
+        scrolled = screen
+        current = screen
+        chapter = pages.index
+        this.offset = offset
+        save()
+        account(words)
     }
 
     /** Opens the previous (-1) or next (+1) chapter at its start. */

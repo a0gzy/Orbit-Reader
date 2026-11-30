@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -122,19 +123,12 @@ fun LibraryScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "ORBIT",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            GroupMenu(settings)
-                        }
+                    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+                    val actions: @Composable () -> Unit = {
                         TextButton(onClick = {
                             searching = !searching
                             if (!searching) onQuery("")
-                        }) { Text(if (searching) "Закрыть поиск" else "Поиск") }
+                        }) { Text(if (searching) "Закрыть" else "Поиск") }
                         Box(
                             Modifier
                                 .clip(CircleShape)
@@ -142,7 +136,28 @@ fun LibraryScreen(
                                 .padding(12.dp)
                         ) { SortGlyph(MaterialTheme.colorScheme.onSurface) }
                         Spacer(Modifier.width(8.dp))
-                        Button(onClick = onAdd, enabled = !busy) { Text("Добавить книгу") }
+                        Button(onClick = onAdd, enabled = !busy) { Text(if (narrow) "Добавить" else "Добавить книгу") }
+                    }
+                    if (narrow) {
+                        // A phone: the title on its own line, the buttons under it.
+                        GroupMenu(settings)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) { actions() }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "ORBIT",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                GroupMenu(settings)
+                            }
+                            actions()
+                        }
                     }
                     if (searching) {
                         Spacer(Modifier.height(12.dp))
@@ -249,8 +264,12 @@ private fun SortDialog(settings: Settings, close: () -> Unit) {
         confirmButton = { TextButton(onClick = close) { Text("Готово") } },
         title = { Text("Полка") },
         text = {
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Column(Modifier.weight(1.2f)) {
+            // One under the other: fits a phone as well as a tablet.
+            Column(
+                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Column {
                     Text("Сортировать", style = MaterialTheme.typography.titleSmall)
                     for (sort in ShelfSort.entries) {
                         Row(
@@ -271,7 +290,7 @@ private fun SortDialog(settings: Settings, close: () -> Unit) {
                         )
                     }
                 }
-                Column(Modifier.weight(1f)) {
+                Column {
                     Text("Фильтр", style = MaterialTheme.typography.titleSmall)
                     for ((kind, label) in listOf(
                         Settings.UNREAD to "Непрочитанные",

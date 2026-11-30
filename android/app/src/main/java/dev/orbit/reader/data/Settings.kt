@@ -83,6 +83,101 @@ class Settings(context: Context) {
         prefs.edit().putInt(SHOWN, storedShown).apply()
     }
 
+    // ---- Reader: page turns, taps, auto turn, look --------------------------
+
+    private inner class Choice<T : Enum<T>>(private val key: String, private val all: List<T>, default: T) {
+        var value by mutableStateOf(all.getOrElse(prefs.getInt(key, default.ordinal)) { default })
+        fun set(choice: T) {
+            value = choice
+            prefs.edit().putInt(key, choice.ordinal).apply()
+        }
+    }
+
+    private inner class Amount(private val key: String, default: Float, private val range: ClosedFloatingPointRange<Float>) {
+        var value by mutableFloatStateOf(prefs.getFloat(key, default).coerceIn(range))
+        fun set(number: Float) {
+            value = number.coerceIn(range)
+            prefs.edit().putFloat(key, value).apply()
+        }
+    }
+
+    private val turnChoice = Choice("turn_style", TurnStyle.entries, TurnStyle.Curl)
+    private val leftChoice = Choice("tap_left", TapAction.entries, TapAction.Back)
+    private val rightChoice = Choice("tap_right", TapAction.entries, TapAction.Forward)
+    private val themeChoice = Choice("reader_theme", ReaderTheme.entries, ReaderTheme.App)
+    private val speedNumber = Amount("turn_speed", 1f, 0.4f..2.5f)
+    private val autoNumber = Amount("auto_turn", 1f, 0.3f..3f)
+    private val spacingNumber = Amount("line_spacing", 1.45f, 1.1f..2.2f)
+    private val marginNumber = Amount("margins", 1f, 0.3f..2.5f)
+    private var storedAsk by mutableStateOf(prefs.getBoolean("ask_position", true))
+    private var storedScroll by mutableStateOf(prefs.getBoolean("scroll_mode", false))
+
+    /** Reading by scrolling a chapter up and down instead of turning pages. */
+    var scrollMode: Boolean
+        get() = storedScroll
+        set(value) {
+            storedScroll = value
+            prefs.edit().putBoolean("scroll_mode", value).apply()
+        }
+    private var storedReplace by mutableStateOf(prefs.getString("replacements", "").orEmpty())
+
+    /** How a page turns: curl as in Google, slide, fade or at once. */
+    var turnStyle: TurnStyle
+        get() = turnChoice.value
+        set(value) = turnChoice.set(value)
+
+    /** Speed of the turn animation: 1 is normal, more is faster. */
+    var turnSpeed: Float
+        get() = speedNumber.value
+        set(value) = speedNumber.set(value)
+
+    /** What a tap on the left and on the right third of the page does. */
+    var tapLeft: TapAction
+        get() = leftChoice.value
+        set(value) = leftChoice.set(value)
+
+    var tapRight: TapAction
+        get() = rightChoice.value
+        set(value) = rightChoice.set(value)
+
+    /** Ask before opening a newer position from another device. */
+    var askPosition: Boolean
+        get() = storedAsk
+        set(value) {
+            storedAsk = value
+            prefs.edit().putBoolean("ask_position", value).apply()
+        }
+
+    /**
+     * Time an automatic page turn waits, against the reading speed: 1 waits
+     * exactly as long as reading the words on the screen takes.
+     */
+    var autoTurn: Float
+        get() = autoNumber.value
+        set(value) = autoNumber.set(value)
+
+    /** Colours of the page. */
+    var readerTheme: ReaderTheme
+        get() = themeChoice.value
+        set(value) = themeChoice.set(value)
+
+    var lineSpacing: Float
+        get() = spacingNumber.value
+        set(value) = spacingNumber.set(value)
+
+    /** Width of the page margins against the usual ones. */
+    var margins: Float
+        get() = marginNumber.value
+        set(value) = marginNumber.set(value)
+
+    /** Replacement of names in the text, one "было = стало" per line. */
+    var replacements: String
+        get() = storedReplace
+        set(value) {
+            storedReplace = value
+            prefs.edit().putString("replacements", value).apply()
+        }
+
     companion object {
         const val MIN_FONT = 13f
         const val MAX_FONT = 34f
@@ -98,4 +193,32 @@ class Settings(context: Context) {
         const val READING = 1
         const val FINISHED = 2
     }
+}
+
+enum class TurnStyle(val label: String) {
+    Curl("Изгиб страницы (как в Google)"),
+    Slide("Сдвиг"),
+    Fade("Проявление"),
+    None("Без анимации"),
+}
+
+enum class TapAction(val label: String) {
+    Back("Назад"),
+    Forward("Вперёд"),
+    Menu("Меню"),
+    Off("Ничего"),
+}
+
+/** Colours of the reading page. `App` follows the light or dark theme of the app. */
+enum class ReaderTheme(val label: String, val paper: Long, val ink: Long, val muted: Long, val dark: Boolean) {
+    App("Как в приложении", 0, 0, 0, false),
+    Paper("Бумага", 0xFFF8F7F2, 0xFF29312C, 0xFF646D65, false),
+    White("Белая", 0xFFFFFFFF, 0xFF1A1A1A, 0xFF6B6B6B, false),
+    Sepia("Сепия", 0xFFF4E8D0, 0xFF4A3B28, 0xFF8A7458, false),
+    Green("Мятная", 0xFFDCEBDD, 0xFF1F3324, 0xFF5B7360, false),
+    Gray("Серая", 0xFFD9D9D6, 0xFF222222, 0xFF5F5F5C, false),
+    Night("Ночная", 0xFF1B1F1C, 0xFFD8D6CE, 0xFF8E978F, true),
+    Blue("Ночная синяя", 0xFF141B26, 0xFFC9D3E0, 0xFF7C8899, true),
+    Brown("Ночная тёплая", 0xFF22190F, 0xFFD9C4A3, 0xFF8F7B60, true),
+    Black("Чёрная (AMOLED)", 0xFF000000, 0xFFB8B8B8, 0xFF707070, true),
 }

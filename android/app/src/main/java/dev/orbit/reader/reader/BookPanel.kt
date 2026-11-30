@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,21 +78,23 @@ fun BookPanel(
             Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.clickable(onClick = close).padding(14.dp)) { BackArrow(colors.onSurface) }
+            Box(Modifier.clickable(onClick = close).padding(10.dp)) { BackArrow(colors.onSurface) }
             Row(
-                Modifier.weight(1f),
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TabLabel("Главы", tab == PanelTab.Chapters) { tab = PanelTab.Chapters }
                 TabLabel("Закладки", tab == PanelTab.Bookmarks) { tab = PanelTab.Bookmarks }
                 TabLabel(null, tab == PanelTab.Pictures) { tab = PanelTab.Pictures }
-                TabLabel("Поиск", tab == PanelTab.Search) { tab = PanelTab.Search }
+                TabLabel(null, tab == PanelTab.Search, search = true) { tab = PanelTab.Search }
             }
             Box(
                 Modifier
                     .clickable(enabled = tab == PanelTab.Chapters) { reversed = !reversed }
-                    .padding(14.dp)
+                    .padding(10.dp)
             ) {
                 if (tab == PanelTab.Chapters) {
                     SortGlyph(if (reversed) colors.primary else colors.onSurfaceVariant, size = 22.dp)
@@ -154,19 +157,22 @@ fun BookPanel(
 }
 
 @Composable
-private fun TabLabel(text: String?, selected: Boolean, select: () -> Unit) {
+private fun TabLabel(text: String?, selected: Boolean, search: Boolean = false, select: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val color = if (selected) colors.onSurface else colors.onSurfaceVariant
     Column(
-        Modifier.clickable(onClick = select).padding(horizontal = 16.dp),
+        Modifier.clickable(onClick = select).padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
             if (text != null) {
                 Text(
                     text, color = color, style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1, softWrap = false
                 )
+            } else if (search) {
+                dev.orbit.reader.ui.SearchGlyph(color, size = 24.dp)
             } else {
                 PictureGlyph(color, size = 26.dp)
             }

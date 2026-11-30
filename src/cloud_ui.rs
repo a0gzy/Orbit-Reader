@@ -39,7 +39,7 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    configured,
+                    configured && self.store.settings.dropbox.moon,
                     egui::Button::new("Синхронизировать с Moon+ Reader"),
                 )
                 .clicked()
@@ -121,7 +121,7 @@ impl App {
     }
 
     pub(crate) fn moon_status_of(&self, i: usize) -> Option<&'static str> {
-        if !self.store.settings.dropbox.enabled {
+        if !self.store.settings.dropbox.enabled || !self.store.settings.dropbox.moon {
             return None;
         }
         let book = self.store.books.get(i)?;
@@ -185,6 +185,8 @@ impl App {
 
                 self.store.moon_links.clear();
             }
+            ui.checkbox(&mut self.store.settings.dropbox.moon, "Синхронизация с Moon+ Reader")
+                .on_hover_text("Позиция обменивается с Moon+ через его файлы .po. Выключите, если Moon+ больше не используете.");
             ui.horizontal(|ui| {
                 if ui.button("Войти через браузер").clicked() {
                     let key = self.store.settings.dropbox.app_key.trim().to_owned();

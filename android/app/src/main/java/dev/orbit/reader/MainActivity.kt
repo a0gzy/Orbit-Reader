@@ -230,9 +230,10 @@ private fun Orbit(
         handled()
     }
 
-    // Leaving the app sends what was read to the other devices.
+    // Leaving the app sends what was read to the other devices (the reader
+    // does it itself while a book is open).
     LifecycleResumeEffect(cloud) {
-        onPauseOrDispose { cloud.syncAuto(open) }
+        onPauseOrDispose { if (open == null) cloud.syncAuto(null) }
     }
 
     val picker = rememberLauncherForActivityResult(
@@ -270,6 +271,7 @@ private fun Orbit(
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 PrimaryTabRow(
                     selectedTabIndex = if (page == Page.Dropbox) 1 else 0,
@@ -283,8 +285,24 @@ private fun Orbit(
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                TextButton(onClick = { page = Page.Stats }) { Text("Статистика") }
-                TextButton(onClick = { page = Page.Settings }) { Text("Настройки") }
+                if (narrow) {
+                    // A phone: the two pages go into a menu so the tabs keep their room.
+                    var more by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton(onClick = { more = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
+                        androidx.compose.material3.DropdownMenu(more, onDismissRequest = { more = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Статистика") }, onClick = { more = false; page = Page.Stats }
+                            )
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("Настройки") }, onClick = { more = false; page = Page.Settings }
+                            )
+                        }
+                    }
+                } else {
+                    TextButton(onClick = { page = Page.Stats }) { Text("Статистика") }
+                    TextButton(onClick = { page = Page.Settings }) { Text("Настройки") }
+                }
             }
             if (page == Page.Dropbox) {
                 CloudShelf(library, cloud, onOpen = { open = it }, onSettings = { page = Page.Settings })

@@ -31,6 +31,14 @@ pub struct Config {
     /// `http://127.0.0.1:8787`. Only loopback addresses are accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_server: Option<String>,
+    /// Exchange positions with Moon+ Reader through its `.po` files. Off, only
+    /// `orbit-progress-v1.json` is used, and Moon+ is left alone.
+    #[serde(default = "yes")]
+    pub moon: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Config {
@@ -40,6 +48,7 @@ impl Default for Config {
             root: "/Apps/Books".into(),
             enabled: false,
             test_server: None,
+            moon: true,
         }
     }
 }

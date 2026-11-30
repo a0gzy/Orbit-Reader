@@ -286,13 +286,14 @@ pub struct Round {
 /// One exchange with the other devices and Moon+ Reader. The shelf is locked
 /// only between network calls. `current` is the book being read: its
 /// position is offered to Moon+ Reader when it moved.
-pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>) -> Round {
+pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>, moon_on: bool) -> Round {
     let mut round = Round::default();
     let (names, seen) = {
         let shelf = lock(shelf);
         (shelf.moon_names(), shelf.moon_seen())
     };
-    let moon = client.moon_positions(&names, &seen);
+    // With Moon+ off its .po files are neither read nor written.
+    let moon = if moon_on { client.moon_positions(&names, &seen) } else { Ok(Vec::new()) };
     let remote = client.read_snapshot();
     let moon_readable = moon.is_ok();
     let revision = match &remote {
@@ -314,9 +315,12 @@ pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>) -> Ro
         }
         match remote {
             Ok((Some(mut snapshot), _)) => {
-                // The .po file is the position of record for books Moon+ shares.
-                let native = shelf.moon_native();
-                snapshot.progress.retain(|p| !native.contains(&p.book_id));
+                // The .po file is the position of record for books Moon+ shares
+                // (only while the exchange with Moon+ is on).
+                if moon_on {
+                    let native = shelf.moon_native();
+                    snapshot.progress.retain(|p| !native.contains(&p.book_id));
+                }
                 match shelf.merge(snapshot) {
                     Ok(replaced) => round.replaced.extend(replaced),
                     Err(error) => round.log.push(error),
@@ -326,7 +330,7 @@ pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>) -> Ro
             Err(error) => round.log.push(format!("Прогресс в Dropbox не прочитан: {error}")),
         }
         let request = current
-            .filter(|_| moon_readable)
+            .filter(|_| moon_on && moon_readable)
             .and_then(|id| shelf.moon_write_request(id));
         let after = shelf.positions();
         round.moved = after
@@ -436,6 +440,7 @@ mod tests {
             root: "/Apps/Books".into(),
             enabled: true,
             test_server: Some(format!("http://{}", listener.local_addr().unwrap())),
+            moon: true,
         };
         let root = cloud.clone();
         std::thread::spawn(move || mock::serve(root, listener));
@@ -463,11 +468,11 @@ mod tests {
         assert_eq!(download(&tablet, &client, golden).unwrap().id, id);
         assert_eq!(lock(&phone).by_dropbox_hash().get(golden.content_hash.as_deref().unwrap()), Some(&id));
         lock(&phone).set_position(&id, 1, 40).unwrap();
-        let first = sync(&phone, &client, Some(&id));
+        let first = sync(&phone, &client, Some(&id), true);
         assert!(first.complete, "{:?}", first.log);
         assert!(books_dir.join("orbit-progress-v1.json").is_file());
         // A book never opened on the tablet takes the phone position silently.
-        let second = sync(&tablet, &client, None);
+        let second = sync(&tablet, &client, None, true);
         assert!(second.complete, "{:?}", second.log);
         assert_eq!(second.moved, [id.clone()]);
         let there = lock(&tablet).progress(&id).cloned().unwrap();
@@ -488,11 +493,11 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(sync(&tablet, &client, None).complete);
-        assert!(sync(&phone, &client, None).complete);
+        assert!(sync(&tablet, &client, None, true).complete);
+        assert!(sync(&phone, &client, None, true).complete);
         let card = lock(&phone).cards().into_iter().find(|c| c.id == id).unwrap();
         assert_eq!((card.series.as_deref(), card.series_index, card.rating), (Some("Лунный цикл"), Some(3.), 0));
-        assert!(sync(&tablet, &client, None).complete);
+        assert!(sync(&tablet, &client, None, true).complete);
         let card = lock(&tablet).cards().into_iter().find(|c| c.id == id).unwrap();
         assert_eq!(card.series.as_deref(), Some("Лунный цикл"));
 
@@ -504,7 +509,7 @@ mod tests {
             b"1761302579746*2@0#0:60.0%",
         )
         .unwrap();
-        let third = sync(&phone, &client, Some(&id));
+        let third = sync(&phone, &client, Some(&id), true);
         assert!(third.complete, "{:?}", third.log);
         let moved = lock(&phone).progress(&id).cloned().unwrap();
         assert_eq!((moved.chapter, moved.offset), (moon_chapter[2], 0));
@@ -512,9 +517,24 @@ mod tests {
         assert_eq!(third.moved, [id.clone()]);
         // Reading on: the new place goes back to Moon+ as a .po file.
         lock(&phone).set_position(&id, moon_chapter[3], 0).unwrap();
-        let fourth = sync(&phone, &client, Some(&id));
+        let fourth = sync(&phone, &client, Some(&id), true);
         assert!(fourth.log.iter().any(|l| l.contains("отправлена")), "{:?}", fourth.log);
         let po = fs::read_to_string(books_dir.join(".Moon+").join("Cache").join("golden.epub.po")).unwrap();
         assert!(po.starts_with(&format!("{}*", lock(&phone).device())), "{po}");
+
+        // Moon+ switched off: the .po file stays as it is, and the progress file
+        // decides even for a book Moon+ shared (the tablet has a link to it).
+        assert!(sync(&tablet, &client, None, true).complete);
+        assert!(lock(&tablet).moon_native().contains(&id));
+        // Positions are compared by the second they were set.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        lock(&phone).set_position(&id, 1, 10).unwrap();
+        let quiet = sync(&phone, &client, Some(&id), false);
+        assert!(quiet.complete, "{:?}", quiet.log);
+        let after = fs::read_to_string(books_dir.join(".Moon+").join("Cache").join("golden.epub.po")).unwrap();
+        assert_eq!(after, po);
+        assert!(sync(&tablet, &client, None, false).complete);
+        let there = lock(&tablet).progress(&id).cloned().unwrap();
+        assert_eq!((there.chapter, there.offset), (1, 10));
     }
 }

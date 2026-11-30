@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import dev.orbit.reader.BuildConfig
 import dev.orbit.reader.core.CloudConfig
 import dev.orbit.reader.core.OrbitLibrary
+import dev.orbit.reader.core.PlaceLeft
 import dev.orbit.reader.core.SyncReport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +89,7 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val running = Mutex()
     private var pending: Job? = null
+    private var queued = false
 
     var appKey by mutableStateOf(prefs.getString(APP_KEY, null) ?: BuildConfig.DROPBOX_APP_KEY)
         private set
@@ -98,6 +100,14 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
         private set
     var autoSync by mutableStateOf(prefs.getBoolean(AUTO, true))
         private set
+    /** Exchange positions with Moon+ Reader through its .po files in Dropbox. */
+    var moonSync by mutableStateOf(prefs.getBoolean(MOON, true))
+        private set
+
+    fun setMoon(on: Boolean) {
+        moonSync = on
+        prefs.edit().putBoolean(MOON, on).apply()
+    }
     var signedIn by mutableStateOf(vault.read() != null)
         private set
 
@@ -113,11 +123,33 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
     /** Bumped after each round that changed positions, with the books moved. */
     var moved by mutableStateOf<Pair<Int, List<String>>>(0 to emptyList())
         private set
+    /**
+     * Where this device was in books whose position another device replaced,
+     * kept until the book is opened: the reader may want to stay there.
+     */
+    private val left = HashMap<String, PlaceLeft>().apply {
+        prefs.getString(LEFT, null)?.split(";")?.forEach { item ->
+            val parts = item.split(":")
+            if (parts.size == 4) {
+                runCatching {
+                    put(parts[0], PlaceLeft(parts[0], parts[1].toUInt(), parts[2].toUInt(), parts[3].toFloat()))
+                }
+            }
+        }
+    }
+
+    private fun keepLeft() {
+        prefs.edit().putString(LEFT, left.values.joinToString(";") { "${it.bookId}:${it.chapter}:${it.offset}:${it.percent}" }).apply()
+    }
+
+    /** The place left in a book by a position from elsewhere, once. */
+    fun takeLeft(bookId: String): PlaceLeft? = left.remove(bookId)?.also { keepLeft() }
+
     /** Bumped when the shelf changed through the cloud (downloads). */
     var shelfVersion by mutableStateOf(0)
         private set
 
-    fun config(): CloudConfig = CloudConfig(appKey, root, testServer.ifBlank { null })
+    fun config(): CloudConfig = CloudConfig(appKey, root, testServer.ifBlank { null }, moonSync)
 
     fun token(): String = vault.read().orEmpty()
 
@@ -165,8 +197,13 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
         if (!signedIn) return
         pending?.cancel()
         pending = null
+        // Requests that come while one waits are one round (closing a book also
+        // pauses the reader, and both ask for a round).
+        if (queued) return
+        queued = true
         scope.launch {
             running.withLock {
+                queued = false
                 val shelf = library() ?: return@withLock
                 syncing = true
                 val report: Result<SyncReport> = withContext(Dispatchers.IO) {
@@ -177,6 +214,9 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
                 report.onSuccess { round ->
                     round.log.forEach(::note)
                     status = if (round.complete) "Синхронизировано в $time" else "Отправлено не всё ($time), повторим позже"
+                    // The first place left counts: that is where this device was reading.
+                    for (place in round.replaced) left.putIfAbsent(place.bookId, place)
+                    if (round.replaced.isNotEmpty()) keepLeft()
                     if (round.moved.isNotEmpty()) moved = (moved.first + 1) to round.moved
                     shelfVersion++
                 }.onFailure { error ->
@@ -210,6 +250,8 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
         private const val ROOT = "root"
         private const val TEST = "test_server"
         private const val AUTO = "auto"
+        private const val MOON = "moon"
         private const val STATUS = "status"
+        private const val LEFT = "places_left"
     }
 }

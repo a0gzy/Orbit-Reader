@@ -28,6 +28,8 @@ data class PageStyle(
     val lineSpacing: Float,
     val justify: Boolean,
     val density: Float,
+    /** Names shown differently ("Санни" as "Sunny"); positions stay those of the core. */
+    val names: List<Pair<String, String>> = emptyList(),
 )
 
 /** Decoded illustrations, shared by all pages and limited by memory. */
@@ -211,6 +213,111 @@ class ChapterPages private constructor(
         return countWords(text, from, to)
     }
 
+    // ---- Selection ----------------------------------------------------------
+
+    /** Index in the displayed text under a point of a page, or null outside the text. */
+    fun hit(page: Int, x: Float, y: Float): Int? {
+        if (page !in 0 until pageCount) return null
+        val first = breaks[page]
+        val end = if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount
+        val top = layout.getLineTop(first)
+        val line = layout.getLineForVertical((top + y).toInt())
+        if (line < first || line >= end) return null
+        return layout.getOffsetForHorizontal(line, x.coerceIn(0f, style.pageWidth.toFloat()))
+    }
+
+    /** The picture at a displayed index, if the index is (next to) one. */
+    fun pictureAt(display: Int): ImageRef? {
+        val text = map.display
+        for (at in listOf(display, display - 1)) {
+            if (at in text.indices && text[at] == '￼') {
+                val chars = map.toChars(at)
+                return content.images.firstOrNull { it.offset.toInt() == chars }
+            }
+        }
+        return null
+    }
+
+    /** The word around a displayed index: start and end, in the displayed text. */
+    fun wordAt(display: Int): Pair<Int, Int> {
+        val text = map.display
+        fun part(c: Char) = c.isLetterOrDigit() || c == '­' || c == '-' || c == '\''
+        var start = display.coerceIn(0, text.length)
+        var end = start
+        while (start > 0 && part(text[start - 1])) start--
+        while (end < text.length && part(text[end])) end++
+        if (start == end && end < text.length) end++
+        return start to end
+    }
+
+    /** Text between two displayed indices as the core has it (no added hyphens or names). */
+    fun selectedText(start: Int, end: Int): String {
+        val text = content.text
+        val from = text.offsetByCodePoints(0, map.toChars(start).coerceIn(0, map.chars))
+        val to = text.offsetByCodePoints(0, map.toChars(end).coerceIn(0, map.chars))
+        return text.substring(minOf(from, to), maxOf(from, to)).replace('￼', ' ').trim()
+    }
+
+    /** Offset of a displayed index in characters of the core. */
+    fun charsAt(display: Int): Int = map.toChars(display)
+
+    /** Highlight of a selection on one page, in the coordinates of that page. */
+    fun selectionPath(page: Int, start: Int, end: Int): android.graphics.Path? {
+        if (page !in 0 until pageCount || start >= end) return null
+        val first = breaks[page]
+        val path = android.graphics.Path()
+        layout.getSelectionPath(start, end, path)
+        path.offset(0f, -layout.getLineTop(first).toFloat())
+        return path
+    }
+
+    // ---- Continuous scrolling: the chapter as one tall column ---------------
+
+    /** Height of the whole chapter in pixels. */
+    val height: Int get() = layout.height
+
+    /** Draws the part of the chapter from `top` to `bottom` (chapter pixels) at the canvas origin. */
+    fun drawSpan(canvas: Canvas, top: Float, bottom: Float, color: Int) {
+        layout.paint.color = color
+        canvas.save()
+        canvas.clipRect(0f, 0f, style.pageWidth.toFloat(), bottom - top)
+        canvas.translate(0f, -top)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    /** Offset (characters of the core) of the line at a height of the chapter. */
+    fun offsetAtY(y: Float): Int {
+        val line = layout.getLineForVertical(y.toInt().coerceIn(0, height))
+        return map.toChars(layout.getLineStart(line))
+    }
+
+    /** Top of the line that shows `offset`, in chapter pixels. */
+    fun yOf(offset: Int): Int = layout.getLineTop(layout.getLineForOffset(map.toDisplay(offset)))
+
+    /** Height of one line of text. */
+    val lineHeight: Int get() = if (layout.lineCount > 1) layout.getLineBottom(1) - layout.getLineTop(1) else layout.height
+
+    /** Index in the displayed text under a point of the whole chapter. */
+    fun hitAbsolute(x: Float, y: Float): Int {
+        val line = layout.getLineForVertical(y.toInt().coerceIn(0, height))
+        return layout.getOffsetForHorizontal(line, x.coerceIn(0f, style.pageWidth.toFloat()))
+    }
+
+    /** Highlight of a selection in chapter pixels. */
+    fun selectionPathAbsolute(start: Int, end: Int): android.graphics.Path? {
+        if (start >= end) return null
+        return android.graphics.Path().also { layout.getSelectionPath(start, end, it) }
+    }
+
+    /** Words between two character offsets of the chapter. */
+    fun wordsBetween(from: Int, to: Int): Int {
+        val text = content.text
+        val a = text.offsetByCodePoints(0, from.coerceIn(0, map.chars))
+        val b = text.offsetByCodePoints(0, to.coerceIn(0, map.chars))
+        return countWords(text, minOf(a, b), maxOf(a, b))
+    }
+
     fun draw(canvas: Canvas, page: Int, color: Int) {
         if (page !in 0 until pageCount) return
         val first = breaks[page]
@@ -244,7 +351,7 @@ class ChapterPages private constructor(
          * then opens at the top of the screen, not in the middle of a page.
          */
         fun build(index: Int, content: ChapterContent, style: PageStyle, anchor: Int?): ChapterPages {
-            val map = TextMap(content.text, style.justify)
+            val map = TextMap(content.text, style.justify, style.names)
             val text = SpannableString(map.display)
             val heading = headingLength(content)
             if (heading > 0) {
@@ -358,3 +465,17 @@ class ChapterPages private constructor(
         }
     }
 }
+
+/**
+ * Words chosen with a long press on one page: the word pressed first
+ * (`anchor…`) and the whole selection, as indices in the displayed text.
+ */
+data class TextSelection(
+    val chapter: ChapterPages,
+    val page: Int,
+    val column: Int,
+    val anchorStart: Int,
+    val anchorEnd: Int,
+    val start: Int,
+    val end: Int,
+)

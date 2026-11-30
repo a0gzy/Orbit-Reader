@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,14 +16,17 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -58,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,11 +70,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -86,7 +93,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.orbit.reader.MainActivity
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.data.Cloud
+import dev.orbit.reader.data.ReaderTheme
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.data.TapAction
+import dev.orbit.reader.data.TurnStyle
 import dev.orbit.reader.data.ThemeMode
 import dev.orbit.reader.ui.BackArrow
 import dev.orbit.reader.ui.BookmarkGlyph
@@ -100,8 +110,6 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private const val LINE_SPACING = 1.45f
 
 /** A page turn asked for by a tap, a key or the end of a swipe. */
 private class Turn(val direction: Int)
@@ -123,11 +131,35 @@ fun ReaderScreen(
     var panel by remember { mutableStateOf<PanelTab?>(null) }
     // A picture shown on the whole screen, by its index in the book.
     var viewing by remember { mutableStateOf<Int?>(null) }
+    // Words selected by a long press, and a picture asked for by one.
+    var selection by remember { mutableStateOf<TextSelection?>(null) }
+    var selecting by remember { mutableStateOf(false) }
+    var pendingPicture by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingPicture, controller.images) {
+        val path = pendingPicture ?: return@LaunchedEffect
+        val images = controller.images ?: return@LaunchedEffect
+        pendingPicture = null
+        val index = images.indexOfFirst { it.path == path }
+        if (index >= 0) viewing = index
+    }
+    LaunchedEffect(controller.current) { if (!selecting) selection = null }
+    // Automatic page turns: on or off, paused by a tap on the circle, and how far.
+    var auto by remember { mutableStateOf(false) }
+    var autoPaused by remember { mutableStateOf(false) }
+    val autoProgress = remember { Animatable(0f) }
+    var autoMillis by remember { mutableFloatStateOf(0f) }
     val covered = menu || appearance || panel != null || viewing != null
     val turns = remember { Channel<Turn>(Channel.UNLIMITED) }
+    val scrollCommands = remember { Channel<Int>(Channel.UNLIMITED) }
+    var scrollProgress by remember { mutableFloatStateOf(0f) }
     val slide = remember { Animatable(0f) }
     var busy by remember { mutableStateOf(false) }
     var screenWidth by remember { mutableFloatStateOf(1f) }
+    // Height of the finger during a swipe: it tilts the page curl.
+    var touchY by remember { mutableFloatStateOf(Float.NaN) }
+    fun duration(base: Int): Int =
+        if (settings.turnStyle == TurnStyle.None) 0
+        else (base * (if (settings.turnStyle == TurnStyle.Curl) 1.7f else 1f) / settings.turnSpeed).toInt()
 
     val view = LocalView.current
     val activity = view.context as? Activity
@@ -171,12 +203,31 @@ fun ReaderScreen(
     // The position read elsewhere comes when the book opens; a newer one
     // found later moves the reader there, with the way back offered.
     LaunchedEffect(bookId) { cloud.syncAuto(bookId) }
+    // Only rounds after the book opened: an earlier one is handled below.
+    val movesAtOpen = remember(bookId) { cloud.moved.first }
     LaunchedEffect(cloud.moved) {
-        if (bookId in cloud.moved.second) controller.followSaved()
+        if (cloud.moved.first > movesAtOpen && bookId in cloud.moved.second) {
+            // The place left is here on the screen; nothing to ask on the next opening.
+            cloud.takeLeft(bookId)
+            if (settings.askPosition) controller.offerSaved() else controller.followSaved()
+        }
     }
+    // Moved while the book was closed: asked once it is on the screen.
+    val opened = controller.current != null
+    LaunchedEffect(opened) {
+        if (opened) cloud.takeLeft(bookId)?.let { controller.offerLeft(it, settings.askPosition) }
+    }
+    // As in Moon+: every page is saved on the device at once; Dropbox gets the
+    // position when the app leaves the screen (home, screen off) and is asked
+    // for news when it comes back.
+    var resumes by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(controller) {
         controller.resume()
-        onPauseOrDispose { controller.pause() }
+        if (resumes++ > 0) cloud.syncAuto(bookId)
+        onPauseOrDispose {
+            controller.pause()
+            cloud.syncAuto(bookId)
+        }
     }
 
     BackHandler {
@@ -191,6 +242,10 @@ fun ReaderScreen(
     // Turns run one after another, so quick taps never overlap.
     LaunchedEffect(controller) {
         for (turn in turns) {
+            if (settings.scrollMode) {
+                scrollCommands.trySend(turn.direction)
+                continue
+            }
             busy = true
             val target = if (turn.direction > 0) controller.next else controller.previous
             if (target == null) {
@@ -198,21 +253,27 @@ fun ReaderScreen(
                 slide.animateTo(-turn.direction * screenWidth * 0.05f, tween(90))
                 slide.animateTo(0f, tween(160))
             } else {
+                touchY = Float.NaN
                 slide.animateTo(
                     -turn.direction * screenWidth,
-                    tween(220, easing = FastOutSlowInEasing)
+                    tween(duration(220), easing = FastOutSlowInEasing)
                 )
                 controller.turn(turn.direction)
-                cloud.syncSoon(bookId)
                 slide.snapTo(0f)
             }
             busy = false
         }
     }
 
-    val paper = MaterialTheme.colorScheme.background
-    val ink = MaterialTheme.colorScheme.onBackground
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val theme = settings.readerTheme
+    val paper = if (theme == ReaderTheme.App) MaterialTheme.colorScheme.background else Color(theme.paper)
+    val ink = if (theme == ReaderTheme.App) MaterialTheme.colorScheme.onBackground else Color(theme.ink)
+    val muted = if (theme == ReaderTheme.App) MaterialTheme.colorScheme.onSurfaceVariant else Color(theme.muted)
+    val turner = remember(paper) { PageTurn(paper.toArgb()) }
+    val accent = MaterialTheme.colorScheme.primary
+    val highlight = remember(accent) {
+        android.graphics.Paint().apply { color = accent.copy(alpha = 0.32f).toArgb() }
+    }
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val cutout = WindowInsets.displayCutout.asPaddingValues()
@@ -225,8 +286,8 @@ fun ReaderScreen(
             .background(paper)
     ) {
         val wide = maxWidth >= 840.dp && maxWidth > maxHeight
-        val columns = if (wide && settings.spread) 2 else 1
-        val side = if (maxWidth >= 600.dp) 44.dp else 22.dp
+        val columns = if (wide && settings.spread && !settings.scrollMode) 2 else 1
+        val side = (if (maxWidth >= 600.dp) 44.dp else 22.dp) * settings.margins
         val gutter = 56.dp
         val left = side + cutout.calculateStartPadding(direction)
         val right = side + cutout.calculateEndPadding(direction)
@@ -244,34 +305,148 @@ fun ReaderScreen(
 
         if (pageWidth > 0 && pageHeight > 0) {
             val style = PageStyle(
-                pageWidth, pageHeight, textSize, LINE_SPACING, settings.justify, density.density
+                pageWidth, pageHeight, textSize, settings.lineSpacing, settings.justify, density.density,
+                dev.orbit.reader.settings.parseReplacements(settings.replacements)
             )
             LaunchedEffect(style, columns) { controller.setViewport(style, columns) }
         }
 
         val current = controller.current
         val inkColor = ink.toArgb()
+        // Reading by scrolling: taps do what they do on pages, a screen at a time.
+        fun scrollTap(point: Offset, width: Float) {
+            when {
+                selection != null -> selection = null
+                menu -> menu = false
+                point.x > width - cornerPx && point.y < cornerPx -> controller.toggleBookmark()
+                point.x < width * 0.3f -> when (settings.tapLeft) {
+                    TapAction.Back -> scrollCommands.trySend(-1)
+                    TapAction.Forward -> scrollCommands.trySend(+1)
+                    TapAction.Menu -> menu = true
+                    TapAction.Off -> {}
+                }
+                point.x > width * 0.7f -> when (settings.tapRight) {
+                    TapAction.Back -> scrollCommands.trySend(-1)
+                    TapAction.Forward -> scrollCommands.trySend(+1)
+                    TapAction.Menu -> menu = true
+                    TapAction.Off -> {}
+                }
+                else -> menu = true
+            }
+        }
+        val scrollMillis = current?.let { screen ->
+            val words = screen.chapter.words(screen.firstPage, screen.firstPage)
+            val speed = (controller.pace?.wordsPerMinute ?: 220).coerceAtLeast(60)
+            ((words * 60_000f / speed) * settings.autoTurn).coerceIn(4_000f, 900_000f)
+        } ?: 0f
+        if (settings.scrollMode) ScrollReader(
+            controller, leftPx, topPx, pageHeight.toFloat(), inkColor, highlight, selection,
+            scrollCommands,
+            auto = auto,
+            autoPaused = autoPaused || covered,
+            autoMillisPerScreen = scrollMillis,
+            onAutoProgress = { scrollProgress = it; autoMillis = scrollMillis },
+            onAutoEnd = { auto = false },
+            onTap = ::scrollTap,
+            onPicture = { path -> controller.loadImages(); pendingPicture = path },
+            onSelect = { selection = it },
+        ) else
         Canvas(
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .pointerInput(controller) {
-                    detectTapGestures { tap ->
-                        when {
-                            menu -> menu = false
-                            // The top right corner sets or removes a bookmark, as in Moon+.
-                            tap.x > size.width - cornerPx && tap.y < cornerPx ->
-                                controller.toggleBookmark()
-                            tap.x < size.width * 0.3f -> turns.trySend(Turn(-1))
-                            tap.x > size.width * 0.7f -> turns.trySend(Turn(+1))
-                            else -> menu = true
+                .pointerInput(controller, columns, leftPx, topPx, gutterPx) {
+                    // One handler for taps and long presses, so a long press never
+                    // also counts as a tap; swipes are left to the handler below.
+                    fun place(x: Float, y: Float): Triple<Screen, Int, Int>? {
+                        val screen = controller.current ?: return null
+                        val step = screen.chapter.style.pageWidth + gutterPx
+                        val column = ((x - leftPx) / step).toInt().coerceIn(0, screen.columns - 1)
+                        val page = screen.left + column
+                        val at = screen.chapter.hit(page, x - leftPx - column * step, y - topPx) ?: return null
+                        return Triple(screen, column, at)
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        // true: a tap; false: the finger moved (a swipe); null: a long press.
+                        val outcome: Boolean? = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            var result: Boolean? = null
+                            while (result == null) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                result = when {
+                                    change == null -> false
+                                    change.changedToUp() -> true
+                                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop -> false
+                                    else -> null
+                                }
+                            }
+                            result
+                        }
+                        val tap = down.position
+                        when (outcome) {
+                            true -> when {
+                                selection != null -> selection = null
+                                menu -> menu = false
+                                // The top right corner sets or removes a bookmark, as in Moon+.
+                                tap.x > size.width - cornerPx && tap.y < cornerPx ->
+                                    controller.toggleBookmark()
+                                tap.x < size.width * 0.3f -> when (settings.tapLeft) {
+                                    TapAction.Back -> turns.trySend(Turn(-1))
+                                    TapAction.Forward -> turns.trySend(Turn(+1))
+                                    TapAction.Menu -> menu = true
+                                    TapAction.Off -> {}
+                                }
+                                tap.x > size.width * 0.7f -> when (settings.tapRight) {
+                                    TapAction.Back -> turns.trySend(Turn(-1))
+                                    TapAction.Forward -> turns.trySend(Turn(+1))
+                                    TapAction.Menu -> menu = true
+                                    TapAction.Off -> {}
+                                }
+                                else -> menu = true
+                            }
+                            false -> {}
+                            null -> {
+                                // A long press: a picture opens on the whole screen,
+                                // a word gets selected and the finger extends it.
+                                val found = if (menu || busy) null else place(tap.x, tap.y)
+                                if (found != null) {
+                                    val (screen, column, at) = found
+                                    val picture = screen.chapter.pictureAt(at)
+                                    if (picture != null) {
+                                        controller.loadImages()
+                                        pendingPicture = picture.path
+                                    } else {
+                                        val (start, end) = screen.chapter.wordAt(at)
+                                        selection = TextSelection(
+                                            screen.chapter, screen.left + column, column, start, end, start, end
+                                        )
+                                        selecting = true
+                                        while (true) {
+                                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                            // Checked before consuming: a consumed change never reads as "up".
+                                            val lifted = !change.pressed
+                                            change.consume()
+                                            if (lifted) break
+                                            val there = place(change.position.x, change.position.y) ?: continue
+                                            val now = selection ?: break
+                                            if (there.first.chapter !== now.chapter || there.second != now.column) continue
+                                            val (wordStart, wordEnd) = there.first.chapter.wordAt(there.third)
+                                            selection = now.copy(
+                                                start = minOf(now.anchorStart, wordStart),
+                                                end = maxOf(now.anchorEnd, wordEnd),
+                                            )
+                                        }
+                                        selecting = false
+                                    }
+                                }
+                            }
                         }
                     }
                 }
                 .pointerInput(controller) {
                     var dragging = false
                     detectHorizontalDragGestures(
-                        onDragStart = { dragging = !busy && !menu },
+                        onDragStart = { dragging = !busy && !menu && !selecting && selection == null },
                         onDragCancel = {
                             if (dragging) scope.launch { slide.animateTo(0f, tween(160)) }
                             dragging = false
@@ -287,10 +462,9 @@ fun ReaderScreen(
                                         busy = true
                                         slide.animateTo(
                                             -towards * size.width.toFloat(),
-                                            tween(180, easing = FastOutSlowInEasing)
+                                            tween(duration(180), easing = FastOutSlowInEasing)
                                         )
                                         controller.turn(towards)
-                                        cloud.syncSoon(bookId)
                                         slide.snapTo(0f)
                                         busy = false
                                     } else {
@@ -303,6 +477,7 @@ fun ReaderScreen(
                     ) { change, amount ->
                         if (dragging) {
                             change.consume()
+                            touchY = change.position.y
                             val wanted = slide.value + amount
                             val neighbour = if (wanted < 0) controller.next else controller.previous
                             // Without a page to show the finger meets resistance.
@@ -315,20 +490,27 @@ fun ReaderScreen(
             val shift = slide.value
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
-                fun draw(screen: Screen?, dx: Float) {
-                    screen ?: return
+                turner.draw(
+                    native, settings.turnStyle, shift, size.width, size.height,
+                    if (touchY.isNaN()) size.height * 0.8f else touchY,
+                    current, controller.next, controller.previous,
+                ) { target, screen ->
                     for (column in 0 until screen.columns) {
+                        target.save()
+                        target.translate(leftPx + column * (screen.chapter.style.pageWidth + gutterPx), topPx)
+                        screen.chapter.draw(target, screen.left + column, inkColor)
+                        target.restore()
+                    }
+                }
+                val chosen = selection
+                if (chosen != null && chosen.page >= 0 && shift == 0f) {
+                    chosen.chapter.selectionPath(chosen.page, chosen.start, chosen.end)?.let { path ->
                         native.save()
-                        native.translate(
-                            dx + leftPx + column * (screen.chapter.style.pageWidth + gutterPx), topPx
-                        )
-                        screen.chapter.draw(native, screen.left + column, inkColor)
+                        native.translate(leftPx + chosen.column * (chosen.chapter.style.pageWidth + gutterPx), topPx)
+                        native.drawPath(path, highlight)
                         native.restore()
                     }
                 }
-                draw(current, shift)
-                if (shift < 0f) draw(controller.next, shift + size.width)
-                if (shift > 0f) draw(controller.previous, shift - size.width)
             }
         }
 
@@ -407,22 +589,107 @@ fun ReaderScreen(
                 }
             } else {
                 val roomy = pageWidthDp >= 560.dp
+                // A phone in portrait: clock, pages with the time left in the chapter,
+                // percent; the time left in the book would not fit.
+                val tight = pageWidthDp < 440.dp
                 FooterRow(footerStyle.offset(x = left).width(pageWidthDp)) {
                     ClockPart(battery, clock, muted)
                     Spacer(Modifier.weight(1f))
                     FooterText(
                         listOfNotNull(
-                            chapterLeft?.let { if (roomy) "$it осталось в главе" else "глава $it" },
+                            chapterLeft?.let {
+                                when {
+                                    roomy -> "$it осталось в главе"
+                                    tight -> "$it ·"
+                                    else -> "глава $it"
+                                }
+                            },
                             pageOf(0)
                         ),
                         muted
                     )
                     Spacer(Modifier.weight(1f))
-                    if (bookLeft != null) {
+                    if (bookLeft != null && !tight) {
                         FooterText(listOf(if (roomy) "$bookLeft осталось в книге" else "книга $bookLeft"), muted)
                         Spacer(Modifier.weight(1f))
                     }
                     FooterText(listOf(percent), muted)
+                }
+            }
+        }
+
+        // Automatic turns: the time of a screen is its words at the reading speed.
+        LaunchedEffect(current) { autoProgress.snapTo(0f) }
+        LaunchedEffect(auto, autoPaused, covered, current, settings.autoTurn, controller.pace) {
+            val screen = current
+            if (!auto || autoPaused || covered || screen == null || settings.scrollMode) return@LaunchedEffect
+            val words = screen.chapter.words(screen.firstPage, screen.lastPage)
+            val speed = (controller.pace?.wordsPerMinute ?: 220).coerceAtLeast(60)
+            // Pages of pictures get a few seconds of their own.
+            val millis = ((words * 60_000f / speed) * settings.autoTurn).coerceIn(4_000f, 900_000f)
+            autoMillis = millis
+            val left = ((1f - autoProgress.value) * millis).toInt().coerceAtLeast(1)
+            autoProgress.animateTo(1f, tween(left, easing = LinearEasing))
+            if (controller.next == null) {
+                auto = false
+            } else {
+                turns.trySend(Turn(+1))
+            }
+        }
+        if (auto && current != null) {
+            AutoCircle(
+                progress = if (settings.scrollMode) scrollProgress else autoProgress.value,
+                secondsLeft = ((1f - (if (settings.scrollMode) scrollProgress else autoProgress.value)) * autoMillis / 1000f).roundToInt(),
+                secondsPerScreen = (autoMillis / 1000f).roundToInt(),
+                paused = autoPaused,
+                color = ink,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp),
+                toggle = { autoPaused = !autoPaused },
+                faster = { settings.autoTurn = settings.autoTurn / 1.15f },
+                slower = { settings.autoTurn = settings.autoTurn * 1.15f },
+                stop = { auto = false; autoPaused = false },
+            )
+        }
+
+        // What can be done with selected words.
+        val chosen = selection
+        if (chosen != null && !selecting) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val words = remember(chosen) { chosen.chapter.selectedText(chosen.start, chosen.end) }
+            Surface(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp, start = 16.dp, end = 16.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                tonalElevation = 6.dp,
+                shadowElevation = 8.dp
+            ) {
+                Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = {
+                        controller.addBookmarkAt(chosen.chapter.index, chosen.chapter.charsAt(chosen.start))
+                        selection = null
+                    }) { Text("В закладки") }
+                    TextButton(onClick = {
+                        val clip = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as android.content.ClipboardManager
+                        clip.setPrimaryClip(android.content.ClipData.newPlainText("Orbit", words))
+                        selection = null
+                    }) { Text("Копировать") }
+                    TextButton(onClick = {
+                        controller.search(words)
+                        selection = null
+                        panel = PanelTab.Search
+                    }) { Text("Найти") }
+                    TextButton(onClick = {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, words)
+                        context.startActivity(android.content.Intent.createChooser(send, null))
+                        selection = null
+                    }) { Text("Поделиться") }
+                    TextButton(onClick = { selection = null }) { Text("✕") }
                 }
             }
         }
@@ -447,12 +714,14 @@ fun ReaderScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Открыта позиция с другого устройства",
+                        "Позиция с другого устройства",
+                        Modifier.weight(1f, fill = false),
                         color = MaterialTheme.colorScheme.inverseOnSurface,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2
                     )
                     TextButton(onClick = { controller.goBack() }) {
-                        Text("Вернуться", color = MaterialTheme.colorScheme.inversePrimary)
+                        Text("Вернуться", color = MaterialTheme.colorScheme.inversePrimary, maxLines = 1, softWrap = false)
                     }
                     TextButton(onClick = { controller.forgetBack() }) {
                         Text("✕", color = MaterialTheme.colorScheme.inverseOnSurface)
@@ -468,7 +737,8 @@ fun ReaderScreen(
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut()
         ) {
-            TopMenu(controller, ink, muted, onClose)
+            // Menus keep the colours of the app, whatever the page looks like.
+            TopMenu(controller, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurfaceVariant, onClose)
         }
         AnimatedVisibility(
             menu && current != null,
@@ -478,10 +748,18 @@ fun ReaderScreen(
         ) {
             val dark = paper.luminance() < 0.5f
             BottomMenu(
-                controller, ink, muted,
-                toggleNight = { settings.theme = if (dark) ThemeMode.Light else ThemeMode.Dark },
+                controller, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurfaceVariant,
+                toggleNight = {
+                    if (settings.readerTheme == ReaderTheme.App) {
+                        settings.theme = if (dark) ThemeMode.Light else ThemeMode.Dark
+                    } else {
+                        settings.readerTheme = if (settings.readerTheme.dark) ReaderTheme.Paper else ReaderTheme.Night
+                    }
+                },
                 openPanel = { tab -> panel = tab; menu = false },
                 openAppearance = { appearance = true },
+                auto = auto,
+                toggleAuto = { auto = !auto; autoPaused = false; menu = false },
             )
         }
 
@@ -555,6 +833,33 @@ fun ReaderScreen(
             Appearance(settings)
         }
     }
+
+    // A newer position from another device: go there or stay, as in Moon+.
+    controller.offered?.let { saved ->
+        val place = controller.sectionAt(saved.chapter.toInt(), saved.offset.toInt())
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { controller.declineOffered() },
+            title = { Text("Новая позиция") },
+            text = {
+                Text(
+                    // A position taken from Moon+ is recorded as this device's own.
+                    "${if (saved.own) "В Moon+ Reader" else deviceName(saved.device)}: ${percentText(saved.percent)}" +
+                        (if (place.isNotBlank()) ", «$place»" else "") +
+                        ".\nНа этом устройстве: ${percentText(controller.offeredFrom ?: controller.fraction())}. Перейти на новую?"
+                )
+            },
+            confirmButton = { TextButton(onClick = { controller.acceptOffered() }) { Text("Да") } },
+            dismissButton = { TextButton(onClick = { controller.declineOffered() }) { Text("Нет") } }
+        )
+    }
+}
+
+/** Who read to a position, in words. */
+private fun deviceName(device: String): String = when {
+    device.startsWith("desktop") -> "На компьютере"
+    device.startsWith("android") -> "На другом Android-устройстве"
+    device.all { it.isDigit() } || device.isBlank() -> "В Moon+ Reader"
+    else -> "На устройстве $device"
 }
 
 @Composable
@@ -634,6 +939,8 @@ private fun BottomMenu(
     toggleNight: () -> Unit,
     openPanel: (PanelTab) -> Unit,
     openAppearance: () -> Unit,
+    auto: Boolean,
+    toggleAuto: () -> Unit,
 ) {
     Surface(tonalElevation = 3.dp, shadowElevation = 6.dp) {
         var dragged by remember { mutableStateOf<Float?>(null) }
@@ -682,13 +989,12 @@ private fun BottomMenu(
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                MenuButton("День/Ночь", toggleNight) { DayNightGlyph(ink) }
+                MenuButton("Ночь", toggleNight) { DayNightGlyph(ink) }
                 MenuButton("Главы", { openPanel(PanelTab.Chapters) }) { ListGlyph(ink) }
-                MenuButton("Закладки", { openPanel(PanelTab.Bookmarks) }) {
-                    BookmarkGlyph(ink, filled = false)
-                }
-                MenuButton("Картинки", { openPanel(PanelTab.Pictures) }) { PictureGlyph(ink) }
                 MenuButton("Поиск", { openPanel(PanelTab.Search) }) { SearchGlyph(ink) }
+                MenuButton(if (auto) "Стоп" else "Авто", toggleAuto) {
+                    Text(if (auto) "■" else "▶", color = ink, fontSize = 18.sp, lineHeight = 18.sp)
+                }
                 MenuButton("Вид", openAppearance) {
                     Text("Aa", color = ink, fontSize = 18.sp, lineHeight = 18.sp)
                 }
@@ -698,17 +1004,20 @@ private fun BottomMenu(
 }
 
 @Composable
-private fun MenuButton(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+private fun RowScope.MenuButton(label: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    // Equal shares of the width: seven buttons fit a phone in portrait.
     Column(
         Modifier
+            .weight(1f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 2.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.height(26.dp), contentAlignment = Alignment.Center) { icon() }
         Text(
-            label, style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1
+            label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -722,65 +1031,12 @@ private fun Appearance(settings: Settings) {
     Column(
         Modifier
             .fillMaxWidth()
+            .verticalScroll(androidx.compose.foundation.rememberScrollState())
             .padding(horizontal = 24.dp)
             .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Вид", style = MaterialTheme.typography.titleLarge)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Размер текста", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            OutlinedButton(
-                onClick = { settings.fontSize -= 1f },
-                enabled = settings.fontSize > Settings.MIN_FONT
-            ) { Text("А−") }
-            Text(
-                "${settings.fontSize.roundToInt()}",
-                Modifier.width(48.dp),
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center
-            )
-            OutlinedButton(
-                onClick = { settings.fontSize += 1f },
-                enabled = settings.fontSize < Settings.MAX_FONT
-            ) { Text("А+") }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Тема", style = MaterialTheme.typography.bodyLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((mode, label) in listOf(
-                    ThemeMode.System to "Как в системе",
-                    ThemeMode.Light to "Светлая",
-                    ThemeMode.Dark to "Тёмная",
-                )) {
-                    FilterChip(
-                        selected = settings.theme == mode,
-                        onClick = { settings.theme = mode },
-                        label = { Text(label) }
-                    )
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Две страницы", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "На планшете в горизонтальном положении",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(checked = settings.spread, onCheckedChange = { settings.spread = it })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Ровный правый край", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "Выравнивание по ширине с переносами слов",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(checked = settings.justify, onCheckedChange = { settings.justify = it })
-        }
+        dev.orbit.reader.settings.ReaderOptions(settings)
     }
 }

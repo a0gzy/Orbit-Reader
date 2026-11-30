@@ -942,7 +942,12 @@ impl App {
                     self.moon_readable = data.moon_error.is_none();
                     self.apply_moon(data.moon);
                     // The .po file is the position of record for books Moon+ Reader shares.
-                    let native_books: BTreeSet<_> = self.store.moon_links.keys().cloned().collect();
+                    // Only while the exchange with Moon+ is on.
+                    let native_books: BTreeSet<_> = if self.store.settings.dropbox.moon {
+                        self.store.moon_links.keys().cloned().collect()
+                    } else {
+                        BTreeSet::new()
+                    };
                     for snap in data.regular {
                         self.merge(snap)
                     }
@@ -3037,6 +3042,23 @@ fn main() -> eframe::Result {
         .position(|s| s == "--screenshot")
         .and_then(|i| args.get(i + 1))
         .map(PathBuf::from);
+    // One window per library: two copies would overwrite each other's
+    // positions. Checks (`--screenshot`, `--data`) run beside the real one.
+    let _single = if shot.is_none() && !args.iter().any(|a| a == "--data") {
+        match std::net::TcpListener::bind(("127.0.0.1", 47613)) {
+            Ok(lock) => Some(lock),
+            Err(_) => {
+                rfd::MessageDialog::new()
+                    .set_title("Orbit Reader")
+                    .set_description("Orbit Reader уже открыт. Переключитесь на его окно на панели задач.")
+                    .set_level(rfd::MessageLevel::Info)
+                    .show();
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Orbit Reader")
         .with_inner_size([1180., 820.])

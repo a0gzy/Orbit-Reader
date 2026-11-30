@@ -659,6 +659,8 @@ pub struct CloudConfig {
     pub root: String,
     /// A local stand-in for Dropbox (`http://127.0.0.1:…`), for checks.
     pub test_server: Option<String>,
+    /// Exchange positions with Moon+ Reader through its .po files.
+    pub moon: bool,
 }
 
 impl CloudConfig {
@@ -668,6 +670,7 @@ impl CloudConfig {
             root: self.root.trim().to_owned(),
             enabled: true,
             test_server: self.test_server.clone().filter(|s| !s.trim().is_empty()),
+            moon: self.moon,
         }
     }
 }
@@ -727,12 +730,23 @@ impl From<cloud::Peek> for RemotePeek {
     }
 }
 
+/// Where this device was in a book before another position replaced it.
+#[derive(uniffi::Record)]
+pub struct PlaceLeft {
+    pub book_id: String,
+    pub chapter: u32,
+    pub offset: u32,
+    pub percent: f32,
+}
+
 #[derive(uniffi::Record)]
 pub struct SyncReport {
     /// Messages for the reader, one line each.
     pub log: Vec<String>,
     /// Books whose position was replaced by another device or Moon+ Reader.
     pub moved: Vec<String>,
+    /// The places this device was at before, for "stay here".
+    pub replaced: Vec<PlaceLeft>,
     /// Everything that had to reach Dropbox got there.
     pub complete: bool,
 }
@@ -855,12 +869,18 @@ impl OrbitLibrary {
     /// book being read; its position is offered to Moon+ when it moved.
     pub fn sync(&self, config: CloudConfig, token: String, current: Option<String>) -> Outcome<SyncReport> {
         let round = self.with_session(&config, &token, |client| {
-            Ok(cloud::sync(&self.shelf, client, current.as_deref()))
+            Ok(cloud::sync(&self.shelf, client, current.as_deref(), config.moon))
         })?;
         let moved = round.moved;
+        let replaced = round
+            .replaced
+            .into_iter()
+            .map(|p| PlaceLeft { book_id: p.book_id, chapter: p.chapter as u32, offset: p.offset as u32, percent: p.percent })
+            .collect();
         Ok(SyncReport {
             log: round.log,
             moved,
+            replaced,
             complete: round.complete,
         })
     }

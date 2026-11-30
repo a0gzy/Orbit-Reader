@@ -59,11 +59,13 @@ fun StatsScreen(library: OrbitLibrary, open: (String) -> Unit, close: () -> Unit
                 Text("Статистика чтения", style = MaterialTheme.typography.headlineMedium)
             }
             val data = summary ?: return@Column
-            Row(
+            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+            androidx.compose.foundation.layout.FlowRow(
                 Modifier
                     .widthIn(max = 900.dp)
                     .padding(vertical = 16.dp, horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(28.dp)
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Figure(duration(data.seconds), "всего чтения")
                 Figure(String.format(Locale.forLanguageTag("ru"), "%,d", data.words.toLong()), "слов прочитано")

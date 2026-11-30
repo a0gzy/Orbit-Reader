@@ -81,7 +81,7 @@ fun SettingsScreen(library: OrbitLibrary, settings: Settings, cloud: Cloud, clos
                 Section("Dropbox")
                 DropboxSettings(cloud)
                 Section("Чтение")
-                ReadingSettings(settings)
+                ReaderOptions(settings)
                 Section("О приложении")
                 Text(
                     "Orbit Reader ${BuildConfig.VERSION_NAME} · устройство ${library.device()}",
@@ -121,20 +121,28 @@ private fun DropboxSettings(cloud: Cloud) {
         cloud.status?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Button(onClick = { cloud.syncNow() }, enabled = !cloud.syncing) { Text("Синхронизировать сейчас") }
             if (cloud.syncing) CircularProgressIndicator(Modifier.width(24.dp).height(24.dp))
             OutlinedButton(onClick = { cloud.signOut() }) { Text("Выйти") }
         }
         Toggle(
             "Синхронизировать сами",
-            "При открытии и закрытии книги, через полминуты после листания и когда приложение уходит с экрана",
+            "Страница сохраняется на устройстве при каждом листании; в Dropbox — при открытии и закрытии книги, когда приложение сворачивается или гаснет экран, и при возвращении",
             cloud.autoSync
         ) { cloud.setAuto(it) }
+        Toggle(
+            "Синхронизация с Moon+ Reader",
+            "Позиция книги обменивается с Moon+ через его файлы .po в папке ${cloud.root}. " +
+                "Выключите, если Moon+ больше не используете",
+            cloud.moonSync
+        ) { cloud.setMoon(it) }
         Text(
-            "Позиции, закладки и статистика идут через orbit-progress-v1.json — так же, как у Orbit на компьютере. " +
-                "С Moon+ Reader позиция обменивается через его файлы .po: для этого книга должна лежать в папке ${cloud.root} " +
-                "под тем же именем, что у Moon+.",
+            "Позиции, закладки, статистика, серии и теги идут через orbit-progress-v1.json — так же, как у Orbit на компьютере.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -222,30 +230,6 @@ private fun DropboxSettings(cloud: Cloud) {
         }
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-}
-
-@Composable
-private fun ReadingSettings(settings: Settings) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Размер текста", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        OutlinedButton(onClick = { settings.fontSize -= 1f }, enabled = settings.fontSize > Settings.MIN_FONT) { Text("А−") }
-        Text("${settings.fontSize.roundToInt()}", Modifier.width(48.dp), style = MaterialTheme.typography.titleMedium)
-        OutlinedButton(onClick = { settings.fontSize += 1f }, enabled = settings.fontSize < Settings.MAX_FONT) { Text("А+") }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Тема", style = MaterialTheme.typography.bodyLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((mode, label) in listOf(
-                ThemeMode.System to "Как в системе",
-                ThemeMode.Light to "Светлая",
-                ThemeMode.Dark to "Тёмная",
-            )) {
-                FilterChip(selected = settings.theme == mode, onClick = { settings.theme = mode }, label = { Text(label) })
-            }
-        }
-    }
-    Toggle("Две страницы", "На планшете в горизонтальном положении", settings.spread) { settings.spread = it }
-    Toggle("Ровный правый край", "Выравнивание по ширине с переносами слов", settings.justify) { settings.justify = it }
 }
 
 @Composable

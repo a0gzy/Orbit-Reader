@@ -171,7 +171,8 @@ pub fn read_channels(
     };
     if settings.dropbox.enabled {
         let client = dropbox::connect(&settings.dropbox)?;
-        match client.moon_positions(moon_names, moon_seen) {
+        let positions = if settings.dropbox.moon { client.moon_positions(moon_names, moon_seen) } else { Ok(Vec::new()) };
+        match positions {
             Ok(moon) => out.moon = moon,
             Err(error) => out.moon_error = Some(error),
         }
@@ -208,7 +209,7 @@ pub fn publish_channels(
     if settings.dropbox.enabled {
         match dropbox::connect(&settings.dropbox) {
             Ok(client) => {
-                moon_result = moon.map(|request| request.run(&client));
+                moon_result = moon.filter(|_| settings.dropbox.moon).map(|request| request.run(&client));
                 let result = dropbox_revision.and_then(|revision| client.write_snapshot(snapshot, revision));
                 log.push(match result {
                     Ok(()) => "OK: Dropbox".into(),

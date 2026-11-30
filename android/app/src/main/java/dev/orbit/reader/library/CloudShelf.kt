@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -180,9 +181,9 @@ fun CloudShelf(
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
+            // Title, then buttons and search wrapping onto new lines on a phone.
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Column {
                         Text("Книги в Dropbox", style = MaterialTheme.typography.headlineMedium)
                         Text(
                             buildString {
@@ -192,22 +193,28 @@ fun CloudShelf(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    if (loading) CircularProgressIndicator(Modifier.size(28.dp))
-                    Spacer(Modifier.width(12.dp))
+                }
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(onClick = { load() }, enabled = !loading) { Text("Обновить") }
-                    Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = { fresh.forEach { download(it, open = false) } },
                         enabled = fresh.isNotEmpty() && downloading.isEmpty()
                     ) { Text("Скачать новые") }
+                    if (loading) CircularProgressIndicator(Modifier.size(28.dp).align(Alignment.CenterVertically))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     OutlinedTextField(
-                        query, { query = it }, Modifier.weight(1f),
+                        query, { query = it }, Modifier.widthIn(min = 220.dp, max = 520.dp),
                         placeholder = { Text("Название, автор, серия") }, singleLine = true
                     )
-                    Spacer(Modifier.width(12.dp))
                     Row(
                         Modifier.clickable { hideShelved = !hideShelved },
                         verticalAlignment = Alignment.CenterVertically

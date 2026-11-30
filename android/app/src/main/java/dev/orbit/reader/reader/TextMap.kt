@@ -79,35 +79,115 @@ private fun breakable(c: CharArray, n: Int, at: Int): Boolean {
 private const val SOFT_HYPHEN = '­'
 
 /**
+ * Whole words replaced in the displayed text ("Санни" shown as "Sunny"), and
+ * the way between positions in the original and in the replaced text. A
+ * position inside a replaced word maps to the start of the word.
+ */
+class Replacement(original: String, rules: List<Pair<String, String>>) {
+    private val origStart: IntArray
+    private val origEnd: IntArray
+    private val replStart: IntArray
+    private val replEnd: IntArray
+    val text: String
+
+    init {
+        val found = ArrayList<Triple<Int, Int, String>>()
+        for ((from, to) in rules) {
+            if (from.isEmpty()) continue
+            var at = original.indexOf(from)
+            while (at >= 0) {
+                val end = at + from.length
+                val before = if (at > 0) original[at - 1] else ' '
+                val after = if (end < original.length) original[end] else ' '
+                if (!before.isLetterOrDigit() && !after.isLetterOrDigit()) found += Triple(at, end, to)
+                at = original.indexOf(from, end)
+            }
+        }
+        // Earlier first; at one place the longer rule wins; overlaps are dropped.
+        found.sortWith(compareBy<Triple<Int, Int, String>> { it.first }.thenByDescending { it.second })
+        val kept = ArrayList<Triple<Int, Int, String>>()
+        for (match in found) if (kept.isEmpty() || match.first >= kept.last().second) kept += match
+        origStart = IntArray(kept.size)
+        origEnd = IntArray(kept.size)
+        replStart = IntArray(kept.size)
+        replEnd = IntArray(kept.size)
+        val out = StringBuilder(original.length)
+        var from = 0
+        kept.forEachIndexed { i, (start, end, to) ->
+            out.append(original, from, start)
+            origStart[i] = start
+            origEnd[i] = end
+            replStart[i] = out.length
+            out.append(to)
+            replEnd[i] = out.length
+            from = end
+        }
+        out.append(original, from, original.length)
+        text = if (kept.isEmpty()) original else out.toString()
+    }
+
+    private fun last(starts: IntArray, at: Int): Int {
+        var low = 0
+        var high = starts.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (starts[middle] <= at) low = middle + 1 else high = middle
+        }
+        return low - 1
+    }
+
+    /** UTF-16 index in the original -> index in the replaced text. */
+    fun toReplaced(at: Int): Int {
+        val i = last(origStart, at)
+        if (i < 0) return at
+        return if (at < origEnd[i]) replStart[i] else at - origEnd[i] + replEnd[i]
+    }
+
+    /** UTF-16 index in the replaced text -> index in the original. */
+    fun toOriginal(at: Int): Int {
+        val i = last(replStart, at)
+        if (i < 0) return at
+        return if (at < replEnd[i]) origStart[i] else at - replEnd[i] + origEnd[i]
+    }
+}
+
+/**
  * The text as it is laid out, and the way back to the text of the core.
  *
  * The core counts positions in characters (Unicode code points). Android
  * layouts count UTF-16 units of the displayed string, which also carries the
- * soft hyphens added here. Every position crossing the border between the two
- * goes through this class.
+ * soft hyphens added here and the replaced names. Every position crossing the
+ * border between the two goes through this class.
  */
-class TextMap(val original: String, hyphenate: Boolean) {
-    /** Indices in `original` (UTF-16) that got a soft hyphen in front. */
-    private val inserts: IntArray = if (hyphenate) russianBreaks(original) else IntArray(0)
+class TextMap(
+    val original: String,
+    hyphenate: Boolean,
+    rules: List<Pair<String, String>> = emptyList(),
+) {
+    private val names = Replacement(original, rules)
+    private val shown = names.text
+
+    /** Indices in the replaced text (UTF-16) that got a soft hyphen in front. */
+    private val inserts: IntArray = if (hyphenate) russianBreaks(shown) else IntArray(0)
     private val plain = original.none { it.isSurrogate() }
 
     val display: String = if (inserts.isEmpty()) {
-        original
+        shown
     } else {
-        val out = StringBuilder(original.length + inserts.size)
+        val out = StringBuilder(shown.length + inserts.size)
         var from = 0
         for (at in inserts) {
-            out.append(original, from, at).append(SOFT_HYPHEN)
+            out.append(shown, from, at).append(SOFT_HYPHEN)
             from = at
         }
-        out.append(original, from, original.length).toString()
+        out.append(shown, from, shown.length).toString()
     }
 
     /** Length of the original text in characters. */
     val chars: Int = if (plain) original.length else original.codePointCount(0, original.length)
 
     private fun insertsUpTo(index: Int): Int {
-        // Number of inserts placed at an original index <= `index`.
+        // Number of inserts placed at a replaced-text index <= `index`.
         var low = 0
         var high = inserts.size
         while (low < high) {
@@ -121,7 +201,8 @@ class TextMap(val original: String, hyphenate: Boolean) {
     fun toDisplay(chars: Int): Int {
         val unit = if (plain) chars.coerceIn(0, original.length)
         else original.offsetByCodePoints(0, chars.coerceIn(0, this.chars))
-        return unit + insertsUpTo(unit)
+        val replaced = names.toReplaced(unit)
+        return replaced + insertsUpTo(replaced)
     }
 
     /** Index in the displayed string -> offset in characters of the core. */
@@ -133,7 +214,8 @@ class TextMap(val original: String, hyphenate: Boolean) {
             val middle = (low + high) ushr 1
             if (inserts[middle] + middle < display) low = middle + 1 else high = middle
         }
-        val unit = (display - low).coerceIn(0, original.length)
+        val replaced = (display - low).coerceIn(0, shown.length)
+        val unit = names.toOriginal(replaced).coerceIn(0, original.length)
         return if (plain) unit else original.codePointCount(0, unit)
     }
 

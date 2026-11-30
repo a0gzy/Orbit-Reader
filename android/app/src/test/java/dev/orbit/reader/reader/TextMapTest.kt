@@ -58,4 +58,26 @@ class TextMapTest {
         assertEquals(9, map.toDisplay(9))
         assertEquals(9, map.toChars(9))
     }
+
+    @Test
+    fun replacedNamesKeepPositionsOfTheCore() {
+        val original = "Санни и Кэсси. Санниват не трогаем, Санни!"
+        val map = TextMap(original, hyphenate = false, rules = listOf("Санни" to "Sunny", "Кэсси" to "Cassie"))
+        assertEquals("Sunny и Cassie. Санниват не трогаем, Sunny!", map.display)
+        // Outside the names positions move by the difference in length.
+        val i = original.indexOf("и Кэсси")
+        assertEquals(map.display.indexOf("и Cassie"), map.toDisplay(i))
+        assertEquals(i, map.toChars(map.toDisplay(i)))
+        // Inside a replaced name everything maps to its start.
+        val cassie = original.indexOf("Кэсси")
+        assertEquals(cassie, map.toChars(map.display.indexOf("Cassie") + 3))
+        assertEquals(map.display.indexOf("Cassie"), map.toDisplay(cassie + 2))
+        val tail = original.lastIndexOf("Санни")
+        assertEquals(tail, map.toChars(map.toDisplay(tail)))
+        assertEquals(original.length, map.toChars(map.display.length))
+        // With hyphens as well.
+        val both = TextMap("Санни проходили мимо", hyphenate = true, rules = listOf("Санни" to "Sunny"))
+        assertEquals(6, both.toChars(both.toDisplay(6)))
+        assertTrue(both.display.startsWith("Sunny про"))
+    }
 }

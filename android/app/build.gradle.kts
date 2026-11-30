@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
@@ -8,6 +10,11 @@ val workspace: File = rootProject.projectDir.parentFile
 val rustLibs = layout.buildDirectory.dir("rust/jniLibs")
 val rustBindings = layout.buildDirectory.dir("rust/kotlin")
 val abis = listOf("arm64-v8a", "x86_64")
+
+// Settings of this machine that stay out of the repository.
+val local = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
 
 android {
     namespace = "dev.orbit.reader"
@@ -20,16 +27,32 @@ android {
         applicationId = "dev.orbit.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        // The app's Dropbox client id (a public PKCE client id, not a secret),
+        // read from local.properties so it stays out of the repository.
+        buildConfigField("String", "DROPBOX_APP_KEY", "\"${local.getProperty("dropbox.appKey", "")}\"")
         ndk {
             abiFilters += abis
+        }
+    }
+
+    // The permanent key of the app: kept outside the repository, named in
+    // local.properties. Every update must be signed with it, or Android refuses
+    // to install it over the previous version.
+    val release = local.getProperty("signing.storeFile")?.let { path ->
+        signingConfigs.create("release") {
+            storeFile = file(path)
+            storePassword = local.getProperty("signing.storePassword")
+            keyAlias = local.getProperty("signing.keyAlias")
+            keyPassword = local.getProperty("signing.storePassword")
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = release
         }
     }
 
@@ -40,6 +63,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     sourceSets {

@@ -27,6 +27,10 @@ pub struct Config {
     pub app_key: String,
     pub root: String,
     pub enabled: bool,
+    /// A local server that stands in for Dropbox in checks, such as
+    /// `http://127.0.0.1:8787`. Only loopback addresses are accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_server: Option<String>,
 }
 
 impl Default for Config {
@@ -35,6 +39,7 @@ impl Default for Config {
             app_key: String::new(),
             root: "/Apps/Books".into(),
             enabled: false,
+            test_server: None,
         }
     }
 }
@@ -56,6 +61,22 @@ pub struct Login {
 }
 
 pub fn begin_login(key: &str) -> Result<Login, String> {
+    begin_login_with(&Config {
+        app_key: key.into(),
+        ..Config::default()
+    })
+}
+
+/// `begin_login` for a configuration, which may name a local test server.
+pub fn begin_login_with(config: &Config) -> Result<Login, String> {
+    let mut login = begin_login_at(&config.app_key)?;
+    if let Some(base) = test_base(config)? {
+        login.url = login.url.replacen("https://www.dropbox.com", &base, 1);
+    }
+    Ok(login)
+}
+
+fn begin_login_at(key: &str) -> Result<Login, String> {
     let key = checked_key(key)?;
     let mut random = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut random);
@@ -79,8 +100,22 @@ pub fn begin_login(key: &str) -> Result<Login, String> {
 /// Exchanges the code for a refresh token. The caller keeps the token in the
 /// secure storage of its platform; the core never stores it.
 pub fn finish_login(key: &str, verifier: &str, code: &str) -> Result<String, String> {
+    finish_login_with(
+        &Config {
+            app_key: key.into(),
+            ..Config::default()
+        },
+        verifier,
+        code,
+    )
+}
+
+/// `finish_login` for a configuration, which may name a local test server.
+pub fn finish_login_with(config: &Config, verifier: &str, code: &str) -> Result<String, String> {
+    let key = &config.app_key;
     let reply = token_request(
         &http::client()?,
+        test_base(config)?.as_deref(),
         &[
             ("client_id", checked_key(key)?),
             ("grant_type", "authorization_code"),
@@ -94,9 +129,22 @@ pub fn finish_login(key: &str, verifier: &str, code: &str) -> Result<String, Str
         .ok_or_else(|| "Dropbox не вернул refresh token".into())
 }
 
-fn token_request(client: &Client, form: &[(&str, &str)]) -> Result<Value, String> {
+/// The local test server of a configuration; anything but a loopback address
+/// is refused, so a stored setting can never send tokens elsewhere.
+pub fn test_base(config: &Config) -> Result<Option<String>, String> {
+    let Some(server) = config.test_server.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let url = reqwest::Url::parse(server).map_err(|e| e.to_string())?;
+    if url.scheme() != "http" || !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
+        return Err("Тестовый сервер Dropbox должен быть на этом устройстве (http://127.0.0.1:…)".into());
+    }
+    Ok(Some(server.trim_end_matches('/').to_owned()))
+}
+
+fn token_request(client: &Client, base: Option<&str>, form: &[(&str, &str)]) -> Result<Value, String> {
     let r = client
-        .post(format!("{API}/oauth2/token"))
+        .post(format!("{}/oauth2/token", base.unwrap_or(API)))
         .form(form)
         .send()
         .map_err(|e| e.to_string())?;
@@ -128,7 +176,7 @@ pub struct Dropbox {
     client: Client,
     token: String,
     root: String,
-    #[cfg(test)]
+    /// Base address of a local test server instead of Dropbox.
     mock_base: Option<String>,
 }
 
@@ -218,8 +266,10 @@ impl Dropbox {
     pub fn connect(config: &Config, refresh_token: &str) -> Result<Self, String> {
         let root = checked_root(&config.root)?.to_owned();
         let client = http::client()?;
+        let base = test_base(config)?;
         let reply = token_request(
             &client,
+            base.as_deref(),
             &[
                 ("client_id", checked_key(&config.app_key)?),
                 ("grant_type", "refresh_token"),
@@ -234,13 +284,11 @@ impl Dropbox {
             client,
             token,
             root,
-            #[cfg(test)]
-            mock_base: None,
+            mock_base: base,
         })
     }
 
     fn endpoint(&self, host: &str, method: &str) -> String {
-        #[cfg(test)]
         if let Some(mock_base) = &self.mock_base {
             return format!("{mock_base}/2/files/{method}");
         }
@@ -321,6 +369,46 @@ impl Dropbox {
             return Err("Загруженный файл Dropbox имеет неверный размер".into());
         }
         Ok(Some((bytes, meta)))
+    }
+
+    /// Bytes `start..start + len` of a book file as it is at `file.rev`: enough
+    /// to read the cover of an EPUB without downloading the whole book.
+    pub fn read_range(&self, file: &File, start: u64, len: u64) -> Result<Vec<u8>, String> {
+        if start >= file.size || len == 0 {
+            return Ok(Vec::new());
+        }
+        let end = (start + len).min(file.size) - 1;
+        let res = self
+            .client
+            .post(self.endpoint(CONTENT, "download"))
+            .bearer_auth(&self.token)
+            .header(
+                "Dropbox-API-Arg",
+                header_arg(&json!({"path": format!("{}/{}", self.root, file.name)})),
+            )
+            .header("Range", format!("bytes={start}-{end}"))
+            .send()
+            .map_err(|e| e.to_string())?;
+        let res = checked(res).map_err(|e| e.message())?;
+        let partial = res.status() == StatusCode::PARTIAL_CONTENT;
+        let rev = res
+            .headers()
+            .get("Dropbox-API-Result")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| serde_json::from_str::<File>(s).ok())
+            .map(|meta| meta.rev);
+        if rev.is_some_and(|rev| rev != file.rev) {
+            return Err("Книга изменилась в Dropbox. Обновите список.".into());
+        }
+        let mut bytes = Vec::new();
+        if partial {
+            res.take(end - start + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        } else {
+            // A server that ignores ranges sends the file from its start.
+            res.take(end + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            bytes.drain(..(start as usize).min(bytes.len()));
+        }
+        Ok(bytes)
     }
 
     pub fn download_book(&self, file: &File) -> Result<Vec<u8>, String> {

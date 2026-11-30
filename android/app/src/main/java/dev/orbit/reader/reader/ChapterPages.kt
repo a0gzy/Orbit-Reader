@@ -197,6 +197,20 @@ class ChapterPages private constructor(
         return text.substring(from, to.coerceAtLeast(from))
     }
 
+    /** Words from a character offset to the end of the chapter. */
+    fun wordsFrom(offset: Int): Int {
+        val text = content.text
+        return countWords(text, text.offsetByCodePoints(0, offset.coerceIn(0, map.chars)))
+    }
+
+    /** Words on the pages `first..last`. */
+    fun words(first: Int, last: Int): Int {
+        val text = content.text
+        val from = text.offsetByCodePoints(0, pageStart(first).coerceIn(0, map.chars))
+        val to = text.offsetByCodePoints(0, pageEnd(last).coerceIn(0, map.chars))
+        return countWords(text, from, to)
+    }
+
     fun draw(canvas: Canvas, page: Int, color: Int) {
         if (page !in 0 until pageCount) return
         val first = breaks[page]

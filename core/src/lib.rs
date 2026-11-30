@@ -3,10 +3,13 @@
 //! built by `books`, so all apps link this crate instead of parsing books
 //! themselves.
 pub mod books;
+pub mod catalog;
+pub mod cloud;
 pub mod dropbox;
 pub mod http;
 pub mod moon;
 pub mod progress;
+pub mod search;
 pub mod shelf;
 pub mod statistics;
 

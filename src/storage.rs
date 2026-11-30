@@ -62,7 +62,7 @@ pub fn list(source: Source, settings: &Settings) -> Result<Vec<File>, String> {
         .into_iter()
         .filter(|f| book_extension(&f.name).is_some())
         .collect();
-    supported.sort_by_cached_key(|f| f.name.to_lowercase());
+    supported.sort_by(|a, b| orbit_core::catalog::natural(&a.name, &b.name));
     Ok(supported)
 }
 

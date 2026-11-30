@@ -1,10 +1,16 @@
 # Builds the Android app (Rust core, Kotlin bindings, APK) in one step.
 #
 #   .\build.ps1                      build the debug APK into ..\dist
+#   .\build.ps1 -Release             build the signed release APK (..\dist\OrbitReader.apk)
 #   .\build.ps1 -Install             also install it on the connected device
 #   .\build.ps1 -Install -Device 127.0.0.1:16448   connect to an emulator first
+#
+# The release APK is signed with the permanent key named in local.properties
+# (signing.storeFile, signing.storePassword, signing.keyAlias). Keep a copy of
+# that key file: without it no update can be installed over the app.
 param(
     [switch]$Install,
+    [switch]$Release,
     [string]$Device
 )
 
@@ -26,14 +32,26 @@ try {
         "sdk.dir=$($sdk -replace '\\', '/')" | Out-File -FilePath 'local.properties' -Encoding ascii
     }
 
-    & .\gradlew.bat :app:assembleDebug --console=plain
+    if ($Release) {
+        if (-not (Select-String -Path 'local.properties' -Pattern '^signing\.storeFile=' -Quiet)) {
+            throw 'No signing key in local.properties (signing.storeFile, signing.storePassword, signing.keyAlias).'
+        }
+        $task = ':app:assembleRelease'
+        $apk = 'app\build\outputs\apk\release\app-release.apk'
+        $name = 'OrbitReader.apk'
+    } else {
+        $task = ':app:assembleDebug'
+        $apk = 'app\build\outputs\apk\debug\app-debug.apk'
+        $name = 'OrbitReader-debug.apk'
+    }
+
+    & .\gradlew.bat $task --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Build failed. See the Gradle output above.' }
 
-    $apk = 'app\build\outputs\apk\debug\app-debug.apk'
     if (-not (Test-Path $apk)) { throw "APK not found: $apk" }
     $dist = Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
-    $target = Join-Path $dist 'OrbitReader-debug.apk'
+    $target = Join-Path $dist $name
     Copy-Item $apk $target -Force
     Write-Output "APK: $target ($([math]::Round((Get-Item $target).Length / 1MB, 1)) MB)"
 

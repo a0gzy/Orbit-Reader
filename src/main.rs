@@ -8,7 +8,7 @@ mod sync;
 mod turn;
 use books::Book;
 // Book parsing, progress and the Moon+ bridge are shared with the Android app.
-use orbit_core::{books, moon, statistics};
+use orbit_core::{books, catalog, moon, statistics};
 pub use orbit_core::{Progress, Snapshot};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,13 @@ const GREEN: Color32 = Color32::from_rgb(47, 102, 82);
 const INK: Color32 = Color32::from_rgb(41, 49, 44);
 const MUTED: Color32 = Color32::from_rgb(100, 109, 101);
 const PAPER: Color32 = Color32::from_rgb(248, 247, 242);
+
+/// Whole percent for the cover badge; never shows 100% before the very end.
+fn badge_percent(percent: f32) -> String {
+    let p = percent.clamp(0., 1.) * 100.;
+    let whole = if p >= 99.95 { 100 } else { (p.floor() as u32).min(99) };
+    format!("{whole}%")
+}
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -71,6 +78,24 @@ struct Store {
     dropbox_names: BTreeMap<String, String>,
     generation: u64,
     hints: u32,
+    /// What the reader changed in the descriptions of books, by book id.
+    edits: BTreeMap<String, catalog::Edits>,
+    /// Grouping, order and filter of the shelf.
+    shelf: catalog::View,
+}
+
+/// Text fields of the information window while it is open.
+#[derive(Default)]
+struct InfoForm {
+    title: String,
+    author: String,
+    series: String,
+    index: String,
+    tags: String,
+    favorite: bool,
+    category: String,
+    rating: u8,
+    error: Option<String>,
 }
 impl Default for Store {
     fn default() -> Self {
@@ -96,6 +121,8 @@ impl Default for Store {
             dropbox_names: BTreeMap::new(),
             generation: 0,
             hints: 0,
+            edits: BTreeMap::new(),
+            shelf: catalog::View::default(),
         }
     }
 }
@@ -174,6 +201,8 @@ enum Message {
     StorageListed(storage::Source, Result<Vec<dropbox::File>, String>),
     StorageDownloaded(storage::Source, Result<storage::Download, String>),
     StorageUploaded(Result<Vec<(String, String, Result<(), String>)>, String>),
+    /// Title, series and cover (base64) of a book in Dropbox, by file name.
+    StoragePeek(String, orbit_core::cloud::Peek, Option<String>),
 }
 
 #[derive(Default)]
@@ -183,13 +212,17 @@ struct StorageDialog {
     selected: BTreeSet<String>,
     query: String,
     status: String,
+    /// What the files are, read from Dropbox in the background.
+    peeks: BTreeMap<String, (orbit_core::cloud::Peek, Option<String>)>,
 }
 struct App {
     store: Store,
     path: PathBuf,
     tab: usize,
-    filter: usize,
     search: String,
+    /// The information window being edited: title, author, series, number,
+    /// tags, favourite, category, rating.
+    info_form: InfoForm,
     selected: Option<usize>,
     status: String,
     busy: bool,
@@ -205,6 +238,8 @@ struct App {
     frames: u32,
     shot: Option<PathBuf>,
     shot_requested: bool,
+    /// `--view dropbox`: the download window opens with the first frame.
+    start_dropbox: bool,
     api_token: String,
     po: Option<String>,
     find: String,
@@ -293,7 +328,9 @@ impl App {
             repair_sources(&mut store, &folder.join("books"));
         }
         let upgraded = if load_blocked { vec![] } else { upgrade_library(&mut store) };
-        let changed = recorded != store.books.iter().map(|b| (b.source.clone(), b.parser)).collect::<Vec<_>>();
+        let filled = if load_blocked || shot.is_some() { 0 } else { fill_meta(&mut store) };
+        let changed = filled > 0
+            || recorded != store.books.iter().map(|b| (b.source.clone(), b.parser)).collect::<Vec<_>>();
         for note in upgraded.iter().rev() {
             store.log.insert(0, format!("{} · {note}", now()));
         }
@@ -364,7 +401,7 @@ impl App {
             store,
             path,
             tab,
-            filter: 0,
+            info_form: InfoForm::default(),
             search: String::new(),
             selected,
             status,
@@ -381,6 +418,7 @@ impl App {
             frames: 0,
             shot,
             shot_requested: false,
+            start_dropbox: initial_view == "dropbox",
             api_token: sync::api_token(),
             po: None,
             find: String::new(),
@@ -577,13 +615,22 @@ impl App {
         self.save();
     }
     fn snapshot(&self) -> Snapshot {
-        orbit_core::progress::snapshot(
+        let mut snapshot = orbit_core::progress::snapshot(
             &self.store.device,
             &self.store.progress,
             &self.store.reading_seconds,
             &self.store.reading_words,
             &self.store.peer_statistics,
-        )
+        );
+        // Edits made before they were timestamped stay on this computer.
+        snapshot.edits = self
+            .store
+            .edits
+            .iter()
+            .filter(|(_, e)| e.updated_at > 0)
+            .map(|(id, e)| (id.clone(), e.clone()))
+            .collect();
+        snapshot
     }
     fn local_reading_stats(&self, book_id: &str) -> statistics::Counters {
         statistics::Counters {
@@ -795,7 +842,12 @@ impl App {
         names.retain(|name, _| !ambiguous.contains(name));
         names
     }
-    fn merge(&mut self, snap: Snapshot) {
+    fn merge(&mut self, mut snap: Snapshot) {
+        // Series, tags and the rest of the descriptions: the later edit wins.
+        let edits = std::mem::take(&mut snap.edits);
+        if !orbit_core::catalog::merge_edits(&mut self.store.edits, &edits).is_empty() {
+            self.save();
+        }
         // The rule itself is shared with the Android app.
         let replaced = orbit_core::progress::Local {
             device: &self.store.device,
@@ -880,6 +932,7 @@ impl App {
     }
     fn messages(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
+            let was_busy = self.busy;
             self.busy = false;
             match msg {
                 Message::Pulled(Ok(data)) => {
@@ -960,9 +1013,20 @@ impl App {
                                 dialog.status = if dialog.files.is_empty() {
                                     "В хранилище нет поддерживаемых книг".into()
                                 } else { String::new() };
+                                if source == storage::Source::Dropbox {
+                                    let files = dialog.files.clone();
+                                    self.peek_storage(files);
+                                }
                             }
                             Err(e) => dialog.status = e,
                         }
+                    }
+                }
+                Message::StoragePeek(name, peek, cover) => {
+                    // Not a network round of its own: the list stays usable.
+                    self.busy = was_busy;
+                    if let Some(dialog) = self.storage.as_mut() {
+                        dialog.peeks.insert(name, (peek, cover));
                     }
                 }
                 Message::StorageDownloaded(source, result) => match result {
@@ -1157,8 +1221,9 @@ impl App {
                                     .strong(),
                             );
                             ui.add_space(10.);
-                            ui.label(RichText::new(&self.store.books[recent].title).size(24.));
-                            ui.label(RichText::new(&self.store.books[recent].author).color(MUTED));
+                            let shown = self.shelf_card(recent);
+                            ui.label(RichText::new(&shown.title).size(24.));
+                            ui.label(RichText::new(&shown.author).color(MUTED));
                             ui.add_space(14.);
                             let p = self
                                 .store
@@ -1181,121 +1246,159 @@ impl App {
                 });
         }
         ui.add_space(26.);
+        let mut view = self.store.shelf.clone();
         ui.horizontal(|ui| {
-            for (i, s) in ["Все книги", "Читаю", "Закладки"].iter().enumerate()
-            {
-                let text = RichText::new(*s).color(if self.filter == i {
-                    Color32::WHITE
-                } else if self.store.dark {
-                    Color32::LIGHT_GRAY
-                } else {
-                    INK
+            egui::ComboBox::from_id_salt("shelf-group")
+                .selected_text(RichText::new(view.group.label()).size(15.).strong())
+                .width(170.)
+                .show_ui(ui, |ui| {
+                    for group in catalog::Group::ALL {
+                        ui.selectable_value(&mut view.group, group, group.label());
+                    }
                 });
-                if ui
-                    .add(egui::Button::new(text).fill(if self.filter == i {
-                        GREEN
-                    } else {
-                        Color32::TRANSPARENT
-                    }))
-                    .clicked()
-                {
-                    self.filter = i;
-                }
-            }
+            egui::ComboBox::from_id_salt("shelf-sort")
+                .selected_text(view.sort.label())
+                .width(200.)
+                .show_ui(ui, |ui| {
+                    for sort in catalog::Sort::ALL {
+                        ui.selectable_value(&mut view.sort, sort, sort.label());
+                    }
+                });
+            ui.add_space(8.);
+            ui.checkbox(&mut view.unread, "Непрочитанные");
+            ui.checkbox(&mut view.reading, "Читаемые");
+            ui.checkbox(&mut view.finished, "Прочитанные");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text("Найти книгу или автора…")
+                        .hint_text("Название, автор, серия, тег…")
                         .desired_width(240.),
                 );
             });
         });
+        if view != self.store.shelf {
+            self.store.shelf = view;
+            self.save();
+        }
         ui.add_space(18.);
-        let indices: Vec<_> = self
+        let cards: Vec<catalog::Card> = (0..self.store.books.len()).map(|i| self.shelf_card(i)).collect();
+        let mut view = self.store.shelf.clone();
+        view.query = self.search.clone();
+        let sections = catalog::arrange(&cards, &view);
+        let index: BTreeMap<&str, usize> = self
             .store
             .books
             .iter()
             .enumerate()
-            .filter(|(_, b)| {
-                let p = self.store.progress.get(&b.id);
-                let q = self.search.to_lowercase();
-                (b.title.to_lowercase().contains(&q) || b.author.to_lowercase().contains(&q))
-                    && match self.filter {
-                        1 => p.is_some(),
-                        2 => p.is_some_and(|p| !p.bookmarks.is_empty()),
-                        _ => true,
-                    }
-            })
-            .map(|(i, _)| i)
+            .map(|(i, b)| (b.id.as_str(), i))
             .collect();
-        if indices.is_empty() {
-            ui.label("Книг пока нет. Добавьте файл или измените поиск.");
+        let sections: Vec<(String, Vec<usize>)> = sections
+            .into_iter()
+            .map(|s| (s.title, s.ids.iter().filter_map(|id| index.get(id.as_str()).copied()).collect()))
+            .collect();
+        if sections.iter().all(|(_, books)| books.is_empty()) {
+            ui.label(if self.store.books.is_empty() {
+                "Книг пока нет. Добавьте файл."
+            } else if self.store.shelf.group == catalog::Group::Favorites {
+                "В избранном пока ничего нет. Отметьте книгу в окне «О книге»."
+            } else {
+                "Ни одна книга не подходит. Измените поиск или фильтр."
+            });
         }
+        let in_series = self.store.shelf.group == catalog::Group::Series;
         egui::ScrollArea::vertical().show(ui, |ui| {
             let cols = ((ui.available_width() + 20.) / 180.).floor().max(1.) as usize;
-            for row in indices.chunks(cols) {
-                ui.horizontal_top(|ui| {
-                    for &i in row {
-                        ui.vertical(|ui| {
-                            ui.set_width(160.);
-                            let cover = self.cover(ui, i, Vec2::new(148., 190.));
-                            self.book_context_menu(&cover, i);
-                            if cover.clicked() {
-                                self.open(i);
-                            }
-                            ui.horizontal(|ui| {
-                                if ui.button("О книге").clicked() {self.info=Some(i);}
-                                if ui.button("Удалить").clicked() {self.delete=Some(i);self.delete_source=false;}
+            for (title, books) in &sections {
+                if !title.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(title).size(20.).strong());
+                        ui.label(RichText::new(books.len().to_string()).size(14.).color(MUTED));
+                    });
+                    ui.separator();
+                    ui.add_space(10.);
+                }
+                for row in books.chunks(cols) {
+                    ui.horizontal_top(|ui| {
+                        for &i in row {
+                            ui.vertical(|ui| {
+                                ui.set_width(160.);
+                                self.book_tile(ui, i, &cards[i], in_series);
                             });
-                            ui.add_space(10.);
-                            let title = ui
-                                .add(
-                                    egui::Label::new(
-                                        RichText::new(&self.store.books[i].title)
-                                            .size(16.)
-                                            .strong(),
-                                    )
-                                    .wrap()
-                                    .sense(egui::Sense::click()),
-                                );
-                            self.book_context_menu(&title, i);
-                            if title.clicked() {
-                                self.open(i);
-                            }
-                            ui.label(
-                                RichText::new(&self.store.books[i].author)
-                                    .size(12.)
-                                    .color(MUTED),
-                            );
-                            let percent = self
-                                .store
-                                .progress
-                                .get(&self.store.books[i].id)
-                                .map(|p| p.percent)
-                                .unwrap_or(0.);
-                            ui.add_space(5.);
-                            ui.add(
-                                egui::ProgressBar::new(percent)
-                                    .desired_width(148.)
-                                    .desired_height(3.)
-                                    .fill(GREEN),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}  ·  {:.0}%",
-                                    self.store.books[i].format,
-                                    percent * 100.
-                                ))
-                                .size(10.)
-                                .color(MUTED),
-                            );
-                        });
-                        ui.add_space(20.);
-                    }
-                });
-                ui.add_space(24.);
+                            ui.add_space(20.);
+                        }
+                    });
+                    ui.add_space(24.);
+                }
             }
         });
+    }
+    /// The book as the shelf shows it: the reader's edits over the file.
+    fn shelf_card(&self, i: usize) -> catalog::Card {
+        let b = &self.store.books[i];
+        let mut card = catalog::Card::new(
+            &b.id,
+            &b.title,
+            &b.author,
+            &b.format,
+            b.meta.as_ref().unwrap_or(&catalog::FileMeta::default()),
+            self.store.edits.get(&b.id).unwrap_or(&catalog::Edits::default()),
+        );
+        // The library keeps books in the order they were added.
+        card.added = i as u64;
+        if let Some(p) = self.store.progress.get(&b.id) {
+            card.read_at = p.updated_at;
+            card.percent = p.percent;
+            card.started = p.chapter != 0 || p.offset != 0;
+        }
+        card
+    }
+    fn book_tile(&mut self, ui: &mut egui::Ui, i: usize, card: &catalog::Card, in_series: bool) {
+        let cover = self.cover(ui, i, Vec2::new(148., 190.));
+        self.book_context_menu(&cover, i);
+        if cover.clicked() {
+            self.open(i);
+        }
+        ui.horizontal(|ui| {
+            if ui.button("О книге").clicked() {
+                self.open_info(i);
+            }
+            if ui.button("Удалить").clicked() {
+                self.delete = Some(i);
+                self.delete_source = false;
+            }
+        });
+        ui.add_space(10.);
+        let title = ui.add(
+            egui::Label::new(RichText::new(&card.title).size(16.).strong())
+                .wrap()
+                .sense(egui::Sense::click()),
+        );
+        self.book_context_menu(&title, i);
+        if title.clicked() {
+            self.open(i);
+        }
+        let second = match (&card.series, card.series_index) {
+            (Some(_), Some(n)) if in_series => format!("№ {} · {}", catalog::index_text(n), card.author),
+            (Some(series), Some(n)) => format!("{series} · {}", catalog::index_text(n)),
+            (Some(series), None) if !in_series => series.clone(),
+            _ => card.author.clone(),
+        };
+        ui.label(RichText::new(second).size(12.).color(MUTED));
+        let marks = format!(
+            "{}{}",
+            if card.favorite { "♥ " } else { "" },
+            "★".repeat(card.rating as usize)
+        );
+        ui.label(
+            RichText::new(format!(
+                "{}  ·  {:.0}%{}",
+                card.format,
+                card.percent * 100.,
+                if marks.is_empty() { String::new() } else { format!("  ·  {marks}") }
+            ))
+            .size(10.)
+            .color(MUTED),
+        );
     }
     fn cover(&mut self, ui: &mut egui::Ui, i: usize, size: Vec2) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -1309,6 +1412,7 @@ impl App {
                     egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                     Color32::WHITE,
                 );
+                self.progress_badge(ui, i, r);
                 return response.on_hover_text("Открыть книгу");
             }
         }
@@ -1358,7 +1462,33 @@ impl App {
             egui::FontId::proportional((size.x / 17.).max(6.)),
             Color32::from_white_alpha(190),
         );
+        self.progress_badge(ui, i, rect);
         response.on_hover_text("Открыть книгу")
+    }
+    /// Moon+ style reading badge: a translucent circle with the percent read in the
+    /// bottom-right corner of the cover. Books never opened get no badge.
+    fn progress_badge(&self, ui: &egui::Ui, i: usize, cover: egui::Rect) {
+        let Some(p) = self.store.progress.get(&self.store.books[i].id) else {
+            return;
+        };
+        let d = (cover.width() * 0.25).clamp(22., 42.);
+        let center = cover.right_bottom() - Vec2::splat(d * 0.5 + d * 0.18);
+        let painter = ui.painter();
+        painter.circle(
+            center,
+            d * 0.5,
+            Color32::from_black_alpha(130),
+            egui::Stroke::new(1.0_f32, Color32::from_white_alpha(170)),
+        );
+        let text = badge_percent(p.percent);
+        let size = if text.len() > 3 { d * 0.3 } else { d * 0.36 };
+        painter.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(size),
+            Color32::from_white_alpha(235),
+        );
     }
     fn reader(&mut self, ui: &mut egui::Ui) {
         let muted=if self.store.dark {Color32::from_rgb(158,170,160)} else {MUTED};
@@ -1472,7 +1602,7 @@ impl App {
                     }
                 });
                 if ui.button("О книге").clicked() {
-                    self.info = Some(i);
+                    self.open_info(i);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
@@ -2081,12 +2211,187 @@ impl App {
             ui.add_space(12.);
         });
     }
+    /// Opens the information window with the book as the shelf shows it.
+    fn open_info(&mut self, i: usize) {
+        let card = self.shelf_card(i);
+        self.info_form = InfoForm {
+            title: card.title,
+            author: card.author,
+            series: card.series.unwrap_or_default(),
+            index: card.series_index.map(catalog::index_text).unwrap_or_default(),
+            tags: card.tags.join(", "),
+            favorite: card.favorite,
+            category: card.category,
+            rating: card.rating,
+            error: None,
+        };
+        self.info = Some(i);
+    }
+    /// Keeps what differs from the file; saving an untouched form stores nothing.
+    fn save_info(&mut self, i: usize) {
+        let f = &self.info_form;
+        let index = f.index.trim();
+        let series_index = if index.is_empty() {
+            None
+        } else if let Some(value) = catalog::parse_index(index) {
+            Some(value)
+        } else {
+            self.info_form.error = Some("Номер в серии — это число, например 2 или 2,5".into());
+            return;
+        };
+        let b = &self.store.books[i];
+        let meta = b.meta.clone().unwrap_or_default();
+        let kept_description = self.store.edits.get(&b.id).and_then(|e| e.description.clone());
+        let edits = catalog::Edits {
+            title: Some(f.title.clone()),
+            author: Some(f.author.clone()),
+            series: Some(f.series.clone()),
+            series_index,
+            tags: Some(catalog::parse_tags(&f.tags)),
+            favorite: f.favorite,
+            category: f.category.clone(),
+            rating: f.rating,
+            description: kept_description,
+            updated_at: 0,
+        }
+        .normalized(&b.title, &b.author, &meta, &b.description);
+        let id = b.id.clone();
+        // Kept even when nothing differs from the file: a reset reaches the
+        // other devices too.
+        self.store.edits.insert(id, catalog::Edits { updated_at: now(), ..edits });
+        self.save();
+        self.store.dirty = true;
+        self.sync_epoch = self.sync_epoch.wrapping_add(1);
+        if self.store.settings.dropbox.enabled {
+            self.schedule_dropbox(Duration::from_secs(2));
+        }
+        self.info = None;
+        self.status = "Информация о книге сохранена".into();
+    }
     fn book_dialogs(&mut self, ctx: &egui::Context) {
         if let Some(i) = self.info.filter(|i| *i < self.store.books.len()) {
             let mut open = true;
-            egui::Window::new("Информация о книге").open(&mut open).default_width(480.).show(ctx,|ui| {
+            let mut save_info = false;
+            let cards: Vec<catalog::Card> = (0..self.store.books.len()).map(|k| self.shelf_card(k)).collect();
+            let used = |pick: &dyn Fn(&catalog::Card) -> Vec<String>| {
+                let mut names: Vec<String> = cards.iter().flat_map(pick).filter(|n| !n.trim().is_empty()).collect();
+                names.sort_by(|a, b| catalog::natural(a, b));
+                names.dedup();
+                names
+            };
+            let series_names = used(&|c| c.series.clone().into_iter().collect());
+            let tag_names = used(&|c| c.tags.clone());
+            let categories = used(&|c| vec![c.category.clone()]);
+            egui::Window::new("Информация о книге").open(&mut open).default_width(520.).show(ctx,|ui| {
                 let b=&self.store.books[i];
-                ui.heading(&b.title);ui.label(&b.author);
+                let file_series = b.meta.as_ref().and_then(|m| m.series.clone());
+                let f = &mut self.info_form;
+                egui::Grid::new("info-form").num_columns(2).spacing([12., 8.]).show(ui, |ui| {
+                    ui.label("Название");
+                    ui.add(egui::TextEdit::singleline(&mut f.title).desired_width(340.));
+                    ui.end_row();
+                    if f.title.trim() != b.title {
+                        ui.label("");
+                        ui.label(RichText::new(format!("В файле: {}", b.title)).size(11.).color(MUTED));
+                        ui.end_row();
+                    }
+                    ui.label("Автор");
+                    ui.add(egui::TextEdit::singleline(&mut f.author).desired_width(340.));
+                    ui.end_row();
+                    if f.author.trim() != b.author {
+                        ui.label("");
+                        ui.label(RichText::new(format!("В файле: {}", b.author)).size(11.).color(MUTED));
+                        ui.end_row();
+                    }
+                    ui.label("Серия");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut f.series).desired_width(220.).hint_text("нет"));
+                        if !series_names.is_empty() {
+                            ui.menu_button("▾", |ui| {
+                                for name in &series_names {
+                                    if ui.button(name).clicked() {
+                                        f.series = name.clone();
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        }
+                        ui.label("№");
+                        ui.add(egui::TextEdit::singleline(&mut f.index).desired_width(48.));
+                    });
+                    ui.end_row();
+                    if let Some(series) = file_series.filter(|s| f.series.trim() != s) {
+                        ui.label("");
+                        ui.label(RichText::new(format!("В файле: {series}")).size(11.).color(MUTED));
+                        ui.end_row();
+                    }
+                    ui.label("Теги");
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut f.tags).desired_width(300.).hint_text("через запятую"));
+                        if !tag_names.is_empty() {
+                            ui.menu_button("▾", |ui| {
+                                for name in &tag_names {
+                                    if ui.button(name).clicked() {
+                                        let mut tags = catalog::parse_tags(&f.tags);
+                                        tags.push(name.clone());
+                                        f.tags = catalog::parse_tags(&tags.join(",")).join(", ");
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut f.favorite, "Избранное");
+                        if ui
+                            .add(egui::TextEdit::singleline(&mut f.category).desired_width(180.).hint_text("Категория"))
+                            .changed()
+                            && !f.category.trim().is_empty()
+                        {
+                            f.favorite = true;
+                        }
+                        if !categories.is_empty() {
+                            ui.menu_button("▾", |ui| {
+                                for name in &categories {
+                                    if ui.button(name).clicked() {
+                                        f.category = name.clone();
+                                        f.favorite = true;
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Рейтинг");
+                    ui.horizontal(|ui| {
+                        for star in 1..=5u8 {
+                            let lit = star <= f.rating;
+                            let text = RichText::new(if lit { "★" } else { "☆" }).size(20.).color(GREEN);
+                            if ui.add(egui::Button::new(text).frame(false)).clicked() {
+                                f.rating = if f.rating == star { 0 } else { star };
+                            }
+                        }
+                    });
+                    ui.end_row();
+                });
+                if let Some(error) = &f.error {
+                    ui.colored_label(Color32::from_rgb(190, 60, 50), error);
+                }
+                ui.horizontal(|ui| {
+                    save_info = ui.button("Сохранить").clicked();
+                    if ui.button("Как в файле").on_hover_text("Вернуть название, автора, серию и теги из файла").clicked() {
+                        let meta = b.meta.clone().unwrap_or_default();
+                        f.title = b.title.clone();
+                        f.author = b.author.clone();
+                        f.series = meta.series.clone().unwrap_or_default();
+                        f.index = meta.series_index.map(catalog::index_text).unwrap_or_default();
+                        f.tags = meta.tags.join(", ");
+                    }
+                });
+                ui.separator();
                 ui.label(format!("{} · {} глав · {:.2} МБ",b.format,b.chapters.len(),b.size as f64/1_000_000.));
                 let stats = self.reading_stats(&b.id);
                 ui.label(format!("{:.1} мин чтения · {} прочитанных слов", stats.seconds / 60., stats.words));
@@ -2109,6 +2414,9 @@ impl App {
                 }
                 if ui.button("Удалить книгу…").clicked() {self.delete=Some(i);self.delete_source=false;self.info=None;}
             });
+            if save_info {
+                self.save_info(i);
+            }
             if !open {
                 self.info = None;
             }
@@ -2201,6 +2509,25 @@ fn chapter_offsets(book: &Book) -> Vec<usize> {
 
 /// Re-reads books imported by an older text extraction and carries reading
 /// positions and bookmarks over to the same words of the new text.
+/// Reads series and tags from the original files of books imported before
+/// they were extracted. Books whose file is gone get empty metadata, so the
+/// file is not looked for again on every start.
+fn fill_meta(store: &mut Store) -> usize {
+    let mut filled = 0;
+    for book in store.books.iter_mut().filter(|b| b.meta.is_none()) {
+        let name = App::book_filename(book).unwrap_or("book").to_owned();
+        let meta = book
+            .source
+            .as_deref()
+            .and_then(|source| books::source_bytes(Path::new(source)).ok())
+            .and_then(|bytes| books::read_meta(&name, &bytes).ok())
+            .unwrap_or_default();
+        book.meta = Some(meta);
+        filled += 1;
+    }
+    filled
+}
+
 fn upgrade_library(store: &mut Store) -> Vec<String> {
     let mut notes = Vec::new();
     for i in 0..store.books.len() {
@@ -2388,8 +2715,18 @@ impl eframe::App for App {
             self.begin_sync(dropbox_due && !periodic);
             self.auto_attempt = true;
         }
+        if std::mem::take(&mut self.start_dropbox) {
+            self.list_storage(storage::Source::Dropbox);
+        }
         self.frames += 1;
-        if self.shot.is_some() && self.frames >= 120 && !self.shot_requested {
+        // A check of the download window waits for every cover (at most a minute).
+        let covers_ready = self.storage.as_ref().is_none_or(|d| {
+            !d.files.is_empty() && d.peeks.len() >= d.files.len()
+        });
+        if self.shot.is_some() && !self.shot_requested {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        if self.shot.is_some() && self.frames >= 120 && !self.shot_requested && (covers_ready || self.frames > 1200) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             self.shot_requested = true;
         }
@@ -2618,6 +2955,10 @@ fn documents_dir() -> Option<PathBuf> {
 /// The library and settings live in Documents\Orbit Reader\Data, wherever the program file is.
 /// A library kept beside an earlier build is copied over once, never removed.
 fn data_file() -> PathBuf {
+    // Checks run on a copy of the data: `--data <folder with state.json>`.
+    if let Some(folder) = std::env::args().skip_while(|a| a != "--data").nth(1) {
+        return PathBuf::from(folder).join("state.json");
+    }
     let beside = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -2773,6 +3114,7 @@ mod tests {
             version: 1,
             progress: vec![p.clone()],
             statistics: Default::default(),
+            edits: Default::default(),
         };
         let r: Snapshot = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(r.progress[0], p);
@@ -2795,6 +3137,7 @@ mod tests {
             version: 1,
             progress: vec![],
             statistics: Default::default(),
+            edits: Default::default(),
         };
         assert!(sync::push(&settings, &snap)
             .iter()
@@ -2876,6 +3219,7 @@ mod tests {
                     version: 1,
                     progress: vec![],
             statistics: Default::default(),
+            edits: Default::default(),
                 },
             );
             assert_eq!(result[0].starts_with("OK:"), success);

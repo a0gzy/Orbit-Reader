@@ -133,3 +133,9 @@ impl Counters {
 }
 
 pub type ByBook = BTreeMap<String, BTreeMap<String, Counters>>;
+
+/// Words of a text as reading statistics count them: runs of non-space
+/// characters, without the placeholders of illustrations.
+pub fn words(text: &str) -> usize {
+    text.split_whitespace().filter(|s| *s != "\u{fffc}").count()
+}

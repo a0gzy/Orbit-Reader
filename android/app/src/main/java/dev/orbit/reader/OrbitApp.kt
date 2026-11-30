@@ -2,6 +2,7 @@ package dev.orbit.reader
 
 import android.app.Application
 import dev.orbit.reader.core.OrbitLibrary
+import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Settings
 import java.io.File
 
@@ -12,4 +13,6 @@ class OrbitApp : Application() {
     }
 
     val settings: Settings by lazy { Settings(this) }
+
+    val cloud: Cloud by lazy { Cloud(this) { library.getOrNull() } }
 }

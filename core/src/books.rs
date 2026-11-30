@@ -1,3 +1,4 @@
+use crate::catalog::FileMeta;
 use crate::moon::Models;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -47,6 +48,9 @@ pub struct Book {
     pub size: u64,
     #[serde(default)]
     pub toc: Vec<TocEntry>,
+    /// Series and tags from the file; `None` in books imported before they were read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<FileMeta>,
     /// Version of the text extraction that produced `chapters`.
     #[serde(default)]
     pub parser: u32,
@@ -112,6 +116,7 @@ pub fn import_bytes(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, S
         description: String::new(),
         size: bytes.len() as u64,
         toc: vec![],
+        meta: Some(FileMeta::default()),
         parser: PARSER,
     };
     match ext.as_str() {
@@ -159,6 +164,7 @@ pub fn import_bytes(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, S
                 .find(|n| n.has_tag_name("annotation"))
                 .map(node_text)
                 .unwrap_or_default();
+            book.meta = Some(fb2_meta(&doc));
             for body in doc.descendants().filter(|n| n.has_tag_name("body")) {
                 fb_sections(body, &binaries, &mut book.chapters);
             }
@@ -177,6 +183,7 @@ pub fn import_bytes(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, S
                     *target = t.into();
                 }
             }
+            book.meta = Some(epub_meta(&d));
             let base = root
                 .rsplit_once('/')
                 .map(|(a, _)| format!("{a}/"))
@@ -187,22 +194,7 @@ pub fn import_bytes(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, S
                 .and_then(|n| n.text())
                 .map(plain)
                 .unwrap_or_default();
-            let cover_id = d
-                .descendants()
-                .find(|n| n.has_tag_name("meta") && n.attribute("name") == Some("cover"))
-                .and_then(|n| n.attribute("content"));
-            let cover_href = d
-                .descendants()
-                .find(|n| {
-                    n.has_tag_name("item")
-                        && (n
-                            .attribute("properties")
-                            .unwrap_or("")
-                            .split_whitespace()
-                            .any(|s| s == "cover-image")
-                            || cover_id.is_some_and(|id| n.attribute("id") == Some(id)))
-                })
-                .and_then(|n| n.attribute("href"));
+            let cover_href = epub_cover_href(&d);
             if let Some(href) = cover_href {
                 book.cover = zip_image(&mut archive, &resolve(&root, href));
             }
@@ -317,7 +309,7 @@ pub fn import_bytes(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, S
     Ok(book)
 }
 pub fn sample() -> Book {
-    Book{id:"sample-orbit-v1".into(),title:"Там, где начинается утро".into(),author:"Демонстрационная книга".into(),format:"ОБРАЗЕЦ".into(),cover:None,source:None,filename:None,moon_chapters:vec![],dropbox_hash:None,description:String::new(),size:0,toc:vec![],parser:PARSER,chapters:vec![Chapter{anchors:Default::default(),images:vec![],title:"Глава 1. Открытое окно".into(),text:"Это короткий образец, написанный для этой читалки. Добавьте свою книгу, чтобы продолжить чтение здесь и сохранить прогресс на других устройствах.\n\nУтром город был особенно тихим. На столе лежала раскрытая книга, а за окном медленно светлело небо. Казалось, что у этого дня нет никаких планов — только время для нескольких страниц.\n\nОна придвинула кресло к окну. Вдалеке прошёл первый трамвай. На полях осталось маленькое замечание: иногда самый важный путь начинается с паузы.\n\nМожно читать без подключения к сети. Каждая новая позиция сначала сохраняется на этом компьютере. Облако и ваш сервер получают её только после подключения в настройках.\n\n".repeat(12)}]}
+    Book{id:"sample-orbit-v1".into(),title:"Там, где начинается утро".into(),author:"Демонстрационная книга".into(),format:"ОБРАЗЕЦ".into(),cover:None,source:None,filename:None,moon_chapters:vec![],dropbox_hash:None,description:String::new(),size:0,toc:vec![],meta:None,parser:PARSER,chapters:vec![Chapter{anchors:Default::default(),images:vec![],title:"Глава 1. Открытое окно".into(),text:"Это короткий образец, написанный для этой читалки. Добавьте свою книгу, чтобы продолжить чтение здесь и сохранить прогресс на других устройствах.\n\nУтром город был особенно тихим. На столе лежала раскрытая книга, а за окном медленно светлело небо. Казалось, что у этого дня нет никаких планов — только время для нескольких страниц.\n\nОна придвинула кресло к окну. Вдалеке прошёл первый трамвай. На полях осталось маленькое замечание: иногда самый важный путь начинается с паузы.\n\nМожно читать без подключения к сети. Каждая новая позиция сначала сохраняется на этом компьютере. Облако и ваш сервер получают её только после подключения в настройках.\n\n".repeat(12)}]}
 }
 
 fn node_text(n: roxmltree::Node<'_, '_>) -> String {
@@ -379,6 +371,125 @@ fn fb_sections(
         out.push(c);
     }
 }
+/// The cover image of an EPUB package: the item marked `cover-image`, or the
+/// one named by `<meta name="cover">`.
+pub(crate) fn epub_cover_href<'a>(d: &'a roxmltree::Document) -> Option<&'a str> {
+    let cover_id = d
+        .descendants()
+        .find(|n| n.has_tag_name("meta") && n.attribute("name") == Some("cover"))
+        .and_then(|n| n.attribute("content"));
+    d.descendants()
+        .find(|n| {
+            n.has_tag_name("item")
+                && (n
+                    .attribute("properties")
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .any(|s| s == "cover-image")
+                    || cover_id.is_some_and(|id| n.attribute("id") == Some(id)))
+        })
+        .and_then(|n| n.attribute("href"))
+}
+
+/// Title and author of an EPUB package, if it names them.
+pub(crate) fn epub_names(d: &roxmltree::Document) -> (Option<String>, Option<String>) {
+    let find = |tag: &str| {
+        d.descendants()
+            .find(|n| n.tag_name().name() == tag)
+            .and_then(|n| n.text())
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+    };
+    (find("title"), find("creator"))
+}
+
+/// Series and subjects of an EPUB package: the calibre meta tags, or the
+/// EPUB 3 collection with its position.
+pub(crate) fn epub_meta(d: &roxmltree::Document) -> FileMeta {
+    let metas = || d.descendants().filter(|n| n.tag_name().name() == "meta");
+    let named = |name: &str| {
+        metas()
+            .find(|n| n.attribute("name") == Some(name))
+            .and_then(|n| n.attribute("content"))
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    let mut series = named("calibre:series");
+    let mut series_index = named("calibre:series_index").and_then(|s| crate::catalog::parse_index(&s));
+    if series.is_none() {
+        if let Some(collection) = metas().find(|n| {
+            n.attribute("property") == Some("belongs-to-collection")
+                && n.text().is_some_and(|t| !t.trim().is_empty())
+        }) {
+            series = collection.text().map(|t| t.trim().to_owned());
+            let refines = collection.attribute("id").map(|id| format!("#{id}"));
+            series_index = metas()
+                .find(|n| {
+                    n.attribute("property") == Some("group-position")
+                        && refines.is_some()
+                        && n.attribute("refines") == refines.as_deref()
+                })
+                .and_then(|n| n.text())
+                .and_then(crate::catalog::parse_index);
+        }
+    }
+    let subjects = d
+        .descendants()
+        .filter(|n| n.tag_name().name() == "subject")
+        .filter_map(|n| n.text())
+        .collect::<Vec<_>>()
+        .join(",");
+    FileMeta {
+        series_index: series.as_ref().and(series_index),
+        series,
+        tags: crate::catalog::parse_tags(&subjects),
+    }
+}
+
+/// Series of an FB2 book: `<sequence name="…" number="…"/>` of the book
+/// itself (title-info), else of the edition (publish-info).
+fn fb2_meta(doc: &roxmltree::Document) -> FileMeta {
+    let sequence = ["title-info", "publish-info"].iter().find_map(|section| {
+        doc.descendants()
+            .find(|n| n.tag_name().name() == *section)?
+            .descendants()
+            .find(|n| {
+                n.tag_name().name() == "sequence"
+                    && n.attribute("name").is_some_and(|s| !s.trim().is_empty())
+            })
+    });
+    FileMeta {
+        series: sequence.and_then(|n| n.attribute("name")).map(|s| s.trim().to_owned()),
+        series_index: sequence
+            .and_then(|n| n.attribute("number"))
+            .and_then(crate::catalog::parse_index),
+        tags: Vec::new(),
+    }
+}
+
+/// Reads only the series and tags of a book file, for books imported before
+/// they were read. TXT and Markdown have none.
+pub fn read_meta(filename: &str, bytes: &[u8]) -> Result<FileMeta, String> {
+    let ext = Path::new(filename)
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase();
+    match ext.as_str() {
+        "epub" => {
+            let mut archive =
+                zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+            let (_, opf) = epub_package(&mut archive)?;
+            Ok(epub_meta(&xml(&opf).map_err(|e| e.to_string())?))
+        }
+        "fb2" => {
+            let source = std::str::from_utf8(bytes).map_err(|_| "Для FB2 нужна кодировка UTF-8")?;
+            Ok(fb2_meta(&xml(source).map_err(|e| e.to_string())?))
+        }
+        _ => Ok(FileMeta::default()),
+    }
+}
+
 /// Parses book XML. A DOCTYPE line is ordinary in EPUB files, not an error.
 pub(crate) fn xml(text: &str) -> Result<roxmltree::Document<'_>, roxmltree::Error> {
     roxmltree::Document::parse_with_options(
@@ -582,8 +693,8 @@ pub(crate) fn resolve(from: &str, href: &str) -> String {
     }
     parts.join("/")
 }
-pub(crate) fn entry(
-    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
+pub(crate) fn entry<R: Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     name: &str,
 ) -> Result<String, String> {
     let file = archive.by_name(name).map_err(|e| e.to_string())?;
@@ -685,8 +796,8 @@ pub fn chapter_with_models(raw: &str) -> (Chapter, Option<Box<Models>>) {
     (chapter, parsed.then_some(models))
 }
 
-fn epub_package(
-    archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
+pub(crate) fn epub_package<R: Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
 ) -> Result<(String, String), String> {
     let container = entry(archive, "META-INF/container.xml")?;
     let c = xml(&container).map_err(|e| e.to_string())?;
@@ -891,5 +1002,45 @@ ZXI=</binary><binary id="pic.png" content-type="image/png">cGlj</binary></Fictio
             }
         }
         assert!(wrong.is_empty(), "extracted text changed:\n{}", wrong.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod meta_tests {
+    use super::*;
+    use std::io::Write;
+
+    fn epub(metadata: &str) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, text) in [
+            ("META-INF/container.xml", "<container><rootfiles><rootfile full-path=\"book.opf\"/></rootfiles></container>".to_owned()),
+            ("book.opf", format!("<package><metadata><title>Книга</title>{metadata}</metadata><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>")),
+            ("a.xhtml", "<html><body><p>Текст</p></body></html>".to_owned()),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn epub_series_from_calibre_and_epub3_and_subjects_as_tags() {
+        let calibre = epub("<meta name=\"calibre:series\" content=\"Хроники побережья\"/><meta name=\"calibre:series_index\" content=\"2.0\"/><dc:subject xmlns:dc=\"http://purl.org/dc/elements/1.1/\">Фэнтези</dc:subject>");
+        let meta = read_meta("a.epub", &calibre).unwrap();
+        assert_eq!((meta.series.as_deref(), meta.series_index), (Some("Хроники побережья"), Some(2.)));
+        assert_eq!(meta.tags, ["Фэнтези"]);
+        let book = import_bytes(Path::new("a.epub"), "a.epub", &calibre).unwrap();
+        assert_eq!(book.meta, Some(meta));
+        let epub3 = epub("<meta property=\"belongs-to-collection\" id=\"c\">Цикл</meta><meta refines=\"#c\" property=\"group-position\">3</meta>");
+        let meta = read_meta("a.epub", &epub3).unwrap();
+        assert_eq!((meta.series.as_deref(), meta.series_index), (Some("Цикл"), Some(3.)));
+        assert_eq!(read_meta("a.epub", &epub("")).unwrap(), FileMeta::default());
+    }
+
+    #[test]
+    fn fb2_sequence_of_the_book_wins_over_the_edition() {
+        let fb2 = "<FictionBook><description><title-info><book-title>К</book-title><sequence name=\"Цикл\" number=\"4\"/></title-info><publish-info><sequence name=\"Серия издательства\"/></publish-info></description><body><section><p>Т</p></section></body></FictionBook>";
+        let meta = read_meta("a.fb2", fb2.as_bytes()).unwrap();
+        assert_eq!((meta.series.as_deref(), meta.series_index), (Some("Цикл"), Some(4.)));
     }
 }

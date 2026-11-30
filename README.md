@@ -22,15 +22,35 @@ Status, decisions and next steps are in `ROADMAP.md`; the Android task brief is
 
 ## Android
 
-`android\build.ps1` builds everything (core for Android, Kotlin bindings, APK)
-and puts `OrbitReader-debug.apk` into `dist\`; `-Install` also installs it on
-the connected device or, with `-Device host:port`, on an emulator.
+`android\build.ps1 -Release` builds the app for the owner's devices:
+`dist\OrbitReader.apk`, signed with the permanent key of the app. Without
+`-Release` it builds `OrbitReader-debug.apk` (debug key, with a field for a
+local test server instead of Dropbox); `-Install` also installs it on the
+connected device or, with `-Device host:port`, on an emulator.
 
-Works today: library with covers and progress, adding EPUB / FB2 / TXT files,
-the reader (pages, two-page spread on a wide screen, taps, swipes and volume
-keys, table of contents, text size, light and dark theme, hyphenation, saved
-position). Not there yet: Dropbox and sync, bookmarks, search, statistics
-screen, Moon+ import, release signing. Verified on an emulator only.
+**The signing key.** `%USERPROFILE%\.orbit-reader\orbit-release.jks`; its
+password and alias are in `android\local.properties` (not in git). Keep a copy
+of both somewhere safe: every update of the app must be signed with this key,
+otherwise Android refuses to install it over the old one and the app has to be
+removed together with its library.
+
+**Install on a tablet or phone:** copy `OrbitReader.apk` to the device and open
+it (allow installing from this source once). Then "Настройки" → "Войти в
+Dropbox": the Dropbox page opens, allow access, copy the code it shows and
+paste it into the app. The App Key is filled in already.
+
+Works today: library with covers, reading circle, grouping and sorting as in
+Moon+ (series, author, tag, favourites, rating), book information with series
+and tags, "remove from shelf" with or without deleting from the device; the
+reader (pages, spread, taps, swipes, volume keys, status line with clock,
+battery and time left, menus, chapters, bookmarks, pictures in book order and
+full screen, search in the text, themes, hyphenation); Dropbox: books with
+covers, download and upload, positions, bookmarks, statistics and book edits
+shared with the Windows app, positions shared with Moon+ Reader through its
+`.po` files; statistics screen; "open with" for EPUB and FB2. Not there yet:
+Moon+ bookmarks and notes, sync while the app is closed. Verified on an
+emulator with a local stand-in for Dropbox
+(`cargo run -p orbit-core --example mock_dropbox -- <folder> 8787`).
 
 The old web prototype (`app/`) was removed; it is in the git history.
 

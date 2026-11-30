@@ -253,7 +253,7 @@ pub fn remaining_words(chapter: &Chapter, offset: usize) -> usize {
 }
 
 pub fn words(text: &str) -> usize {
-    text.split_whitespace().filter(|s| *s != "\u{fffc}").count()
+    orbit_core::statistics::words(text)
 }
 
 #[cfg(test)]

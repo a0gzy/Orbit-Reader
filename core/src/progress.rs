@@ -27,6 +27,10 @@ pub struct Snapshot {
     pub progress: Vec<Progress>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub statistics: ByBook,
+    /// Changes readers made to the description of books (series, tags…), by
+    /// book id; the later change of a book wins.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub edits: BTreeMap<String, crate::catalog::Edits>,
 }
 
 /// Positions replaced by a newer one are kept, at most this many.
@@ -103,6 +107,7 @@ pub fn snapshot(
         version: 1,
         progress: progress.values().cloned().collect(),
         statistics,
+        edits: BTreeMap::new(),
     }
 }
 
@@ -271,6 +276,7 @@ mod tests {
             version: 1,
             progress,
             statistics: Default::default(),
+            edits: Default::default(),
         }
     }
 

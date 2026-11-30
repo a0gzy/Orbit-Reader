@@ -34,6 +34,10 @@ pub fn disconnect(key: &str) -> Result<(), String> {
 
 /// Connects with the token saved by `finish_login`.
 pub fn connect(config: &Config) -> Result<Dropbox, String> {
+    // A local test server accepts any token; the real one stays untouched.
+    if orbit_core::dropbox::test_base(config)?.is_some() {
+        return Dropbox::connect(config, "test-token");
+    }
     let refresh = credential(&config.app_key)?
         .get_password()
         .map_err(|_| "Сначала подключите Dropbox в настройках")?;

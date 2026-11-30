@@ -4,9 +4,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import android.os.SystemClock
+import dev.orbit.reader.core.BookImage
+import dev.orbit.reader.core.BookmarkInfo
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.core.Outline
 import dev.orbit.reader.core.Position
+import dev.orbit.reader.core.ReadingPace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,6 +59,42 @@ class ReaderController(
     var position by mutableStateOf<Position?>(null)
         private set
 
+    /** Bookmarks with their text, in reading order. */
+    var bookmarks by mutableStateOf<List<BookmarkInfo>>(emptyList())
+        private set
+
+    /** The last search in this book and what it found; null while searching. */
+    var searchQuery by mutableStateOf("")
+        private set
+    var searchHits by mutableStateOf<List<dev.orbit.reader.core.SearchHit>?>(emptyList())
+        private set
+    private var searchJob: Job? = null
+
+    fun search(query: String) {
+        searchQuery = query
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            searchHits = emptyList()
+            return
+        }
+        searchHits = null
+        searchJob = scope.launch {
+            searchHits = try {
+                withContext(Dispatchers.IO) { library.search(bookId, query) }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    /** Illustrations in reading order; null until first asked for. */
+    var images by mutableStateOf<List<BookImage>?>(null)
+        private set
+
+    /** Reading speed and chapter sizes for the time left; null while counting. */
+    var pace by mutableStateOf<ReadingPace?>(null)
+        private set
+
     private var style: PageStyle? = null
     private var columns = 1
 
@@ -80,6 +120,8 @@ class ReaderController(
                 offset = start.offset.toInt()
                 located = true
                 show()
+                refreshBookmarks()
+                refreshPace()
             } catch (failure: Exception) {
                 error = failure.message ?: failure.toString()
             }
@@ -172,11 +214,139 @@ class ReaderController(
     /** Moves one screen forward (+1) or back (-1). Returns false at the ends. */
     fun turn(direction: Int): Boolean {
         val target = (if (direction > 0) next else previous) ?: return false
+        val left = current
         generation++
         job?.cancel()
         settle(target)
         save()
+        // Words count as read only when the reader moves on past them.
+        val words = if (direction > 0 && left != null) {
+            left.chapter.words(left.firstPage, left.lastPage)
+        } else {
+            0
+        }
+        account(words)
         return true
+    }
+
+    // ---- Reading statistics -------------------------------------------------
+
+    private var since = SystemClock.elapsedRealtime()
+    private var paused = false
+    private var turnsSincePace = 0
+
+    /** Adds the time since the last turn (at most five minutes) and the words. */
+    private fun account(words: Int) {
+        val now = SystemClock.elapsedRealtime()
+        val seconds = if (paused) 0.0 else ((now - since) / 1000.0).coerceAtMost(MAX_PAGE_SECONDS)
+        since = now
+        if (seconds <= 0.0 && words == 0) return
+        scope.launch {
+            try {
+                withContext(saver) { library.addReading(bookId, seconds, words.toUInt()) }
+            } catch (_: Exception) {
+                // Statistics are a nicety; reading goes on without them.
+            }
+        }
+        if (++turnsSincePace >= 20) {
+            turnsSincePace = 0
+            refreshPace()
+        }
+    }
+
+    /** The app left the screen: the time until now is counted, then the clock stops. */
+    fun pause() {
+        if (paused) return
+        account(0)
+        paused = true
+    }
+
+    fun resume() {
+        paused = false
+        since = SystemClock.elapsedRealtime()
+    }
+
+    private fun refreshPace() {
+        scope.launch {
+            try {
+                pace = withContext(Dispatchers.IO) { library.readingPace(bookId) }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Minutes left in the chapter and in the book, or null while unknown. */
+    fun minutesLeft(screen: Screen): Pair<Int, Int>? {
+        val pace = pace ?: return null
+        if (pace.wordsPerMinute <= 0) return null
+        val inChapter = screen.chapter.wordsFrom(screen.offset)
+        var inBook = inChapter.toLong()
+        for (index in screen.chapter.index + 1 until pace.chapterWords.size) {
+            inBook += pace.chapterWords[index].toLong()
+        }
+        val speed = pace.wordsPerMinute
+        return inChapter / speed to (inBook / speed).toInt()
+    }
+
+    // ---- Bookmarks and pictures --------------------------------------------
+
+    private fun refreshBookmarks() {
+        scope.launch {
+            try {
+                bookmarks = withContext(saver) { library.bookmarks(bookId) }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Bookmarks that fall on the pages of the screen. */
+    fun marksOn(screen: Screen): List<BookmarkInfo> {
+        val from = screen.chapter.pageStart(screen.firstPage)
+        val to = screen.chapter.pageEnd(screen.lastPage)
+        return bookmarks.filter {
+            it.chapter.toInt() == screen.chapter.index && it.offset.toInt() in from until to
+        }
+    }
+
+    /** Removes the bookmarks of the current screen, or adds one at its top. */
+    fun toggleBookmark() {
+        val screen = current ?: return
+        val marks = marksOn(screen)
+        val targets = if (marks.isEmpty()) {
+            listOf(screen.chapter.index to screen.offset)
+        } else {
+            marks.map { it.chapter.toInt() to it.offset.toInt() }
+        }
+        change(targets)
+    }
+
+    fun removeBookmark(mark: BookmarkInfo) = change(listOf(mark.chapter.toInt() to mark.offset.toInt()))
+
+    private fun change(marks: List<Pair<Int, Int>>) {
+        scope.launch {
+            try {
+                bookmarks = withContext(saver) {
+                    for ((chapter, offset) in marks) {
+                        library.toggleBookmark(bookId, chapter.toUInt(), offset.toUInt())
+                    }
+                    library.bookmarks(bookId)
+                }
+            } catch (failure: Exception) {
+                error = failure.message ?: failure.toString()
+            }
+        }
+    }
+
+    /** Loads the list of pictures once, when the reader first looks at it. */
+    fun loadImages() {
+        if (images != null) return
+        scope.launch {
+            images = try {
+                withContext(Dispatchers.IO) { library.images(bookId) }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
     }
 
     /** Opens the book at a place inside a chapter, in characters. */
@@ -215,6 +385,55 @@ class ReaderController(
 
     val chapterIndex: Int get() = chapter
     val chapterOffset: Int get() = offset
+
+    /** Where the reader was before a position came from another device. */
+    var before by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+
+    /**
+     * The saved position changed elsewhere (another device or Moon+ Reader):
+     * moves there and remembers the page left, for "Вернуться".
+     */
+    fun followSaved() {
+        if (!located) return
+        scope.launch {
+            val saved = try {
+                withContext(saver) { library.openBook(bookId) }
+            } catch (_: Exception) {
+                return@launch
+            }
+            position = saved
+            val target = saved.chapter.toInt() to saved.offset.toInt()
+            if (target == chapter to offset) return@launch
+            before = chapter to offset
+            this@ReaderController.chapter = target.first
+            this@ReaderController.offset = target.second
+            show()
+        }
+    }
+
+    /** Goes back to the page left by `followSaved`. */
+    fun goBack() {
+        val (chapter, offset) = before ?: return
+        before = null
+        goTo(chapter, offset)
+    }
+
+    fun forgetBack() {
+        before = null
+    }
+
+    /** Opens the previous (-1) or next (+1) chapter at its start. */
+    fun chapterStep(direction: Int) {
+        val outline = outline ?: return
+        val target = chapter + direction
+        if (target in outline.chapters.indices) goTo(target, 0)
+    }
+
+    companion object {
+        /** Longer pauses on one page are not counted as reading. */
+        private const val MAX_PAGE_SECONDS = 300.0
+    }
 
     private fun save() {
         val (savedChapter, savedOffset) = chapter to offset

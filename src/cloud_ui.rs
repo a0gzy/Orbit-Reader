@@ -1,6 +1,6 @@
 use crate::{
     dropbox::{self, MoonPosition},
-    moon, storage, App, Message, StorageDialog,
+    moon, reading, storage, App, Message, StorageDialog,
 };
 use eframe::egui;
 use std::{collections::BTreeMap, time::Instant};
@@ -274,7 +274,7 @@ impl App {
         }
     }
 
-    fn list_storage(&mut self, source: storage::Source) {
+    pub(crate) fn list_storage(&mut self, source: storage::Source) {
         let settings = self.store.settings.clone();
         let tx = self.tx.clone();
         self.busy = true;
@@ -288,6 +288,44 @@ impl App {
                 source,
                 storage::list(source, &settings),
             ));
+        });
+    }
+
+    /// Reads title, series and cover of each Dropbox book in the background:
+    /// first what is kept from earlier, then the rest from Dropbox itself.
+    pub(crate) fn peek_storage(&mut self, files: Vec<dropbox::File>) {
+        let config = self.store.settings.dropbox.clone();
+        let Some(data) = self.path.parent().map(|p| p.join("remote")) else {
+            return;
+        };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            use base64::Engine;
+            let covers = orbit_core::cloud::Covers::new(&data);
+            let send = |file: &dropbox::File, peek: orbit_core::cloud::Peek| {
+                let cover = peek
+                    .cover
+                    .as_ref()
+                    .and_then(|path| std::fs::read(path).ok())
+                    .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+                let _ = tx.send(Message::StoragePeek(file.name.clone(), peek, cover));
+            };
+            let mut unknown = Vec::new();
+            for file in &files {
+                match covers.known(file) {
+                    Some(peek) => send(file, peek),
+                    None => unknown.push(file),
+                }
+            }
+            if unknown.is_empty() {
+                return;
+            }
+            let Ok(client) = dropbox::connect(&config) else {
+                return;
+            };
+            for file in unknown {
+                send(file, covers.get(&client, file));
+            }
         });
     }
 
@@ -318,7 +356,7 @@ impl App {
         egui::Window::new("Скачать из хранилища")
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .default_width(540.)
+            .default_width(780.)
             .collapsible(false)
             .show(ctx, |ui| {
                 if let Some(source) = dialog.source {
@@ -345,42 +383,105 @@ impl App {
                     }
                     ui.add(
                         egui::TextEdit::singleline(&mut dialog.query)
-                            .hint_text("Найти по имени файла"),
+                            .hint_text("Название, автор, серия или имя файла"),
                     );
                     let query = dialog.query.to_lowercase();
+                    let owned: std::collections::BTreeSet<&str> = self
+                        .store
+                        .books
+                        .iter()
+                        .filter_map(|b| b.dropbox_hash.as_deref())
+                        .collect();
+                    let shown: Vec<&dropbox::File> = dialog
+                        .files
+                        .iter()
+                        .filter(|f| {
+                            let peek = dialog.peeks.get(&f.name).map(|(p, _)| p);
+                            f.name.to_lowercase().contains(&query)
+                                || peek.is_some_and(|p| {
+                                    p.title.to_lowercase().contains(&query)
+                                        || p.author.to_lowercase().contains(&query)
+                                        || p.series.as_deref().is_some_and(|s| s.to_lowercase().contains(&query))
+                                })
+                        })
+                        .collect();
+                    let mut toggled = Vec::new();
                     egui::ScrollArea::vertical()
-                        .max_height(320.)
+                        .max_height(520.)
                         .show(ui, |ui| {
-                            for file in dialog
-                                .files
-                                .iter()
-                                .filter(|f| f.name.to_lowercase().contains(&query))
-                            {
-                                let mut checked = dialog.selected.contains(&file.name);
-                                let size = if file.size < 1_048_576 {
-                                    format!("{} КБ", file.size.div_ceil(1024))
-                                } else {
-                                    format!("{:.1} МБ", file.size as f64 / 1_048_576.)
-                                };
-                                if ui
-                                    .add_enabled(
-                                        !self.busy && file.size <= dropbox::BOOK_LIMIT,
-                                        egui::Checkbox::new(
-                                            &mut checked,
-                                            format!("{} · {size}", file.name),
-                                        ),
-                                    )
-                                    .on_disabled_hover_text("Размер книги ограничен 80 МБ")
-                                    .changed()
-                                {
-                                    if checked {
-                                        dialog.selected.insert(file.name.clone());
-                                    } else {
-                                        dialog.selected.remove(&file.name);
+                            let cols = ((ui.available_width() + 14.) / 150.).floor().max(1.) as usize;
+                            for row in shown.chunks(cols) {
+                                ui.horizontal_top(|ui| {
+                                    for file in row {
+                                        ui.vertical(|ui| {
+                                            ui.set_width(136.);
+                                            let (peek, cover) = match dialog.peeks.get(&file.name) {
+                                                Some((peek, cover)) => (Some(peek), cover.as_deref()),
+                                                None => (None, None),
+                                            };
+                                            let title = peek.map_or_else(
+                                                || file.name.rsplit_once('.').map_or(file.name.as_str(), |(stem, _)| stem).to_owned(),
+                                                |p| p.title.clone(),
+                                            );
+                                            let size = egui::vec2(128., 180.);
+                                            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                                            let texture = cover.and_then(|data| reading::texture(ui.ctx(), &mut self.textures, data));
+                                            if let Some(t) = texture {
+                                                let scale = (size.x / t.size_vec2().x).min(size.y / t.size_vec2().y);
+                                                let r = egui::Rect::from_center_size(rect.center(), t.size_vec2() * scale);
+                                                ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)), egui::Color32::WHITE);
+                                            } else {
+                                                ui.painter().rect_filled(rect, 4., egui::Color32::from_rgb(64, 91, 75));
+                                                ui.painter().text(
+                                                    rect.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    if peek.is_none() { "…" } else { "Без обложки" },
+                                                    egui::FontId::proportional(13.),
+                                                    egui::Color32::from_white_alpha(200),
+                                                );
+                                            }
+                                            let in_library = file.content_hash.as_deref().is_some_and(|h| owned.contains(h));
+                                            let selectable = !self.busy && !in_library && file.size <= dropbox::BOOK_LIMIT;
+                                            let mut checked = dialog.selected.contains(&file.name);
+                                            if response.clicked() && selectable {
+                                                toggled.push((file.name.clone(), !checked));
+                                            }
+                                            if checked {
+                                                ui.painter().rect_stroke(rect, 4., egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(47, 102, 82)), egui::StrokeKind::Inside);
+                                            }
+                                            ui.add(egui::Label::new(egui::RichText::new(&title).strong()).wrap());
+                                            let second = match peek.and_then(|p| p.series.as_ref().map(|s| (s, p.series_index))) {
+                                                Some((series, Some(n))) => format!("{series} · {}", orbit_core::catalog::index_text(n)),
+                                                Some((series, None)) => series.clone(),
+                                                None => peek.map(|p| p.author.clone()).unwrap_or_default(),
+                                            };
+                                            if !second.is_empty() {
+                                                ui.label(egui::RichText::new(second).size(11.).color(egui::Color32::GRAY));
+                                            }
+                                            let megabytes = format!("{:.1} МБ", file.size as f64 / 1_048_576.);
+                                            if in_library {
+                                                ui.label(egui::RichText::new(format!("В библиотеке · {megabytes}")).size(11.));
+                                            } else if ui
+                                                .add_enabled(selectable, egui::Checkbox::new(&mut checked, megabytes))
+                                                .on_disabled_hover_text("Размер книги ограничен 80 МБ")
+                                                .changed()
+                                            {
+                                                toggled.push((file.name.clone(), checked));
+                                            }
+                                        });
+                                        ui.add_space(14.);
                                     }
-                                }
+                                });
+                                ui.add_space(12.);
                             }
                         });
+                    for (name, on) in toggled {
+                        if on {
+                            dialog.selected.insert(name);
+                        } else {
+                            dialog.selected.remove(&name);
+                        }
+                    }
                     if ui
                         .add_enabled(
                             !self.busy && !dialog.selected.is_empty(),

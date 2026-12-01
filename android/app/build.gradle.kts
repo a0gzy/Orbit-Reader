@@ -16,6 +16,15 @@ val local = Properties().apply {
     rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
 }
 
+// One version for every platform: the version of the Windows app in the
+// root Cargo.toml. versionCode grows with it: 0.3.0 is 300, 1.2.3 is 10203.
+val appVersion: String = Regex("""(?m)^version\s*=\s*"([^"]+)"""")
+    .find(File(workspace, "Cargo.toml").readText())?.groupValues?.get(1)
+    ?: error("No version in Cargo.toml")
+val appVersionCode: Int = appVersion.split(".", "-").take(3)
+    .map { it.toIntOrNull() ?: 0 }
+    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
 android {
     namespace = "dev.orbit.reader"
     // The libraries need the API 37 headers; behaviour stays at targetSdk.
@@ -27,8 +36,8 @@ android {
         applicationId = "dev.orbit.reader"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = appVersionCode
+        versionName = appVersion
         // The app's Dropbox client id (a public PKCE client id, not a secret),
         // read from local.properties so it stays out of the repository.
         buildConfigField("String", "DROPBOX_APP_KEY", "\"${local.getProperty("dropbox.appKey", "")}\"")

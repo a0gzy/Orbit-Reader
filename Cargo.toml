@@ -6,7 +6,7 @@ resolver = "2"
 
 [package]
 name = "orbit-reader"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 
 [dependencies]
@@ -23,6 +23,9 @@ rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 webbrowser = "1"
 keyring = { version = "3", features = ["windows-native"] }
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.dev]
 debug = 0

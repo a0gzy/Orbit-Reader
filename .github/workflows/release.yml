@@ -1,0 +1,162 @@
+# Builds the Android APK and the Windows app and publishes them as a GitHub
+# release. Runs for a version tag (v0.3.0) or by hand for any tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build and publish (for example v0.3.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  # CI picks its Rust toolchain itself (RUSTUP_TOOLCHAIN in each job).
+  CARGO_TERM_COLOR: never
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - id: check
+        name: Tag matches the version in Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          echo "Cargo.toml: $version, tag: $TAG"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match version $version in Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      # CI builds without a machine-specific Cargo config.
+      - run: rm -f .cargo/config.toml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Rust for Android
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: android-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Signing key and Dropbox key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Signing secrets are missing; run scripts/set-release-secrets.ps1"
+            exit 1
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/orbit-release.jks"
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            echo "dropbox.appKey=$DROPBOX_APP_KEY"
+            echo "signing.storeFile=$RUNNER_TEMP/orbit-release.jks"
+            echo "signing.storePassword=$STORE_PASSWORD"
+            echo "signing.keyAlias=$KEY_ALIAS"
+          } > android/local.properties
+      - name: Build APK
+        working-directory: android
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;30.0.16248370" > /dev/null
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --console=plain
+      - name: Certificate of the APK
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$apksigner" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | grep -i "sha-256"
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/OrbitReader-${{ needs.version.outputs.version }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/*
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Use the default Rust toolchain
+        shell: bash
+        run: |
+          rm -f .cargo/config.toml
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Build
+        run: cargo build --release --locked -p orbit-reader
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p out "pack/Orbit Reader"
+          cp target/release/orbit-reader.exe "out/Orbit Reader.exe"
+          cp target/release/orbit-reader.exe "pack/Orbit Reader/Orbit Reader.exe"
+          cp dist/README.txt "pack/Orbit Reader/README.txt"
+          cd pack && 7z a "../out/OrbitReader-${{ needs.version.outputs.version }}-windows.zip" "Orbit Reader" > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+
+  release:
+    needs: [version, android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la files
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" files/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" \
+              --title "Orbit Reader ${{ needs.version.outputs.version }}" --generate-notes
+          fi

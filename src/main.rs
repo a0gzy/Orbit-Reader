@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod cloud_ui;
 mod diagnose;
+mod icon;
 mod dropbox;
 mod reading;
 mod storage;
@@ -2878,33 +2879,13 @@ fn log_line(line: &str) -> String {
     format!("{day:02}.{month:02} {:02}:{:02} · {text}", seconds / 3_600, seconds % 3_600 / 60)
 }
 
-/// Window icon: an orbit ring with a small moon on the brand green.
+/// Window icon: the same picture as the .exe and the Android launcher.
 fn app_icon() -> egui::IconData {
-    const SIZE: usize = 64;
-    let mut rgba = vec![0u8; SIZE * SIZE * 4];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let (fx, fy) = (x as f32 + 0.5 - 32., y as f32 + 0.5 - 32.);
-            // Rounded square background.
-            let (dx, dy) = ((fx.abs() - 20.).max(0.), (fy.abs() - 20.).max(0.));
-            let inside = (dx * dx + dy * dy).sqrt() <= 11.;
-            let radius = (fx * fx + fy * fy).sqrt();
-            let ring = (radius - 17.).abs() <= 2.2;
-            let moon = ((fx - 12.) * (fx - 12.) + (fy + 12.) * (fy + 12.)).sqrt() <= 6.5;
-            let color = if !inside {
-                [0, 0, 0, 0]
-            } else if moon || ring {
-                [245, 239, 218, 255]
-            } else {
-                [47, 102, 82, 255]
-            };
-            rgba[(y * SIZE + x) * 4..][..4].copy_from_slice(&color);
-        }
-    }
+    const SIZE: u32 = 256;
     egui::IconData {
-        rgba,
-        width: SIZE as u32,
-        height: SIZE as u32,
+        rgba: icon::render(SIZE),
+        width: SIZE,
+        height: SIZE,
     }
 }
 

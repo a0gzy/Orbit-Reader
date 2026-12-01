@@ -25,7 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
       - id: check
@@ -46,16 +46,15 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
       # CI builds without a machine-specific Cargo config.
       - run: rm -f .cargo/config.toml
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
-      - uses: android-actions/setup-android@v3
       - name: Rust for Android
         run: |
           rustup toolchain install stable --profile minimal
@@ -90,8 +89,10 @@ jobs:
       - name: Build APK
         working-directory: android
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;30.0.16248370" > /dev/null
+          # The runner image has the SDK; its command-line tools install the NDK.
+          sdkmanager=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "ndk;30.0.16248370" > /dev/null
           chmod +x gradlew
           ./gradlew :app:assembleRelease --console=plain
       - name: Certificate of the APK
@@ -111,7 +112,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
       - name: Use the default Rust toolchain

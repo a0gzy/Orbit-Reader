@@ -85,6 +85,7 @@ fun SettingsScreen(library: OrbitLibrary, settings: Settings, cloud: Cloud, clos
                 Section("Чтение")
                 ReaderOptions(settings)
                 Section("О приложении")
+                UpdateSettings(settings, (androidx.compose.ui.platform.LocalContext.current.applicationContext as dev.orbit.reader.OrbitApp).updates)
                 Text(
                     "Orbit Reader ${BuildConfig.VERSION_NAME} · устройство ${library.device()}",
                     style = MaterialTheme.typography.bodyMedium,

@@ -12,6 +12,7 @@ pub mod progress;
 pub mod search;
 pub mod shelf;
 pub mod statistics;
+pub mod updates;
 
 pub use progress::{Progress, Snapshot};
 

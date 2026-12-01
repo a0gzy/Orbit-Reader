@@ -15,4 +15,6 @@ class OrbitApp : Application() {
     val settings: Settings by lazy { Settings(this) }
 
     val cloud: Cloud by lazy { Cloud(this) { library.getOrNull() } }
+
+    val updates: dev.orbit.reader.data.Updates by lazy { dev.orbit.reader.data.Updates(this, settings) }
 }

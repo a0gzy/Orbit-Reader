@@ -83,6 +83,12 @@ struct Store {
     edits: BTreeMap<String, catalog::Edits>,
     /// Grouping, order and filter of the shelf.
     shelf: catalog::View,
+    /// No look for new versions on GitHub at start.
+    updates_off: bool,
+    /// A version the reader chose not to hear about again.
+    skipped_version: String,
+    /// Unix seconds of the last check for a new version.
+    last_update_check: u64,
 }
 
 /// Text fields of the information window while it is open.
@@ -124,6 +130,9 @@ impl Default for Store {
             hints: 0,
             edits: BTreeMap::new(),
             shelf: catalog::View::default(),
+            updates_off: false,
+            skipped_version: String::new(),
+            last_update_check: 0,
         }
     }
 }
@@ -204,6 +213,8 @@ enum Message {
     StorageUploaded(Result<Vec<(String, String, Result<(), String>)>, String>),
     /// Title, series and cover (base64) of a book in Dropbox, by file name.
     StoragePeek(String, orbit_core::cloud::Peek, Option<String>),
+    /// The newest release on GitHub when it is newer; true for a check asked by hand.
+    Update(Result<Option<orbit_core::updates::Release>, String>, bool),
 }
 
 #[derive(Default)]
@@ -273,6 +284,10 @@ struct App {
     drag_previous: Option<turn::Location>,
     eta_cache: Option<(String, usize, usize, usize, usize)>,
     tick: Instant,
+    /// A newer version to tell about, and what the last check found.
+    update: Option<orbit_core::updates::Release>,
+    update_status: String,
+    update_checking: bool,
     idle: Instant,
     last_stats_save: Instant,
     refresh: Option<(Book, String)>,
@@ -453,6 +468,9 @@ impl App {
             drag_previous: None,
             eta_cache: None,
             tick: Instant::now(),
+            update: None,
+            update_status: String::new(),
+            update_checking: false,
             idle: Instant::now(),
             last_stats_save: Instant::now(),
             refresh: None,
@@ -463,6 +481,9 @@ impl App {
         if changed {
             app.save();
             app.save_reading();
+        }
+        if app.shot.is_none() && !app.store.updates_off && now().saturating_sub(app.store.last_update_check) > 12 * 3600 {
+            app.check_update(false);
         }
         if let Some(note) = upgraded.first() {
             app.status = note.clone();
@@ -931,6 +952,51 @@ impl App {
             let _ = tx.send(Message::Pushed(published, signature, epoch));
         });
     }
+    /// Looks for a newer release on GitHub in the background.
+    fn check_update(&mut self, manual: bool) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let found = orbit_core::updates::check(env!("CARGO_PKG_VERSION"));
+            let _ = tx.send(Message::Update(found, manual));
+        });
+    }
+
+    /// "Есть новая версия" in the side panel: open GitHub, later, or skip it.
+    fn update_notice(&mut self, ui: &mut egui::Ui) {
+        let Some(release) = self.update.clone() else {
+            return;
+        };
+        egui::Frame::new()
+            .fill(if self.store.dark { Color32::from_rgb(38, 64, 54) } else { Color32::from_rgb(226, 238, 231) })
+            .corner_radius(10.)
+            .inner_margin(10.)
+            .show(ui, |ui| {
+                ui.set_max_width(174.);
+                ui.label(RichText::new(format!("Доступна версия {}", release.version)).strong());
+                ui.label(RichText::new(format!("Сейчас {}", env!("CARGO_PKG_VERSION"))).size(12.).color(MUTED));
+                ui.add_space(6.);
+                if ui.button("Открыть GitHub").clicked() {
+                    let _ = webbrowser::open(&release.url);
+                    self.update = None;
+                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("Позже").clicked() {
+                        self.update = None;
+                    }
+                    if ui.small_button("Пропустить").on_hover_text("Не напоминать об этой версии").clicked() {
+                        self.store.skipped_version = release.version.clone();
+                        self.update = None;
+                        self.save();
+                    }
+                });
+            });
+        ui.add_space(12.);
+    }
+
     fn messages(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             let was_busy = self.busy;
@@ -1026,6 +1092,24 @@ impl App {
                             }
                             Err(e) => dialog.status = e,
                         }
+                    }
+                }
+                Message::Update(result, manual) => {
+                    // A look at GitHub is not a sync round: nothing waits on it.
+                    self.busy = was_busy;
+                    self.update_checking = false;
+                    let time = clock_text();
+                    match result {
+                        Ok(found) => {
+                            self.store.last_update_check = now();
+                            self.update_status = match &found {
+                                Some(release) => format!("Доступна версия {} ({time})", release.version),
+                                None => format!("Установлена последняя версия ({time})"),
+                            };
+                            self.update = found.filter(|r| manual || r.version != self.store.skipped_version);
+                            self.save();
+                        }
+                        Err(error) => self.update_status = format!("Не удалось проверить: {error} ({time})"),
                     }
                 }
                 Message::StoragePeek(name, peek, cover) => {
@@ -1138,6 +1222,7 @@ impl App {
                     ui.add_space(8.);
                 }
                 ui.add_space(30.);
+                self.update_notice(ui);
                 ui.separator();
                 ui.add_space(15.);
                 ui.label(RichText::new("ВАША БИБЛИОТЕКА").size(10.).color(MUTED));
@@ -2096,6 +2181,29 @@ impl App {
         ui.label(RichText::new("Настройки").size(32.).strong());
         ui.add_space(12.);
         egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.heading("Обновления");
+            let mut check = !self.store.updates_off;
+            if ui
+                .checkbox(&mut check, "Проверять обновления при запуске")
+                .on_hover_text("Не чаще двух раз в день смотрит список версий на GitHub; больше ничего не отправляется")
+                .changed()
+            {
+                self.store.updates_off = !check;
+            }
+            ui.label(RichText::new(format!("Установлена версия {}", env!("CARGO_PKG_VERSION"))).color(MUTED));
+            if !self.update_status.is_empty() {
+                ui.label(RichText::new(&self.update_status).color(MUTED));
+            }
+            ui.horizontal(|ui| {
+                let label = if self.update_checking { "Проверяю…" } else { "Проверить сейчас" };
+                if ui.add_enabled(!self.update_checking, egui::Button::new(label)).clicked() {
+                    self.check_update(true);
+                }
+                if ui.button("Все версии на GitHub").clicked() {
+                    let _ = webbrowser::open(&orbit_core::updates::releases_page());
+                }
+            });
+            ui.add_space(22.);
             ui.heading("Чтение");
             ui.checkbox(&mut self.store.dark, "Тёмная тема");
             ui.add(egui::Slider::new(&mut self.store.font, 16.0..=30.0).step_by(1.).text("Размер текста"));
@@ -3326,4 +3434,10 @@ mod tests {
         assert!(old.chapters[0].images.is_empty());
         assert!(delete_book_source(&old).is_err());
     }
+}
+
+/// Local time of day as "14:05".
+fn clock_text() -> String {
+    let seconds = (now() as i64 + local_offset()).rem_euclid(86_400);
+    format!("{:02}:{:02}", seconds / 3_600, seconds % 3_600 / 60)
 }

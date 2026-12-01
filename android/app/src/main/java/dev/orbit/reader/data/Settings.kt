@@ -141,6 +141,7 @@ class Settings(context: Context) {
     private val einkFlag = Flag("eink", false)
     private val filterFlag = Flag("night_filter", false)
     private val warmthNumber = Amount("warmth", 0.45f, 0.05f..1f)
+    private val updatesFlag = Flag("check_updates", true)
     private val toolbarWords = Words("toolbar", DEFAULT_TOOLBAR.joinToString(",") { it.name })
     private val themeWords = Words("reader_theme_name", migratedTheme())
     private val dayWords = Words("day_theme", ReaderTheme.Day.name)
@@ -296,6 +297,11 @@ class Settings(context: Context) {
     var warmth: Float
         get() = warmthNumber.value
         set(value) = warmthNumber.set(value)
+
+    /** Look for new versions on GitHub when the app starts. */
+    var checkUpdates: Boolean
+        get() = updatesFlag.value
+        set(value) = updatesFlag.set(value)
 
     /** Buttons of the reading menu, in their order. */
     var toolbar: List<ToolButton>

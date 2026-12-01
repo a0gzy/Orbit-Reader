@@ -1187,3 +1187,29 @@ mod tests {
             .as_nanos()
     }
 }
+
+/// A newer release of Orbit Reader on GitHub.
+#[derive(uniffi::Record)]
+pub struct UpdateInfo {
+    pub version: String,
+    /// Page of the release, to open in the browser.
+    pub url: String,
+    pub notes: String,
+}
+
+/// The latest release on GitHub when it is newer than `current` (the version
+/// of the app), or None. Reads only the public release list.
+#[uniffi::export]
+pub fn check_update(current: String) -> Outcome<Option<UpdateInfo>> {
+    Ok(orbit_core::updates::check(&current)?.map(|release| UpdateInfo {
+        version: release.version,
+        url: release.url,
+        notes: release.notes,
+    }))
+}
+
+/// The page with all releases of the app.
+#[uniffi::export]
+pub fn releases_page() -> String {
+    orbit_core::updates::releases_page()
+}

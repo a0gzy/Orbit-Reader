@@ -82,6 +82,9 @@ class MainActivity : ComponentActivity() {
                 library.fold(
                     onSuccess = {
                         Orbit(it, app.settings, app.cloud, incoming) { incoming = null }
+                        // New versions on GitHub, if the reader wants to hear about them.
+                        androidx.compose.runtime.LaunchedEffect(Unit) { app.updates.checkSoon() }
+                        dev.orbit.reader.settings.UpdateDialog(app.updates)
                     },
                     onFailure = { Broken(it.message ?: it.toString()) },
                 )

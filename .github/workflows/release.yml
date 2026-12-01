@@ -50,7 +50,7 @@ jobs:
         with:
           ref: ${{ env.TAG }}
       # CI builds without a machine-specific Cargo config.
-      - run: rm -f .cargo/config.toml
+      - run: rm -f .cargo/config.toml rust-toolchain.toml
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -118,7 +118,7 @@ jobs:
       - name: Use the default Rust toolchain
         shell: bash
         run: |
-          rm -f .cargo/config.toml
+          rm -f .cargo/config.toml rust-toolchain.toml
           rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
       - uses: actions/cache@v4
         with:

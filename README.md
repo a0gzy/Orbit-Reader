@@ -190,9 +190,8 @@ android/       приложение для Android (Kotlin, Jetpack Compose)
 cargo build --release --locked
 ```
 
-Результат — `target\release\orbit-reader.exe`. Локально проект собирается
-GNU-тулчейном Rust с w64devkit в папке `tools\` (см. `.cargo/config.toml`);
-в GitHub Actions — обычным MSVC.
+Результат — `target\release\orbit-reader.exe`. Нужен Rust stable (MSVC или
+GNU-тулчейн).
 
 </details>
 
@@ -212,7 +211,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 ```properties
 dropbox.appKey=...
-signing.storeFile=C:/Users/.../orbit-release.jks
+signing.storeFile=C:/path/to/release.jks
 signing.storePassword=...
 signing.keyAlias=...
 ```

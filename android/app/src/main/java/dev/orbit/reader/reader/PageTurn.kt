@@ -20,8 +20,8 @@ import kotlin.math.hypot
  * `draw` paints one screen (text and pictures) on an empty canvas; the page
  * background is painted here.
  */
-class PageTurn(private val paper: Int) {
-    private val fill = Paint().apply { color = paper }
+class PageTurn(private val fill: Paint) {
+    private val paper = fill.color
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
     private val flap = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -106,9 +106,12 @@ class PageTurn(private val paper: Int) {
         // The corner nearest to the finger is the one being pulled.
         val corner = PointF(width, if (touchY < height / 2) 0f else height)
         val reach = touchY.coerceIn(0f, height)
+        // A finger near the middle lifts the whole edge (an almost upright
+        // fold); near the top or the bottom it pulls the corner.
+        val tilt = (abs(reach - height / 2f) / (height / 2f)).coerceIn(0f, 1f)
         val pulled = PointF(
             width - progress * 2f * width,
-            corner.y + (reach - corner.y) * 0.22f * (1f - progress * 0.5f),
+            corner.y + (reach - corner.y) * 0.3f * tilt * (1f - progress * 0.5f),
         )
         val mid = PointF((corner.x + pulled.x) / 2f, (corner.y + pulled.y) / 2f)
         val dx = pulled.x - corner.x

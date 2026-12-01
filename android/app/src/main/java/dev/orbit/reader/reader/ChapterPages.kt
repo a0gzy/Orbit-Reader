@@ -30,6 +30,32 @@ data class PageStyle(
     val density: Float,
     /** Names shown differently ("Санни" as "Sunny"); positions stay those of the core. */
     val names: List<Pair<String, String>> = emptyList(),
+    /** Font key of [Fonts]. */
+    val font: String = "serif",
+    /** Height of the empty line between paragraphs, in lines (1 = a whole line). */
+    val paragraphSpacing: Float = 1f,
+    /** Indent of the first line of a paragraph in widths of "м". */
+    val indent: Float = 0f,
+)
+
+/** Gives the empty line between two paragraphs its own height. */
+private class GapSpan(private val factor: Float) : android.text.style.LineHeightSpan {
+    override fun chooseHeight(
+        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt
+    ) {
+        val height = fm.descent - fm.ascent
+        val wanted = (height * factor).roundToInt()
+        // The line keeps its top; only its depth changes.
+        fm.descent = fm.ascent + wanted
+        fm.bottom = fm.descent
+        fm.top = fm.ascent
+    }
+}
+
+/** Openings of chapter headings that are not in the table of contents. */
+private val HEADING = Regex(
+    "^(глава|часть|книга|том|пролог|эпилог|интерлюдия|послесловие|предисловие|chapter|part|prologue|epilogue|interlude)\\b.*",
+    RegexOption.IGNORE_CASE
 )
 
 /** Decoded illustrations, shared by all pages and limited by memory. */
@@ -350,15 +376,96 @@ class ChapterPages private constructor(
          * holding that offset: a position from another device or a bookmark
          * then opens at the top of the screen, not in the middle of a page.
          */
-        fun build(index: Int, content: ChapterContent, style: PageStyle, anchor: Int?): ChapterPages {
+        /**
+         * Paragraphs that are headings, as ranges of the displayed text: the
+         * opening line when it is the chapter title or looks like one ("Глава
+         * 5…"), and the lines the table of contents points at.
+         */
+        private fun headings(
+            content: ChapterContent, map: TextMap, toc: List<Pair<Int, String>>
+        ): List<IntRange> {
+            val shown = map.display
+            fun paragraph(at: Int): IntRange? {
+                var start = at.coerceIn(0, shown.length)
+                while (start < shown.length && shown[start] == '\n') start++
+                if (start >= shown.length) return null
+                while (start > 0 && shown[start - 1] != '\n') start--
+                val end = shown.indexOf('\n', start).let { if (it < 0) shown.length else it }
+                return if (end - start in 1..240) start until end else null
+            }
+            fun plain(range: IntRange) = shown.substring(range.first, range.last + 1)
+                .replace("­", "").trim()
+            fun same(a: String, b: String): Boolean {
+                val x = a.lowercase().replace(Regex("\\s+"), " ")
+                val y = b.lowercase().replace(Regex("\\s+"), " ")
+                return x.isNotEmpty() && y.isNotEmpty() && (x == y || x.startsWith(y) || y.startsWith(x))
+            }
+            val found = ArrayList<IntRange>()
+            paragraph(0)?.let { first ->
+                val line = plain(first)
+                val known = headingLength(content) > 0 || same(line, content.title.trim())
+                if (first.first == 0 && line.isNotEmpty() && !line.contains('￼') &&
+                    (known || (line.length <= 120 && HEADING.matches(line)))
+                ) {
+                    found += first
+                }
+            }
+            for ((offset, title) in toc) {
+                val range = paragraph(map.toDisplay(offset)) ?: continue
+                if (range in found || plain(range).contains('￼')) continue
+                if (same(plain(range), title.trim())) found += range
+            }
+            return found
+        }
+
+        /**
+         * Lays the chapter out. `toc` are the entries of the table of
+         * contents inside this chapter (offset, title): their lines are shown
+         * as headings.
+         */
+        fun build(
+            index: Int, content: ChapterContent, style: PageStyle, anchor: Int?,
+            toc: List<Pair<Int, String>> = emptyList(),
+        ): ChapterPages {
             val map = TextMap(content.text, style.justify, style.names)
-            val text = SpannableString(map.display)
-            val heading = headingLength(content)
-            if (heading > 0) {
+            // A builder keeps its spans in a tree: thousands of paragraphs stay fast.
+            val text = android.text.SpannableStringBuilder(map.display)
+            val shown = map.display
+            val titles = headings(content, map, toc)
+            for (range in titles) {
+                text.setSpan(RelativeSizeSpan(1.5f), range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 text.setSpan(
-                    RelativeSizeSpan(1.3f), 0, map.toDisplay(content.text.codePointCount(0, heading)),
+                    android.text.style.StyleSpan(Typeface.BOLD), range.first, range.last + 1,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
+            }
+            // Space between paragraphs: the empty line between them gets its height.
+            if (style.paragraphSpacing != 1f) {
+                var at = shown.indexOf("\n\n")
+                while (at >= 0) {
+                    var blank = at + 1
+                    while (blank < shown.length && shown[blank] == '\n') {
+                        text.setSpan(GapSpan(style.paragraphSpacing), blank, blank + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        blank++
+                    }
+                    at = shown.indexOf("\n\n", blank)
+                }
+            }
+            // Indent of the first line of every paragraph of text.
+            if (style.indent > 0f) {
+                val width = (style.textSize * 0.62f * style.indent).roundToInt()
+                var start = 0
+                while (start < shown.length) {
+                    val end = shown.indexOf('\n', start).let { if (it < 0) shown.length else it }
+                    val heading = titles.any { start in it }
+                    if (end > start && !heading && shown[start] != '￼') {
+                        text.setSpan(
+                            android.text.style.LeadingMarginSpan.Standard(width, 0), start, end,
+                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
+                    }
+                    start = end + 1
+                }
             }
             // A picture line must fit on one page together with its spacing.
             val pictureHeight = (style.pageHeight / style.lineSpacing).toInt() - 2
@@ -373,7 +480,7 @@ class ChapterPages private constructor(
             }
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 textSize = style.textSize
-                typeface = Typeface.SERIF
+                typeface = Fonts.typeface(style.font)
                 // Hyphenation rules follow the language of the text.
                 textLocale = if (content.text.take(400).any { it in 'Ѐ'..'ӿ' }) {
                     Locale.forLanguageTag("ru")

@@ -139,9 +139,12 @@ class ReaderController(
 
     private suspend fun layout(index: Int, anchor: Int?, style: PageStyle): ChapterPages {
         if (anchor == null) laidOut[index]?.let { return it }
+        val toc = outline?.toc.orEmpty()
+            .filter { it.chapter.toInt() == index }
+            .map { it.offset.toInt() to it.title }
         val pages = withContext(Dispatchers.Default) {
             val content = withContext(Dispatchers.IO) { library.chapter(bookId, index.toUInt()) }
-            ChapterPages.build(index, content, style, anchor)
+            ChapterPages.build(index, content, style, anchor, toc)
         }
         if (style == this.style) laidOut[index] = pages
         return pages

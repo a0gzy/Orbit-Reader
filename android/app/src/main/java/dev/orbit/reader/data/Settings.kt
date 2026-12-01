@@ -101,14 +101,53 @@ class Settings(context: Context) {
         }
     }
 
+    private inner class Flag(private val key: String, default: Boolean) {
+        var value by mutableStateOf(prefs.getBoolean(key, default))
+        fun set(on: Boolean) {
+            value = on
+            prefs.edit().putBoolean(key, on).apply()
+        }
+    }
+
+    private inner class Words(private val key: String, default: String) {
+        var value by mutableStateOf(prefs.getString(key, null) ?: default)
+        fun set(text: String) {
+            value = text
+            prefs.edit().putString(key, text).apply()
+        }
+    }
+
     private val turnChoice = Choice("turn_style", TurnStyle.entries, TurnStyle.Curl)
     private val leftChoice = Choice("tap_left", TapAction.entries, TapAction.Back)
     private val rightChoice = Choice("tap_right", TapAction.entries, TapAction.Forward)
-    private val themeChoice = Choice("reader_theme", ReaderTheme.entries, ReaderTheme.App)
     private val speedNumber = Amount("turn_speed", 1f, 0.4f..2.5f)
     private val autoNumber = Amount("auto_turn", 1f, 0.3f..3f)
     private val spacingNumber = Amount("line_spacing", 1.45f, 1.1f..2.2f)
     private val marginNumber = Amount("margins", 1f, 0.3f..2.5f)
+    private val gutterNumber = Amount("gutter", 1f, 0.2f..3f)
+    private val edgeNumber = Amount("top_bottom", 1f, 0.6f..2.5f)
+    private val paragraphNumber = Amount("paragraph_spacing", 1f, 0f..2.5f)
+    private val indentNumber = Amount("indent", 0f, 0f..3f)
+    private val fontWords = Words("font", "serif")
+    private val brightOwn = Flag("brightness_own", false)
+    private val brightNumber = Amount("brightness", 0.5f, MIN_BRIGHTNESS..1f)
+    private val einkFlag = Flag("eink", false)
+    private val filterFlag = Flag("night_filter", false)
+    private val warmthNumber = Amount("warmth", 0.45f, 0.05f..1f)
+    private val toolbarWords = Words("toolbar", DEFAULT_TOOLBAR.joinToString(",") { it.name })
+    private val themeWords = Words("reader_theme_name", migratedTheme())
+    private val dayWords = Words("day_theme", ReaderTheme.Day.name)
+    private val nightWords = Words("night_theme", ReaderTheme.Night.name)
+    private var storedPaper by mutableStateOf(prefs.getInt("custom_paper", 0xFFF2EEE6.toInt()))
+    private var storedInk by mutableStateOf(prefs.getInt("custom_ink", 0xFF2A2A2A.toInt()))
+    private val customTextureChoice = Choice("custom_texture", Texture.entries, Texture.None)
+
+    /** The theme chosen before themes were stored by name (an ordinal of the old list). */
+    private fun migratedTheme(): String {
+        if (!prefs.contains("reader_theme")) return ReaderTheme.App.name
+        val old = listOf("App", "Paper", "White", "Sepia", "Green", "Gray", "Night", "Blue", "Brown", "Black")
+        return old.getOrElse(prefs.getInt("reader_theme", 0)) { "App" }
+    }
     private var storedAsk by mutableStateOf(prefs.getBoolean("ask_position", true))
     private var storedScroll by mutableStateOf(prefs.getBoolean("scroll_mode", false))
 
@@ -156,19 +195,108 @@ class Settings(context: Context) {
         get() = autoNumber.value
         set(value) = autoNumber.set(value)
 
-    /** Colours of the page. */
+    /** Colours of the page. Choosing one also remembers it as the day or the night theme. */
     var readerTheme: ReaderTheme
-        get() = themeChoice.value
-        set(value) = themeChoice.set(value)
+        get() = ReaderTheme.entries.firstOrNull { it.name == themeWords.value } ?: ReaderTheme.App
+        set(value) {
+            themeWords.set(value.name)
+            if (value != ReaderTheme.App && value != ReaderTheme.Custom) {
+                if (value.dark) nightWords.set(value.name) else dayWords.set(value.name)
+            }
+        }
+
+    /** The theme the day/night button switches to. */
+    val dayTheme: ReaderTheme get() = ReaderTheme.entries.firstOrNull { it.name == dayWords.value } ?: ReaderTheme.Day
+    val nightTheme: ReaderTheme get() = ReaderTheme.entries.firstOrNull { it.name == nightWords.value } ?: ReaderTheme.Night
+
+    /** Colours of the own theme. */
+    var customPaper: Int
+        get() = storedPaper
+        set(value) {
+            storedPaper = value
+            prefs.edit().putInt("custom_paper", value).apply()
+        }
+
+    var customInk: Int
+        get() = storedInk
+        set(value) {
+            storedInk = value
+            prefs.edit().putInt("custom_ink", value).apply()
+        }
+
+    var customTexture: Texture
+        get() = customTextureChoice.value
+        set(value) = customTextureChoice.set(value)
 
     var lineSpacing: Float
         get() = spacingNumber.value
         set(value) = spacingNumber.set(value)
 
-    /** Width of the page margins against the usual ones. */
+    /** Width of the margins at the left and right edges against the usual ones. */
     var margins: Float
         get() = marginNumber.value
         set(value) = marginNumber.set(value)
+
+    /** Width of the margin between the two pages of a spread against the usual one. */
+    var gutter: Float
+        get() = gutterNumber.value
+        set(value) = gutterNumber.set(value)
+
+    /** Height of the margins above and below the text against the usual ones. */
+    var topBottom: Float
+        get() = edgeNumber.value
+        set(value) = edgeNumber.set(value)
+
+    /** Space between paragraphs in lines: 1 is one empty line, 0 none. */
+    var paragraphSpacing: Float
+        get() = paragraphNumber.value
+        set(value) = paragraphNumber.set(value)
+
+    /** Indent of the first line of a paragraph, in widths of the letter "м". */
+    var indent: Float
+        get() = indentNumber.value
+        set(value) = indentNumber.set(value)
+
+    /** Font of the text: a system family name or "file:" and the path of an added font. */
+    var font: String
+        get() = fontWords.value
+        set(value) = fontWords.set(value)
+
+    /** Own brightness of the reader instead of the system one. */
+    var brightnessOwn: Boolean
+        get() = brightOwn.value
+        set(value) = brightOwn.set(value)
+
+    /**
+     * Brightness of the reader from 0 to 1; below 0 the screen is at its
+     * lowest and the page is darkened further, as in Moon+.
+     */
+    var brightness: Float
+        get() = brightNumber.value
+        set(value) = brightNumber.set(value)
+
+    /** E-ink look: black on white, no textures, pages change without animation. */
+    var eink: Boolean
+        get() = einkFlag.value
+        set(value) = einkFlag.set(value)
+
+    /** Warm light: blue is filtered out of the screen while reading. */
+    var nightFilter: Boolean
+        get() = filterFlag.value
+        set(value) = filterFlag.set(value)
+
+    /** Strength of the warm light filter. */
+    var warmth: Float
+        get() = warmthNumber.value
+        set(value) = warmthNumber.set(value)
+
+    /** Buttons of the reading menu, in their order. */
+    var toolbar: List<ToolButton>
+        get() = toolbarWords.value.split(',').mapNotNull { name -> ToolButton.entries.firstOrNull { it.name == name } }
+        set(value) = toolbarWords.set(value.joinToString(",") { it.name })
+
+    /** The page turns as set, or at once in the e-ink look. */
+    val effectiveTurn: TurnStyle get() = if (eink) TurnStyle.None else turnStyle
 
     /** Replacement of names in the text, one "было = стало" per line. */
     var replacements: String
@@ -182,6 +310,11 @@ class Settings(context: Context) {
         const val MIN_FONT = 13f
         const val MAX_FONT = 34f
         const val DEFAULT_FONT = 19f
+        const val MIN_BRIGHTNESS = -0.6f
+        val DEFAULT_TOOLBAR = listOf(
+            ToolButton.DayNight, ToolButton.Chapters, ToolButton.Bookmarks, ToolButton.Search,
+            ToolButton.Auto, ToolButton.Look,
+        )
         private const val FONT = "font_size"
         private const val THEME = "theme"
         private const val SPREAD = "spread"
@@ -209,16 +342,58 @@ enum class TapAction(val label: String) {
     Off("Ничего"),
 }
 
-/** Colours of the reading page. `App` follows the light or dark theme of the app. */
-enum class ReaderTheme(val label: String, val paper: Long, val ink: Long, val muted: Long, val dark: Boolean) {
+/** Surface of the page drawn under the text. */
+enum class Texture(val label: String) {
+    None("Гладкая"),
+    Paper("Бумага"),
+    Linen("Ткань"),
+}
+
+/**
+ * Colours of the reading page. `App` follows the light or dark theme of the
+ * app; `Custom` takes the colours chosen by the reader. Stored by name.
+ */
+enum class ReaderTheme(
+    val label: String,
+    val paper: Long,
+    val ink: Long,
+    val muted: Long,
+    val dark: Boolean,
+    val texture: Texture = Texture.None,
+) {
     App("Как в приложении", 0, 0, 0, false),
-    Paper("Бумага", 0xFFF8F7F2, 0xFF29312C, 0xFF646D65, false),
+    Day("День", 0xFFE5E2DD, 0xFF262626, 0xFF6E6A64, false, Texture.Paper),
+    Night("Ночь", 0xFF2A2A2A, 0xFFCCCCCC, 0xFF8C8C8C, true, Texture.Linen),
     White("Белая", 0xFFFFFFFF, 0xFF1A1A1A, 0xFF6B6B6B, false),
-    Sepia("Сепия", 0xFFF4E8D0, 0xFF4A3B28, 0xFF8A7458, false),
+    Beige("Бежевая", 0xFFD9C7A3, 0xFF3A2E1C, 0xFF6F5E43, false, Texture.Paper),
+    Light("Светлая", 0xFFDBD7D1, 0xFF222222, 0xFF625F5A, false),
+    Black("Чёрная (AMOLED)", 0xFF000000, 0xFFB8B8B8, 0xFF707070, true),
+    Slate("Сланец", 0xFF3A434A, 0xFFD2D8DC, 0xFF97A1A8, true),
+    Graphite("Графит", 0xFF3A3A3A, 0xFFD4D4D4, 0xFF9A9A9A, true),
+    Paper("Бумага", 0xFFF8F7F2, 0xFF29312C, 0xFF646D65, false),
+    Sepia("Сепия", 0xFFF4E8D0, 0xFF4A3B28, 0xFF8A7458, false, Texture.Paper),
     Green("Мятная", 0xFFDCEBDD, 0xFF1F3324, 0xFF5B7360, false),
     Gray("Серая", 0xFFD9D9D6, 0xFF222222, 0xFF5F5F5C, false),
-    Night("Ночная", 0xFF1B1F1C, 0xFFD8D6CE, 0xFF8E978F, true),
+    Forest("Хвойная ночь", 0xFF1B1F1C, 0xFFD8D6CE, 0xFF8E978F, true),
     Blue("Ночная синяя", 0xFF141B26, 0xFFC9D3E0, 0xFF7C8899, true),
     Brown("Ночная тёплая", 0xFF22190F, 0xFFD9C4A3, 0xFF8F7B60, true),
-    Black("Чёрная (AMOLED)", 0xFF000000, 0xFFB8B8B8, 0xFF707070, true),
+    Custom("Своя", 0, 0, 0, false),
+}
+
+/** A button of the reading menu; the reader picks which and in what order. */
+enum class ToolButton(val label: String) {
+    DayNight("День/Ночь"),
+    Chapters("Главы"),
+    Bookmarks("Закладки"),
+    Search("Поиск"),
+    Pictures("Картинки"),
+    Auto("Автолистание"),
+    Look("Оформление"),
+    Themes("Темы"),
+    Control("Управление"),
+    Filter("Тёплый свет"),
+    Eink("E-ink"),
+    Scroll("Прокрутка"),
+    Rotation("Поворот"),
+    Sync("Синхронизация"),
 }

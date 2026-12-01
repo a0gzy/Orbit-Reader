@@ -84,6 +84,7 @@ private class TokenVault(context: Context) {
  * exchange of positions with the other devices and Moon+ Reader.
  */
 class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
+    private val app = context.applicationContext
     private val prefs = context.getSharedPreferences("cloud", Context.MODE_PRIVATE)
     private val vault = TokenVault(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -145,6 +146,13 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
     /** The place left in a book by a position from elsewhere, once. */
     fun takeLeft(bookId: String): PlaceLeft? = left.remove(bookId)?.also { keepLeft() }
 
+    /**
+     * The last round that carried the open book, for a short message in the
+     * reader: a running number and the text.
+     */
+    var notice by mutableStateOf<Pair<Int, String>?>(null)
+        private set
+
     /** Bumped when the shelf changed through the cloud (downloads). */
     var shelfVersion by mutableStateOf(0)
         private set
@@ -193,10 +201,11 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
      * One exchange now (or right after the one going on). `current` is the
      * book open in the reader; its position is offered to Moon+ Reader.
      */
-    fun syncNow(current: String? = null, quiet: Boolean = false) {
+    fun syncNow(current: String? = null, quiet: Boolean = false, leaving: Boolean = false) {
         if (!signedIn) return
         pending?.cancel()
         pending = null
+        if (leaving) leavingRound = true
         // Requests that come while one waits are one round (closing a book also
         // pauses the reader, and both ask for a round).
         if (queued) return
@@ -205,15 +214,34 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
             running.withLock {
                 queued = false
                 val shelf = library() ?: return@withLock
+                // The app may be leaving the screen or the screen going off: the
+                // device is kept awake until the position is in Dropbox.
+                val away = leavingRound
+                leavingRound = false
+                val awake = if (away) wakeLock() else null
                 syncing = true
-                val report: Result<SyncReport> = withContext(Dispatchers.IO) {
-                    runCatching { shelf.sync(config(), token(), current) }
+                val report: Result<SyncReport> = try {
+                    withContext(Dispatchers.IO) {
+                        runCatching { shelf.sync(config(), token(), current) }
+                    }
+                } finally {
+                    if (awake?.isHeld == true) awake.release()
                 }
                 syncing = false
                 val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
                 report.onSuccess { round ->
                     round.log.forEach(::note)
                     status = if (round.complete) "Синхронизировано в $time" else "Отправлено не всё ($time), повторим позже"
+                    if (current != null) {
+                        val text = if (round.complete) "Позиция синхронизирована с Dropbox · $time"
+                        else "Позиция сохранена на устройстве; Dropbox — позже"
+                        notice = ((notice?.first ?: 0) + 1) to text
+                        if (away) {
+                            note(if (round.complete) "Позиция отправлена при сворачивании в $time" else "При сворачивании в $time отправлено не всё")
+                            // Shown over whatever is on the screen, as Moon+ does.
+                            android.widget.Toast.makeText(app, "Orbit: $text", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     // The first place left counts: that is where this device was reading.
                     for (place in round.replaced) left.putIfAbsent(place.bookId, place)
                     if (round.replaced.isNotEmpty()) keepLeft()
@@ -223,6 +251,10 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
                     val message = error.message ?: error.toString()
                     status = "Нет связи с Dropbox ($time)"
                     if (!quiet) note(message)
+                    if (current != null) {
+                        notice = ((notice?.first ?: 0) + 1) to "Позиция сохранена на устройстве; Dropbox недоступен"
+                        if (away) note("Не удалось отправить позицию при сворачивании ($time): $message")
+                    }
                 }
                 prefs.edit().putString(STATUS, status).apply()
             }
@@ -241,8 +273,21 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
     }
 
     /** Automatic rounds: at start, when a book opens or closes, when the app leaves the screen. */
-    fun syncAuto(current: String?) {
-        if (autoSync) syncNow(current, quiet = true)
+    fun syncAuto(current: String?, leaving: Boolean = false) {
+        if (autoSync) syncNow(current, quiet = true, leaving = leaving)
+    }
+
+    private var leavingRound = false
+
+    /** Keeps the processor running for one round, at most a minute. */
+    private fun wakeLock(): android.os.PowerManager.WakeLock? = try {
+        val power = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "orbit:sync").apply {
+            setReferenceCounted(false)
+            acquire(60_000)
+        }
+    } catch (_: Exception) {
+        null
     }
 
     companion object {

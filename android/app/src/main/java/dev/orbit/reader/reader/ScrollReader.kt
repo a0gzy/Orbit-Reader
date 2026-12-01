@@ -8,6 +8,9 @@ import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
@@ -225,27 +228,46 @@ fun ScrollReader(
             native.restore()
         }
     }
-    // At an end of the chapter, a button to the neighbouring one (as in Moon+).
+    // The buttons to the neighbouring chapters ride with the text, just past
+    // its end and before its start, and show as soon as that edge is on the
+    // screen (as in Moon+), also while scrolling.
     val pages = chapter
-    if (pages != null && !state.isScrollInProgress) {
+    if (pages != null) {
         val density = androidx.compose.ui.platform.LocalDensity.current
-        val atEnd = y >= bottom(pages) - 1f && pages.index + 1 < controller.chapterCount
-        val atStart = y <= top(pages) + 1f && pages.index > 0
-        if (atEnd) {
+        val gap = with(density) { 12.dp.toPx() }
+        val buttonHeight = with(density) { 48.dp.toPx() }
+        // Where the end and the start of the text are on the screen.
+        val textEnd = topPx + pages.height - y
+        val textStart = topPx - y
+        val shift = -(pull.coerceIn(-heightPx, heightPx) * 0.25f).let { if (abs(it) < 1f) 0f else it }
+        val nextTop = textEnd + gap + shift
+        // The buttons live in the text area and are cut by its edges, so they
+        // slide in with the text from the first pixel.
+        androidx.compose.foundation.layout.Box(
+            Modifier
+                .align(androidx.compose.ui.Alignment.TopCenter)
+                .padding(top = with(density) { topPx.toDp() })
+                .fillMaxWidth()
+                .height(with(density) { heightPx.toDp() })
+                .clipToBounds()
+        ) {
+        if (pages.index + 1 < controller.chapterCount && nextTop < topPx + heightPx) {
             androidx.compose.material3.FilledTonalButton(
                 onClick = { step(+1) },
                 modifier = Modifier
                     .align(androidx.compose.ui.Alignment.TopCenter)
-                    .padding(top = with(density) { (topPx + heightPx).toDp() } - 60.dp)
+                    .offset { androidx.compose.ui.unit.IntOffset(0, (nextTop - topPx).toInt()) }
             ) { androidx.compose.material3.Text("Следующая глава  →") }
         }
-        if (atStart && !atEnd) {
+        val previousTop = textStart - gap - buttonHeight + shift
+        if (pages.index > 0 && previousTop + buttonHeight > topPx) {
             androidx.compose.material3.FilledTonalButton(
                 onClick = { step(-1) },
                 modifier = Modifier
                     .align(androidx.compose.ui.Alignment.TopCenter)
-                    .padding(top = with(density) { topPx.toDp() } + 12.dp)
+                    .offset { androidx.compose.ui.unit.IntOffset(0, (previousTop - topPx).toInt()) }
             ) { androidx.compose.material3.Text("←  Предыдущая глава") }
+        }
         }
     }
     }

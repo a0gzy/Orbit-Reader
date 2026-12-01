@@ -987,7 +987,7 @@ fun ReaderScreen(
             onDismissRequest = { sheet = null },
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            ReaderOptionsTabs(settings, tab)
+            ReaderOptionsTabs(settings, tab, cloud)
         }
     }
     if (editingButtons) ToolbarEditor(settings) { editingButtons = false }

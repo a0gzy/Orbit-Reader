@@ -19,6 +19,7 @@ const CONTENT: &str = "https://content.dropboxapi.com";
 const SCOPES: &str = "files.metadata.read files.content.read files.content.write";
 const SNAPSHOT_FILE: &str = "orbit-progress-v1.json";
 const SNAPSHOT_LIMIT: u64 = 8_000_000;
+const APP_FILE_LIMIT: u64 = 1_000_000;
 pub const BOOK_LIMIT: u64 = crate::books::MAX_BYTES;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -468,6 +469,31 @@ impl Dropbox {
             }
             Err(e) => Err(e.message()),
         }
+    }
+
+    /// A small file of the app itself (such as exported settings) in the
+    /// books folder, or None when there is none. Only names starting with
+    /// "orbit-" are allowed, so books and Moon+ files are never touched.
+    pub fn read_app_file(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let path = self.app_file_path(name)?;
+        Ok(self.download(&path, APP_FILE_LIMIT)?.map(|(data, _)| data))
+    }
+
+    /// Saves a small file of the app in the books folder, replacing the old one.
+    pub fn write_app_file(&self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+        let path = self.app_file_path(name)?;
+        if bytes.len() as u64 > APP_FILE_LIMIT {
+            return Err("Файл слишком большой для Dropbox".into());
+        }
+        checked(self.upload(&path, json!("overwrite"), bytes)?).map_err(|e| e.message())?;
+        Ok(())
+    }
+
+    fn app_file_path(&self, name: &str) -> Result<String, String> {
+        if !filename(name) || !name.starts_with("orbit-") || name == SNAPSHOT_FILE {
+            return Err("Недопустимое имя файла приложения".into());
+        }
+        Ok(format!("{}/{name}", self.root))
     }
 
     pub fn read_snapshot(&self) -> Result<(Option<Snapshot>, Option<String>), String> {

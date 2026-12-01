@@ -80,6 +80,8 @@ fun SettingsScreen(library: OrbitLibrary, settings: Settings, cloud: Cloud, clos
             ) {
                 Section("Dropbox")
                 DropboxSettings(cloud)
+                Section("Перенос настроек")
+                SettingsTransfer(settings, cloud)
                 Section("Чтение")
                 ReaderOptions(settings)
                 Section("О приложении")

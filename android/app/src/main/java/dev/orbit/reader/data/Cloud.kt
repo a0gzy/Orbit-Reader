@@ -277,6 +277,31 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
         if (autoSync) syncNow(current, quiet = true, leaving = leaving)
     }
 
+    /** Saves the exported settings in the Dropbox folder; `done` gets the error or null. */
+    fun saveSettings(text: String, done: (String?) -> Unit) {
+        val shelf = library()
+        if (!signedIn || shelf == null) return done("Dropbox не подключён")
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { shelf.writeCloudFile(config(), token(), Settings.CLOUD_FILE, text) }
+            }
+            result.onSuccess { note("Настройки сохранены в Dropbox") }
+            done(result.exceptionOrNull()?.let { it.message ?: it.toString() })
+        }
+    }
+
+    /** The settings saved in Dropbox: their text, null when there are none, or the error. */
+    fun loadSettings(done: (Result<String?>) -> Unit) {
+        val shelf = library()
+        if (!signedIn || shelf == null) return done(Result.failure(IllegalStateException("Dropbox не подключён")))
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { shelf.readCloudFile(config(), token(), Settings.CLOUD_FILE) }
+            }
+            done(result)
+        }
+    }
+
     private var leavingRound = false
 
     /** Keeps the processor running for one round, at most a minute. */

@@ -13,6 +13,8 @@ enum class ThemeMode { System, Light, Dark }
 /** Reader preferences of this device; they are not synchronised. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    /** Re-reads of every value from the preferences, after an import. */
+    private val reloads = ArrayList<() -> Unit>()
 
     private var storedFont by mutableFloatStateOf(prefs.getFloat(FONT, DEFAULT_FONT))
     private var storedTheme by mutableStateOf(
@@ -85,32 +87,37 @@ class Settings(context: Context) {
 
     // ---- Reader: page turns, taps, auto turn, look --------------------------
 
-    private inner class Choice<T : Enum<T>>(private val key: String, private val all: List<T>, default: T) {
-        var value by mutableStateOf(all.getOrElse(prefs.getInt(key, default.ordinal)) { default })
+    private inner class Choice<T : Enum<T>>(private val key: String, private val all: List<T>, private val default: T) {
+        private fun read() = all.getOrElse(prefs.getInt(key, default.ordinal)) { default }
+        var value by mutableStateOf(read())
+        init { reloads += { value = read() } }
         fun set(choice: T) {
             value = choice
             prefs.edit().putInt(key, choice.ordinal).apply()
         }
     }
 
-    private inner class Amount(private val key: String, default: Float, private val range: ClosedFloatingPointRange<Float>) {
+    private inner class Amount(private val key: String, private val default: Float, private val range: ClosedFloatingPointRange<Float>) {
         var value by mutableFloatStateOf(prefs.getFloat(key, default).coerceIn(range))
+        init { reloads += { value = prefs.getFloat(key, default).coerceIn(range) } }
         fun set(number: Float) {
             value = number.coerceIn(range)
             prefs.edit().putFloat(key, value).apply()
         }
     }
 
-    private inner class Flag(private val key: String, default: Boolean) {
+    private inner class Flag(private val key: String, private val default: Boolean) {
         var value by mutableStateOf(prefs.getBoolean(key, default))
+        init { reloads += { value = prefs.getBoolean(key, default) } }
         fun set(on: Boolean) {
             value = on
             prefs.edit().putBoolean(key, on).apply()
         }
     }
 
-    private inner class Words(private val key: String, default: String) {
+    private inner class Words(private val key: String, private val default: String) {
         var value by mutableStateOf(prefs.getString(key, null) ?: default)
+        init { reloads += { value = prefs.getString(key, null) ?: default } }
         fun set(text: String) {
             value = text
             prefs.edit().putString(key, text).apply()
@@ -306,11 +313,97 @@ class Settings(context: Context) {
             prefs.edit().putString("replacements", value).apply()
         }
 
+    // ---- Export and import ---------------------------------------------------
+
+    /** Values kept apart from the rest: re-read by hand after an import. */
+    private fun reloadOwn() {
+        storedFont = prefs.getFloat(FONT, DEFAULT_FONT).coerceIn(MIN_FONT, MAX_FONT)
+        storedTheme = ThemeMode.entries.getOrElse(prefs.getInt(THEME, 0)) { ThemeMode.System }
+        storedSpread = prefs.getBoolean(SPREAD, true)
+        storedJustify = prefs.getBoolean(JUSTIFY, true)
+        storedGroup = ShelfGroup.entries.getOrElse(prefs.getInt(GROUP, 0)) { ShelfGroup.ALL }
+        storedSort = ShelfSort.entries.getOrElse(prefs.getInt(SORT, 0)) { ShelfSort.RECENT }
+        storedShown = prefs.getInt(SHOWN, 0b111)
+        storedPaper = prefs.getInt("custom_paper", 0xFFF2EEE6.toInt())
+        storedInk = prefs.getInt("custom_ink", 0xFF2A2A2A.toInt())
+        storedAsk = prefs.getBoolean("ask_position", true)
+        storedScroll = prefs.getBoolean("scroll_mode", false)
+        storedReplace = prefs.getString("replacements", "").orEmpty()
+    }
+
+    /**
+     * All settings of the reader and the shelf as JSON: each value with its
+     * type, so an import restores exactly what was saved.
+     */
+    fun exportJson(device: String): String {
+        val values = org.json.JSONObject()
+        for ((key, value) in prefs.all.toSortedMap()) {
+            val item = org.json.JSONObject()
+            when (value) {
+                is Boolean -> item.put("b", value)
+                is Int -> item.put("i", value)
+                is Long -> item.put("l", value)
+                is Float -> item.put("f", value.toDouble())
+                is String -> item.put("s", value)
+                else -> continue
+            }
+            values.put(key, item)
+        }
+        return org.json.JSONObject()
+            .put("format", EXPORT_FORMAT)
+            .put("version", 1)
+            .put("device", device)
+            .put("saved", System.currentTimeMillis())
+            .put("values", values)
+            .toString(2)
+    }
+
+    /** What an exported file holds, before it is applied. */
+    class Exported(val device: String, val saved: Long, val count: Int, internal val values: org.json.JSONObject)
+
+    /** Reads an exported file; throws IllegalArgumentException when it is not one. */
+    fun readExport(text: String): Exported {
+        val root = try {
+            org.json.JSONObject(text)
+        } catch (_: org.json.JSONException) {
+            throw IllegalArgumentException("Это не файл настроек Orbit")
+        }
+        if (root.optString("format") != EXPORT_FORMAT) throw IllegalArgumentException("Это не файл настроек Orbit")
+        val values = root.optJSONObject("values") ?: throw IllegalArgumentException("В файле нет настроек")
+        return Exported(root.optString("device"), root.optLong("saved"), values.length(), values)
+    }
+
+    /** Replaces the settings with the exported ones; values the file lacks stay as they are. */
+    fun applyExport(exported: Exported, fontExists: (String) -> Boolean) {
+        val edit = prefs.edit()
+        for (key in exported.values.keys()) {
+            val item = exported.values.optJSONObject(key) ?: continue
+            when {
+                item.has("b") -> edit.putBoolean(key, item.getBoolean("b"))
+                item.has("i") -> edit.putInt(key, item.getInt("i"))
+                item.has("l") -> edit.putLong(key, item.getLong("l"))
+                item.has("f") -> edit.putFloat(key, item.getDouble("f").toFloat())
+                item.has("s") -> {
+                    var text = item.getString("s")
+                    // A font added from a file on the other device may be missing here.
+                    if (key == "font" && text.startsWith("file:") && !fontExists(text)) text = "serif"
+                    edit.putString(key, text)
+                }
+            }
+        }
+        edit.commit()
+        reloadOwn()
+        reloads.forEach { it() }
+    }
+
     companion object {
         const val MIN_FONT = 13f
         const val MAX_FONT = 34f
         const val DEFAULT_FONT = 19f
         const val MIN_BRIGHTNESS = -0.6f
+        const val EXPORT_FORMAT = "orbit-reader-settings"
+        /** Name of the settings file in the Dropbox folder. */
+        const val CLOUD_FILE = "orbit-settings-v1.json"
         val DEFAULT_TOOLBAR = listOf(
             ToolButton.DayNight, ToolButton.Chapters, ToolButton.Bookmarks, ToolButton.Search,
             ToolButton.Auto, ToolButton.Look,

@@ -89,7 +89,7 @@ fun ReaderOptions(settings: Settings) {
 
 /** Reader settings in tabs, for the sheet opened while reading. */
 @Composable
-fun ReaderOptionsTabs(settings: Settings, initial: OptionsTab) {
+fun ReaderOptionsTabs(settings: Settings, initial: OptionsTab, cloud: dev.orbit.reader.data.Cloud? = null) {
     var tab by remember(initial) { mutableIntStateOf(initial.ordinal) }
     Column {
         PrimaryTabRow(selectedTabIndex = tab) {
@@ -104,19 +104,19 @@ fun ReaderOptionsTabs(settings: Settings, initial: OptionsTab) {
                 .padding(horizontal = 24.dp)
                 .padding(top = 16.dp, bottom = 28.dp)
         ) {
-            OptionsSection(settings, OptionsTab.entries[tab])
+            OptionsSection(settings, OptionsTab.entries[tab], cloud)
         }
     }
 }
 
 @Composable
-private fun OptionsSection(settings: Settings, tab: OptionsTab) {
+private fun OptionsSection(settings: Settings, tab: OptionsTab, cloud: dev.orbit.reader.data.Cloud? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         when (tab) {
             OptionsTab.Text -> TextOptions(settings)
             OptionsTab.Theme -> ThemeOptions(settings)
             OptionsTab.Control -> ControlOptions(settings)
-            OptionsTab.Other -> OtherOptions(settings)
+            OptionsTab.Other -> OtherOptions(settings, cloud)
         }
     }
 }
@@ -299,7 +299,7 @@ private fun ControlOptions(settings: Settings) {
 }
 
 @Composable
-private fun OtherOptions(settings: Settings) {
+private fun OtherOptions(settings: Settings, cloud: dev.orbit.reader.data.Cloud?) {
     var names by remember { mutableStateOf(false) }
     Toggle(
         "Спрашивать перед переходом",
@@ -318,6 +318,10 @@ private fun OtherOptions(settings: Settings) {
         OutlinedButton(onClick = { names = true }) { Text("Изменить") }
     }
     if (names) NamesDialog(settings) { names = false }
+    if (cloud != null) {
+        Text("Перенос настроек", style = MaterialTheme.typography.bodyLarge)
+        SettingsTransfer(settings, cloud)
+    }
 }
 
 @Composable

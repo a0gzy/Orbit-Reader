@@ -859,6 +859,22 @@ impl OrbitLibrary {
         Ok(card(&shelf, &entry))
     }
 
+    /// Text of a file of the app (such as "orbit-settings-v1.json") in the
+    /// Dropbox folder, or None when it is not there.
+    pub fn read_cloud_file(&self, config: CloudConfig, token: String, name: String) -> Outcome<Option<String>> {
+        let bytes = self.with_session(&config, &token, |client| client.read_app_file(&name))?;
+        match bytes {
+            None => Ok(None),
+            Some(data) => Ok(Some(String::from_utf8(data).map_err(|_| "Файл в Dropbox не в UTF-8".to_string())?)),
+        }
+    }
+
+    /// Saves a file of the app in the Dropbox folder, replacing the old one.
+    pub fn write_cloud_file(&self, config: CloudConfig, token: String, name: String, text: String) -> Outcome<()> {
+        let bytes = text.into_bytes();
+        self.with_session(&config, &token, |client| client.write_app_file(&name, bytes.clone()))
+    }
+
     /// Saves the original file of a book in the Dropbox folder, so Moon+
     /// Reader and the other devices can open it.
     pub fn upload_to_dropbox(&self, config: CloudConfig, token: String, id: String) -> Outcome<String> {

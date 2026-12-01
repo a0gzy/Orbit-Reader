@@ -133,7 +133,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p out "pack/Orbit Reader"
-          cp target/release/orbit-reader.exe "out/Orbit Reader.exe"
+          cp target/release/orbit-reader.exe "out/OrbitReader-${{ needs.version.outputs.version }}.exe"
           cp target/release/orbit-reader.exe "pack/Orbit Reader/Orbit Reader.exe"
           cp dist/README.txt "pack/Orbit Reader/README.txt"
           cd pack && 7z a "../out/OrbitReader-${{ needs.version.outputs.version }}-windows.zip" "Orbit Reader" > /dev/null

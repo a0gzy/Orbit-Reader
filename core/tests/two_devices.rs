@@ -57,7 +57,7 @@ fn reading_without_a_network_is_added_and_never_counted_twice() {
     exchange(&tablet);
     // The phone is back: it takes over the place and keeps its own hour.
     let round = exchange(&phone);
-    assert_eq!(round.moved, [id.clone()]);
+    assert_eq!(round.moved, std::slice::from_ref(&id));
     assert_eq!(phone.lock().unwrap().progress(&id).map(|p| (p.chapter, p.offset)), Some((2, 5)));
     a_moment_later();
     // Reading goes on there, from where the tablet stopped, in the same hour

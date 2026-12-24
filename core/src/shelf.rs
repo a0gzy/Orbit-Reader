@@ -6,7 +6,7 @@
 //! books/<id>/book.json    description of the book without its text
 //! books/<id>/source       the original file, for re-reading by a newer parser; a book of the
 //!                         old Windows library may be without it, see `legacy`
-//! books/<id>/c<n>.json    one chapter: text, illustrations, anchors
+//! books/<id>/c<n>.json    one chapter: text, illustrations, anchors, emphasis, links, tables and lists
 //! books/<id>/img/<hash>   illustrations and the cover as files
 //! ```
 //!
@@ -24,17 +24,21 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        Mutex,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
 mod files;
-pub use files::FileFacts;
-pub(crate) use files::{move_patiently, plain_path, read_file};
+pub use files::{FileFacts, NO_FILE};
+pub use files::{move_patiently, read_patiently};
+pub(crate) use files::{plain_path, read_file};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChapterEntry {
@@ -84,6 +88,13 @@ pub struct Entry {
     /// from, or where a download was laid. It may be gone or changed since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<String>,
+    /// How many chapters of the file cannot be read, beside those in `chapters`.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub missing: usize,
+}
+
+fn is_none(count: &usize) -> bool {
+    *count == 0
 }
 
 impl Entry {
@@ -115,7 +126,7 @@ pub struct StoredImage {
     pub alt: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StoredChapter {
     pub title: String,
     pub text: String,
@@ -123,6 +134,17 @@ pub struct StoredChapter {
     pub images: Vec<StoredImage>,
     #[serde(default)]
     pub anchors: BTreeMap<String, usize>,
+    /// Words that are set in another way than the rest, and words that lead somewhere in the
+    /// book, both by characters of `text`: see `books::Chapter`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<books::Run>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<books::Link>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub typed: bool,
+    /// Cells of tables, items of lists, lines of programs, headings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<books::Form>,
 }
 
 /// `reading.json`.
@@ -144,6 +166,9 @@ pub(crate) struct Reading {
     pub marks: Marks,
     pub archive: Vec<Progress>,
     pub last_book: Option<String>,
+    /// When a book was opened here last, by the clock of this device. Pages have times of their own.
+    #[serde(skip_serializing_if = "is_never")]
+    last_opened_at: u64,
     /// Something changed here that the other devices have not received yet.
     pub dirty: bool,
     /// What this device and Moon+ Reader last agreed on, by book id.
@@ -159,6 +184,18 @@ pub(crate) struct Reading {
     /// Places in the new text of books that are just being read anew, see `read_anew`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     moving: BTreeMap<String, Progress>,
+    /// Pages that were turned here and that the other devices were not asked about since, by
+    /// book: when each was read. Until then its place says an earlier time, see `move_position`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    unsure: BTreeMap<String, u64>,
+    /// The place each of these pages was turned from, and its text: the reader has seen that one,
+    /// see `give_way`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    turned_from: BTreeMap<String, (String, usize, usize)>,
+}
+
+fn is_never(time: &u64) -> bool {
+    *time == 0
 }
 
 impl Reading {
@@ -173,6 +210,12 @@ impl Reading {
                 self.peers.entry(book.clone()).or_default().entry(device).or_default().merge(counters);
             }
         }
+    }
+
+    /// The page of this book has got its answer, or is another one now.
+    fn waits_no_more(&mut self, book: &str) {
+        self.unsure.remove(book);
+        self.turned_from.remove(book);
     }
 
     /// Whether nothing was read, marked or changed yet, here or elsewhere.
@@ -193,19 +236,30 @@ pub struct Shelf {
     reading: Reading,
     /// Places Moon+ Reader cannot take, by book: not offered again from there.
     moon_refused: BTreeMap<String, (usize, usize)>,
-    /// Books whose page was turned before the other devices had answered, see
-    /// `move_position`.
-    unsure: BTreeSet<String>,
 }
 
-fn now() -> u64 {
+/// How many seconds the clock of the shelves runs ahead: only checks move it.
+static AHEAD: AtomicU64 = AtomicU64::new(0);
+
+/// For checks: from now on it is so much later for every shelf of this process. So reading at
+/// different times can be tried without waiting for it.
+#[doc(hidden)]
+pub fn later(seconds: u64) {
+    AHEAD.fetch_add(seconds, Ordering::Relaxed);
+}
+
+/// Seconds since 1970: the clock by which places, bookmarks and names are noted.
+pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+        + AHEAD.load(Ordering::Relaxed)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Writes a file so that a crash or a power cut leaves the old one or the new one, never half of
+/// it: the new one is on the disk before it takes the place of the old one.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let temp = path.with_extension(format!("{:x}.tmp", rand::random::<u64>()));
     let result = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&temp)?;
@@ -225,7 +279,7 @@ pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Str
 }
 
 pub(crate) fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
-    serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    serde_json::from_slice(&read_patiently(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 /// Book ids are SHA-256 digests; anything else must not reach the file system.
@@ -280,6 +334,10 @@ pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result
             text: chapter.text.clone(),
             images: Vec::with_capacity(chapter.images.len()),
             anchors: chapter.anchors.clone(),
+            runs: chapter.runs.clone(),
+            links: chapter.links.clone(),
+            typed: chapter.typed,
+            forms: chapter.forms.clone(),
         };
         for image in &chapter.images {
             if let Some(file) = save_image(&image.data)? {
@@ -318,7 +376,24 @@ pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result
         edits: Edits::default(),
         hidden: false,
         original: None,
+        missing: book.missing,
     })
+}
+
+/// Every book there is, by its id. A shelf may have a thousand of them, each with a file of its own.
+fn entries(root: &Path) -> Result<BTreeMap<String, Entry>, String> {
+    let folders: Vec<_> = fs::read_dir(root).map_err(|e| e.to_string())?.flatten().collect();
+    let books = Mutex::new(BTreeMap::new());
+    side_by_side(folders.len(), |n| {
+        // Folders of interrupted imports have no book.json and are skipped.
+        if let Ok(entry) = read_json::<Entry>(&folders[n].path().join("book.json")) {
+            if folders[n].file_name().to_str() == Some(entry.id.as_str()) {
+                books.lock().unwrap_or_else(|broken| broken.into_inner()).insert(entry.id.clone(), entry);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(books.into_inner().unwrap_or_else(|broken| broken.into_inner()))
 }
 
 impl Shelf {
@@ -328,33 +403,25 @@ impl Shelf {
         let root = dir.join("books");
         fs::create_dir_all(&root).map_err(|e| format!("Папка библиотеки недоступна: {e}"))?;
         let reading_path = dir.join("reading.json");
-        let mut reading: Reading = if reading_path.is_file() {
-            // A damaged file must not be silently replaced by an empty one.
-            read_json(&reading_path)
-                .map_err(|e| format!("Файл прогресса повреждён, чтение остановлено: {e}"))?
-        } else {
-            Reading::default()
+        // Neither a damaged file nor one that cannot be read now may be silently replaced by an
+        // empty one: only where there is none a library begins.
+        let mut reading: Reading = match read_patiently(&reading_path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| format!("Файл прогресса повреждён, чтение остановлено: {e}"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Reading::default(),
+            Err(e) => return Err(format!("Файл прогресса недоступен, чтение остановлено: {e}")),
         };
         // Up to version 0.4.0 bookmarks were only listed in the positions.
         for record in reading.progress.values() {
             marks::learn(&mut reading.marks, &record.book_id, record.text(), &record.bookmarks);
         }
         files::tidy(&root);
-        let mut books = BTreeMap::new();
-        for folder in fs::read_dir(&root).map_err(|e| e.to_string())?.flatten() {
-            // Folders of interrupted imports have no book.json and are skipped.
-            if let Ok(entry) = read_json::<Entry>(&folder.path().join("book.json")) {
-                if folder.file_name().to_str() == Some(entry.id.as_str()) {
-                    books.insert(entry.id.clone(), entry);
-                }
-            }
-        }
+        let books = entries(&root)?;
         let mut shelf = Self {
             dir: dir.to_path_buf(),
             books,
             reading: Reading::default(),
             moon_refused: BTreeMap::new(),
-            unsure: BTreeSet::new(),
         };
         files::finish_moving(&mut reading, &shelf.books);
         if reading.device.is_empty() {
@@ -378,6 +445,11 @@ impl Shelf {
         added.chain(read).any(|time| time > 0 && time < moment)
     }
 
+    /// A mark for an installation that has none yet, see `settle`: no two are alike.
+    pub fn new_mark() -> String {
+        format!("{:032x}", rand::random::<u128>())
+    }
+
     /// Tells a library that was copied to another device (a phone set up from
     /// another one, a restored backup) from the original. `mark` belongs to this
     /// installation of the app and is never part of a copy. Two devices with one
@@ -398,6 +470,12 @@ impl Shelf {
             self.reading.device = format!("{prefix}-{:x}", rand::random::<u64>());
             let (seconds, words) = (std::mem::take(&mut self.reading.seconds), std::mem::take(&mut self.reading.words));
             self.reading.leave_to(&old, &seconds, &words);
+            // Pages that wait for an answer were turned in this library, and it is the one to tell of them.
+            for id in self.reading.unsure.keys() {
+                if let Some(place) = self.reading.progress.get_mut(id) {
+                    place.device.clone_from(&self.reading.device);
+                }
+            }
             self.reading.dirty = true;
         }
         self.save()
@@ -411,11 +489,17 @@ impl Shelf {
         write_json(&self.dir.join("reading.json"), &self.reading)
     }
 
+    /// Writes down once more what is known about the reading: after a change that could not be
+    /// saved (a full disk) it is only in the memory, and the next change may come much later.
+    pub fn keep(&self) -> Result<(), String> {
+        self.save()
+    }
+
     /// Books, the most recently read first, then the most recently added.
     pub fn books(&self) -> Vec<&Entry> {
         let mut list: Vec<&Entry> = self.books.values().filter(|e| !e.hidden).collect();
         list.sort_by_key(|entry| {
-            let read = self.reading.progress.get(&entry.id).map_or(0, |p| p.updated_at);
+            let read = self.reading.progress.get(&entry.id).map_or(0, |p| self.time_of(p));
             (std::cmp::Reverse(read.max(entry.added_at)), entry.title.clone())
         });
         list
@@ -451,28 +535,26 @@ impl Shelf {
 
     /// Every book as the shelf arranges it: edits applied, progress known.
     pub fn cards(&self) -> Vec<Card> {
-        self.books
-            .values()
-            .filter(|e| !e.hidden)
-            .map(|entry| {
-                let mut card = Card::new(
-                    &entry.id,
-                    &entry.title,
-                    &entry.author,
-                    &entry.format,
-                    entry.meta.as_ref().unwrap_or(&FileMeta::default()),
-                    &entry.edits,
-                );
-                card.added = entry.added_at;
-                if let Some(p) = self.progress(&entry.id) {
-                    // Opened and not read yet: as new as on the day it was added.
-                    card.read_at = if p.updated_at > 0 { p.updated_at } else { entry.added_at };
-                    card.percent = p.percent;
-                    card.started = p.chapter != 0 || p.offset != 0;
-                }
-                card
-            })
-            .collect()
+        self.books.values().filter(|e| !e.hidden).map(|entry| self.card(entry)).collect()
+    }
+
+    fn card(&self, entry: &Entry) -> Card {
+        let mut card = Card::new(
+            &entry.id,
+            &entry.title,
+            &entry.author,
+            &entry.format,
+            entry.meta.as_ref().unwrap_or(&FileMeta::default()),
+            &entry.edits,
+        );
+        card.added = entry.added_at;
+        if let Some(p) = self.progress(&entry.id) {
+            // Opened and not read yet: as new as on the day it was added.
+            card.read_at = if p.updated_at > 0 { self.time_of(p) } else { entry.added_at };
+            card.percent = p.percent;
+            card.started = p.chapter != 0 || p.offset != 0;
+        }
+        card
     }
 
     /// Saves what the reader changed in the description of a book. Only the
@@ -483,15 +565,16 @@ impl Shelf {
         let entry = self.books.get_mut(id).ok_or("Неизвестная книга")?;
         let meta = entry.meta.clone().unwrap_or_default();
         entry.edits = Edits {
-            updated_at: now(),
+            // Later than what it replaces, also when that comes from a device whose clock runs ahead.
+            updated_at: now().max(entry.edits.updated_at + 1),
             ..edits.normalized(&entry.title, &entry.author, &meta, &entry.description)
         };
         write_json(&path, &*entry)?;
         // The other devices get the change with the next exchange.
         self.reading.dirty = true;
         self.save()?;
-        let id = id.to_owned();
-        Ok(self.cards().into_iter().find(|c| c.id == id).expect("the book is on the shelf"))
+        // Also of a book that was taken off the shelf meanwhile.
+        Ok(self.card(self.book(id)?))
     }
 
     pub fn book(&self, id: &str) -> Result<&Entry, String> {
@@ -511,6 +594,12 @@ impl Shelf {
     /// Parses a book file and puts it on the shelf. Adding a book that is
     /// already there returns the existing entry.
     pub fn add(&mut self, filename: &str, bytes: &[u8]) -> Result<Entry, String> {
+        self.add_parsed(filename, bytes, None)
+    }
+
+    /// The same for somebody who has parsed the file before he took the shelf: that takes
+    /// seconds, and nobody else gets to the shelf meanwhile.
+    pub fn add_parsed(&mut self, filename: &str, bytes: &[u8], parsed: Option<Book>) -> Result<Entry, String> {
         let id = books::digest(bytes);
         if self.books.contains_key(&id) {
             self.complete(&id, filename, bytes)?;
@@ -523,7 +612,10 @@ impl Shelf {
         }
         let folder = self.book_dir(&id);
         let staging = self.staging(&id);
-        let book = books::import_bytes(&folder.join("source"), filename, bytes)?;
+        let book = match parsed.filter(|book| book.id == id) {
+            Some(book) => book,
+            None => books::import_bytes(&folder.join("source"), filename, bytes)?,
+        };
         let result = unpack(&staging, &book, Some(bytes)).and_then(|mut entry| {
             // What a reader wrote about it, here before or on another device.
             entry.edits = self.reading.foreign_edits.get(&id).cloned().unwrap_or_default();
@@ -545,6 +637,15 @@ impl Shelf {
         }
         self.books.insert(id, entry.clone());
         Ok(entry)
+    }
+
+    /// Adds a file to a shelf that others need meanwhile: it is parsed before the shelf is
+    /// taken, which takes seconds for a large one.
+    pub fn add_beside(shelf: &Mutex<Self>, filename: &str, bytes: &[u8]) -> Result<Entry, String> {
+        let lock = || shelf.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = lock().book(&books::digest(bytes)).is_ok();
+        let parsed = if known { None } else { Some(books::import_bytes(Path::new(filename), filename, bytes)?) };
+        lock().add_parsed(filename, bytes, parsed)
     }
 
     fn write_entry(&self, id: &str) -> Result<(), String> {
@@ -589,20 +690,28 @@ impl Shelf {
     /// where the reader stopped.
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
         let id = checked_id(id)?;
-        let entry = self.books.remove(id).ok_or("Неизвестная книга")?;
-        let (last, edited) = (self.reading.last_book.as_deref() == Some(id), entry.edits.updated_at > 0);
+        let entry = self.books.get(id).ok_or("Неизвестная книга")?;
+        let (last, edits) = (self.reading.last_book.as_deref() == Some(id), entry.edits.clone());
+        let edited = edits.updated_at > 0;
         if last {
             self.reading.last_book = None;
         }
         if edited {
-            self.reading.foreign_edits.insert(id.to_owned(), entry.edits);
+            self.reading.foreign_edits.insert(id.to_owned(), edits);
         }
         if last || edited {
             self.save()?;
         }
-        // Without it the rest is no book any more, wherever the deleting may stop.
-        let _ = fs::remove_file(self.book_dir(id).join("book.json"));
-        fs::remove_dir_all(self.book_dir(id)).map_err(|e| format!("Не удалось удалить книгу: {e}"))
+        // Without this file the rest is no book any more, wherever the deleting may stop. As long as
+        // it is there the book is there, here and on the disk.
+        let folder = self.book_dir(id);
+        files::remove_patiently(&folder.join("book.json")).map_err(|e| format!("Не удалось удалить книгу: {e}"))?;
+        self.books.remove(id);
+        // A picture or a chapter that somebody just looks into (a virus scanner) is no reason to
+        // keep the book: what cannot be deleted now is cleared up at the next start, see `tidy`.
+        let aside = self.beside(id, "old");
+        let _ = fs::remove_dir_all(if fs::rename(&folder, &aside).is_ok() { aside } else { folder });
+        Ok(())
     }
 
     pub fn chapter(&self, id: &str, index: usize) -> Result<StoredChapter, String> {
@@ -641,6 +750,11 @@ impl Shelf {
             .filter(|id| self.books.get(*id).is_some_and(|e| !e.hidden))
     }
 
+    /// When a book was opened here last: 0 when nobody has noted it.
+    pub fn last_opened_at(&self) -> u64 {
+        self.reading.last_opened_at
+    }
+
     /// The position record of a book, created at its start when missing. A
     /// record made for another text of the book is archived first.
     fn record(&mut self, id: &str) -> Result<&mut Progress, String> {
@@ -651,6 +765,7 @@ impl Shelf {
             .get(id)
             .is_none_or(|p| p.text_revision.as_deref() == Some(entry.text_revision.as_str()));
         if !fits {
+            self.reading.waits_no_more(id);
             if let Some(old) = self.reading.progress.remove(id) {
                 progress::archive(&mut self.reading.archive, old);
             }
@@ -677,8 +792,19 @@ impl Shelf {
             }))
     }
 
+    /// When a place was read, whatever its record says yet, see `move_position`.
+    fn time_of(&self, place: &Progress) -> u64 {
+        self.reading.unsure.get(&place.book_id).map_or(place.updated_at, |read_at| place.updated_at.max(*read_at))
+    }
+
     /// Marks the record of a book as changed on this device just now.
     fn touch(&mut self, id: &str) -> Result<(), String> {
+        self.touch_only(id)?;
+        self.save()
+    }
+
+    /// `touch` in the memory alone.
+    fn touch_only(&mut self, id: &str) -> Result<(), String> {
         let entry = self.books.get(id).ok_or("Неизвестная книга")?.clone();
         let device = self.reading.device.clone();
         let record = self.record(id)?;
@@ -690,15 +816,16 @@ impl Shelf {
         record.device = device;
         record.moon_raw = None;
         record.text_revision = Some(entry.text_revision);
-        self.unsure.remove(id);
+        self.reading.waits_no_more(id);
         self.reading.dirty = true;
-        self.save()
+        Ok(())
     }
 
     /// Remembers that the book is being read, without changing its position.
     pub fn opened(&mut self, id: &str) -> Result<Progress, String> {
         let found = self.record(checked_id(id)?)?.clone();
         self.reading.last_book = Some(id.to_owned());
+        self.reading.last_opened_at = now();
         self.save()?;
         Ok(found)
     }
@@ -721,9 +848,10 @@ impl Shelf {
     /// here, one that came from another device since the reader last looked, nothing is
     /// written and None returned: the reader has not seen it yet.
     ///
-    /// `sure` is false while the other devices are still being asked. The page then gets a
+    /// `sure` is false as long as the other devices were not asked since. The page then gets a
     /// time right after the place before it, not that of now: chapters read elsewhere since
-    /// that place are later, and are not lost to a page turned a second too early.
+    /// that place are later, and are not lost to a page turned a second too early. When it was
+    /// read is kept beside it, also over the end of the program: `count_pages` gives it back.
     pub fn move_position(
         &mut self, id: &str, from: (usize, usize), to: (usize, usize), sure: bool,
     ) -> Result<Option<Progress>, String> {
@@ -732,17 +860,99 @@ impl Shelf {
         }
         // The next such page keeps the time of the first: it must not creep up to the
         // reading of somebody else.
-        let (before, again) = (self.record(id)?.updated_at, self.unsure.contains(id));
-        let moved = self.set_position(id, to.0, to.1)?;
-        if sure || moved.updated_at == before {
-            return Ok(Some(moved));
-        }
         let record = self.record(id)?;
-        record.updated_at = before + u64::from(!again);
-        let moved = record.clone();
-        self.unsure.insert(id.to_owned());
-        self.save()?;
-        Ok(Some(moved))
+        let (before, left) = (record.updated_at, (record.text().to_owned(), record.chapter, record.offset));
+        let (again, first) = (self.reading.unsure.contains_key(id), self.reading.turned_from.get(id).cloned());
+        if self.turn_to(id, to)? {
+            let record = self.record(id)?;
+            let read_at = record.updated_at;
+            if !sure {
+                record.updated_at = before + u64::from(!again);
+                self.reading.unsure.insert(id.to_owned(), read_at);
+                self.reading.turned_from.insert(id.to_owned(), first.filter(|_| again).unwrap_or(left));
+            }
+            // Once: between two writings the page would lie there as one that is sure.
+            self.save()?;
+        }
+        Ok(self.reading.progress.get(id).cloned())
+    }
+
+    /// Pages that were turned here and that nobody was asked about yet, by book, with the time
+    /// each was read at.
+    pub fn unsure_pages(&self) -> BTreeMap<String, u64> {
+        self.reading.unsure.clone()
+    }
+
+    /// The other devices were asked after these pages were turned, and what they have read since
+    /// is merged. The pages that are still there were read last, and count from now on with the
+    /// time they were read at. One that was turned since then waits for the next answer.
+    pub fn count_pages(&mut self, asked: &BTreeMap<String, u64>) -> Result<(), String> {
+        let device = self.reading.device.clone();
+        let mut counted = false;
+        for (id, read_at) in asked.iter().filter(|(id, read_at)| self.reading.unsure.get(*id) == Some(read_at)).collect::<Vec<_>>() {
+            self.reading.waits_no_more(id);
+            counted = true;
+            // The same place may have been read elsewhere later still: then that is its time.
+            if let Some(record) = self.reading.progress.get_mut(id).filter(|record| record.updated_at < *read_at) {
+                (record.updated_at, record.device, record.timed) = (*read_at, device.clone(), true);
+                self.reading.dirty = true;
+            }
+        }
+        if counted { self.save() } else { Ok(()) }
+    }
+
+    /// Books that another device has read on in another text than the one here, as an older version
+    /// makes it of the same file: nobody can go to such a place, and nobody knows whether it lies
+    /// behind the page here. That page waits until both have the same text.
+    pub(crate) fn read_in_another_text(&self, places: &[Progress]) -> Vec<String> {
+        let unlike = |theirs: &&Progress| {
+            let ours = self.reading.progress.get(&theirs.book_id);
+            let text = self.books.get(&theirs.book_id).map(|entry| entry.text_revision.as_str());
+            theirs.device != self.reading.device
+                && text.is_some_and(|text| text != theirs.text())
+                && ours.is_some_and(|ours| theirs.read_at() >= ours.updated_at)
+        };
+        places.iter().filter(unlike).map(|theirs| theirs.book_id.clone()).collect()
+    }
+
+    /// Pages that nobody was asked about go before everything that was read elsewhere since the place
+    /// before them, also before a page of the same second: another device gives its pages the same
+    /// early time while it asks, and then nobody can tell which of the two is the later one. The
+    /// reader is asked in doubt.
+    ///
+    /// The very place that the page here was turned from is no news: a phone tells it with an early
+    /// time first and with its own a round later. As long as that is before the page here the reader
+    /// has seen it, and is not asked again.
+    pub(crate) fn give_way(&mut self, places: &[Progress]) {
+        for theirs in places.iter().filter(|theirs| theirs.device != self.reading.device) {
+            let Some(read_at) = self.reading.unsure.get(&theirs.book_id) else { continue };
+            let Some(ours) = self.reading.progress.get_mut(&theirs.book_id) else { continue };
+            let left = self.reading.turned_from.get(&theirs.book_id);
+            let is_known = left.is_some_and(|(text, chapter, offset)| (text.as_str(), *chapter, *offset) == (theirs.text(), theirs.chapter, theirs.offset));
+            if is_known && theirs.read_at() < *read_at {
+                ours.updated_at = ours.updated_at.max(theirs.read_at() + 1);
+            } else if ours.updated_at == theirs.read_at() && (ours.chapter, ours.offset) != (theirs.chapter, theirs.offset) {
+                ours.updated_at = ours.updated_at.saturating_sub(1);
+            }
+        }
+    }
+
+    /// There is nobody to ask: every page counts as it was read.
+    pub fn count_all_pages(&mut self) -> Result<(), String> {
+        self.count_pages(&self.unsure_pages())
+    }
+
+    /// Puts the place of a book there, in the memory alone. False when it is there already.
+    fn turn_to(&mut self, id: &str, to: (usize, usize)) -> Result<bool, String> {
+        let to = self.within(id, to)?;
+        let record = self.record(id)?;
+        if (record.chapter, record.offset) == to {
+            return Ok(false);
+        }
+        (record.chapter, record.offset) = to;
+        self.reading.last_book = Some(id.to_owned());
+        self.touch_only(id)?;
+        Ok(true)
     }
 
     /// Nobody has read on elsewhere: the page the reader is on is read now. None when
@@ -757,15 +967,10 @@ impl Shelf {
 
     /// Saves the page the reader is on.
     pub fn set_position(&mut self, id: &str, chapter: usize, offset: usize) -> Result<Progress, String> {
-        let (chapter, offset) = self.within(id, (chapter, offset))?;
-        let record = self.record(id)?;
-        if (record.chapter, record.offset) == (chapter, offset) {
-            return Ok(record.clone());
+        if self.turn_to(id, (chapter, offset))? {
+            self.save()?;
         }
-        (record.chapter, record.offset) = (chapter, offset);
-        self.reading.last_book = Some(id.to_owned());
-        self.touch(id)?;
-        Ok(self.reading.progress[id].clone())
+        Ok(self.record(id)?.clone())
     }
 
     /// Adds a bookmark at the position, or removes the one that is there.
@@ -838,11 +1043,28 @@ impl Shelf {
     /// Call after the snapshot that was current at `sent` reached the cloud.
     pub fn published(&mut self, sent: &Snapshot) -> Result<(), String> {
         let same = serde_json::to_vec(sent).ok() == serde_json::to_vec(&self.snapshot()).ok();
-        if same && self.reading.dirty {
+        // A page that nobody was asked about has still to be told with its own time.
+        if same && self.reading.dirty && self.reading.unsure.is_empty() {
             self.reading.dirty = false;
             self.save()?;
         }
         Ok(())
+    }
+
+    /// Takes over what is newer in a file that somebody has kept, see `snapshot_to_keep`. It is no
+    /// answer of the other devices: pages that wait for one go on waiting, and nothing in the file
+    /// that is older than they are moves them. Tells for how many books it brought something, on
+    /// this shelf or not.
+    pub fn merge_kept(&mut self, mut snapshot: Snapshot) -> Result<usize, String> {
+        for place in &mut snapshot.progress {
+            if self.reading.unsure.get(&place.book_id).is_some_and(|read_at| place.updated_at <= *read_at) {
+                // No reading any more; its bookmarks still count.
+                (place.updated_at, place.timed) = (0, false);
+            }
+        }
+        let before = by_book(&self.snapshot_to_keep());
+        self.merge(snapshot)?;
+        Ok(by_book(&self.snapshot_to_keep()).iter().filter(|(id, said)| before.get(*id) != Some(said)).count())
     }
 
     fn local(&mut self) -> Local<'_> {
@@ -876,6 +1098,16 @@ impl Shelf {
         snapshot
     }
 
+    /// `snapshot` for a file that somebody keeps: every page has the time it was read at, also
+    /// one that the other devices were not asked about yet.
+    pub fn snapshot_to_keep(&self) -> Snapshot {
+        let mut snapshot = self.snapshot();
+        for place in &mut snapshot.progress {
+            place.updated_at = self.time_of(place);
+        }
+        snapshot
+    }
+
     /// Takes over what the other devices reported. Returns the positions that
     /// were replaced, so the reader can be offered the way back.
     pub fn merge(&mut self, snapshot: Snapshot) -> Result<Vec<Progress>, String> {
@@ -888,12 +1120,31 @@ impl Shelf {
         let mut snapshot = snapshot;
         let edits = std::mem::take(&mut snapshot.edits);
         let replaced = self.local().merge(&revisions, snapshot);
-        self.unsure.retain(|id| !replaced.contains(id));
+        replaced.iter().for_each(|id| self.reading.waits_no_more(id));
         self.merge_edits(&edits)?;
         self.save()?;
         // A book that was only opened has no place one could want to go back to.
         Ok(replaced.into_iter().filter_map(|id| before.get(&id)).filter(|old| old.read_at() > 0).cloned().collect())
     }
+}
+
+/// Everything a snapshot says about each book, to be compared. The same place read there again is
+/// nothing new to a reader.
+fn by_book(snapshot: &Snapshot) -> BTreeMap<String, String> {
+    let mut said: BTreeMap<String, String> = BTreeMap::new();
+    let mut tell = |id: &str, what: serde_json::Result<String>| {
+        let all = said.entry(id.to_owned()).or_default();
+        all.push('\n');
+        all.push_str(&what.unwrap_or_default());
+    };
+    for place in &snapshot.progress {
+        tell(&place.book_id, serde_json::to_string(&(place.chapter, place.offset, &place.text_revision)));
+    }
+    snapshot.statistics.iter().for_each(|(id, what)| tell(id, serde_json::to_string(what)));
+    snapshot.history.iter().for_each(|(id, what)| tell(id, serde_json::to_string(what)));
+    snapshot.marks.iter().for_each(|(id, what)| tell(id, serde_json::to_string(what)));
+    snapshot.edits.iter().for_each(|(id, what)| tell(id, serde_json::to_string(what)));
+    said
 }
 
 impl Shelf {
@@ -1301,6 +1552,21 @@ mod tests {
     }
 
     #[test]
+    fn stars_given_last_stay_whatever_the_clock_of_the_other_device_says() {
+        let mut here = Shelf::open(&folder(), "desktop").unwrap();
+        let id = here.add("golden.epub", &books::golden::epub()).unwrap().id;
+        here.set_edits(&id, Edits { rating: 3, ..Edits::default() }).unwrap();
+        // The phone is four minutes ahead: its three stars come from there.
+        let mut theirs = here.snapshot();
+        theirs.edits.get_mut(&id).unwrap().updated_at += 240;
+        here.merge(theirs.clone()).unwrap();
+        later(60);
+        here.set_edits(&id, Edits { rating: 5, ..Edits::default() }).unwrap();
+        here.merge(theirs).unwrap();
+        assert_eq!(here.book(&id).unwrap().edits.rating, 5);
+    }
+
+    #[test]
     fn a_page_is_not_written_over_a_place_the_reader_has_not_seen() {
         let mut shelf = Shelf::open(&folder(), "android").unwrap();
         let id = shelf.add("golden.epub", &books::golden::epub()).unwrap().id;
@@ -1353,6 +1619,83 @@ mod tests {
         assert_eq!(place(&other), (1, 9));
     }
 
+    /// What a round of the exchange does with the places of the others.
+    fn hear(shelf: &mut Shelf, snapshot: &Snapshot) -> usize {
+        shelf.give_way(&snapshot.progress);
+        shelf.merge(snapshot.clone()).unwrap().len()
+    }
+
+    #[test]
+    fn a_page_that_tells_only_later_when_it_was_read_is_asked_about_once() {
+        let (mut here, mut phone) = (Shelf::open(&folder(), "desktop").unwrap(), Shelf::open(&folder(), "android").unwrap());
+        let id = here.add("golden.epub", &books::golden::epub()).unwrap().id;
+        phone.add("golden.epub", &books::golden::epub()).unwrap();
+        let place = |shelf: &Shelf| shelf.progress(&id).map(|p| (p.chapter, p.offset)).unwrap();
+        here.set_position(&id, 1, 5).unwrap();
+        hear(&mut phone, &here.snapshot());
+        // The phone turns a page while it asks, tells it with an early time, and only then notes when it was read.
+        later(600);
+        phone.move_position(&id, (1, 5), (2, 7), false).unwrap();
+        let early = phone.snapshot();
+        phone.confirm_position(&id, (2, 7)).unwrap();
+        let told = phone.snapshot();
+        assert!(early.progress[0].updated_at < told.progress[0].updated_at);
+        // Two pages here, the question, and he stays.
+        later(60);
+        here.move_position(&id, (1, 5), (1, 9), false).unwrap();
+        assert_eq!((hear(&mut here, &early), place(&here)), (1, (2, 7)));
+        here.move_position(&id, (2, 7), (1, 9), false).unwrap();
+        here.move_position(&id, (1, 9), (1, 12), false).unwrap();
+        // The same page with its own time is no news, also after the end of the program.
+        let dir = here.dir.clone();
+        here = Shelf::open(&dir, "desktop").unwrap();
+        assert_eq!((hear(&mut here, &told), place(&here)), (0, (1, 12)));
+        let waits = here.unsure_pages();
+        assert!(here.progress(&id).unwrap().updated_at <= waits[&id]);
+        here.count_pages(&waits).unwrap();
+        assert_eq!((place(&here), here.progress(&id).unwrap().updated_at), ((1, 12), waits[&id]));
+        assert!(here.reading.turned_from.is_empty());
+        // Everything else is: another page read before that answer, and this one read again after it.
+        for (chapter, wait) in [(3, 0), (2, 60)] {
+            let mut here = Shelf::open(&folder(), "desktop").unwrap();
+            here.add("golden.epub", &books::golden::epub()).unwrap();
+            hear(&mut here, &early);
+            later(60);
+            let read_at = {
+                here.move_position(&id, (2, 7), (1, 9), false).unwrap();
+                here.unsure_pages()[&id]
+            };
+            let mut news = told.clone();
+            (news.progress[0].chapter, news.progress[0].updated_at) = (chapter, read_at - 30 + wait);
+            assert_eq!((hear(&mut here, &news), place(&here).0), (1, chapter));
+        }
+    }
+
+    #[test]
+    fn a_file_that_somebody_has_kept_brings_what_is_newer_and_moves_no_later_page() {
+        let mut here = Shelf::open(&folder(), "desktop").unwrap();
+        let mut there = Shelf::open(&folder(), "desktop").unwrap();
+        let id = here.add("golden.epub", &books::golden::epub()).unwrap().id;
+        there.add("golden.epub", &books::golden::epub()).unwrap();
+        there.set_position(&id, 1, 5).unwrap();
+        there.add_reading(&id, 60., 200, 2026122219).unwrap();
+        let mut kept = there.snapshot_to_keep();
+        kept.edits.insert("elsewhere".into(), Edits { rating: 4, updated_at: 5, ..Edits::default() });
+        // A page was turned here later, and waits for the answer of the others: it goes on waiting, and stays.
+        later(5);
+        here.move_position(&id, (0, 0), (2, 7), false).unwrap();
+        assert_eq!(here.merge_kept(kept.clone()).unwrap(), 2);
+        assert_eq!((here.progress(&id).unwrap().chapter, here.unsure_pages().len()), (2, 1));
+        assert_eq!((here.statistics(&id).len(), here.foreign_edits("elsewhere").unwrap().rating), (1, 4));
+        // The same file once more has nothing new.
+        assert_eq!(here.merge_kept(kept).unwrap(), 0);
+        // Read later than that page.
+        later(5);
+        there.set_position(&id, 3, 1).unwrap();
+        assert_eq!(here.merge_kept(there.snapshot_to_keep()).unwrap(), 1);
+        assert_eq!((here.progress(&id).unwrap().chapter, here.unsure_pages().len()), (3, 0));
+    }
+
     #[test]
     fn position_bookmarks_and_statistics_survive_a_restart() {
         let dir = folder();
@@ -1376,12 +1719,15 @@ mod tests {
         shelf.add_reading(&id, 90.04, 300, 2026122223).unwrap();
         shelf.add_reading(&id, 30., 100, 2026122300).unwrap();
         assert!(shelf.dirty());
+        shelf.opened(&id).unwrap();
+        let opened_at = shelf.last_opened_at();
+        assert!(opened_at > 0);
 
         let mut shelf = Shelf::open(&dir, "android").unwrap();
         let found = shelf.progress(&id).unwrap();
         assert_eq!((found.chapter, found.offset), (2, 10));
         assert_eq!(found.bookmarks, [(0, 7)]);
-        assert_eq!(shelf.last_book(), Some(id.as_str()));
+        assert_eq!((shelf.last_book(), shelf.last_opened_at()), (Some(id.as_str()), opened_at));
         let own = shelf.statistics(&id)[shelf.device()];
         assert_eq!((own.seconds, own.words), (120., 400));
         let hours = &shelf.history()[&id][shelf.device()];
@@ -1463,6 +1809,55 @@ mod tests {
         copy.settle("another device", now() + 60).unwrap();
         assert_ne!(copy.device(), old);
         assert_eq!(copy.statistics(&id)[&old], phone.statistics(&id)[&old]);
+    }
+
+    /// The system was installed anew and the library is the same one: nobody else goes on under its old id.
+    #[test]
+    fn a_library_whose_mark_was_lost_loses_nothing_and_counts_nothing_twice() {
+        let (home, first) = (folder(), Shelf::new_mark());
+        assert!(first != Shelf::new_mark() && first.len() == 32);
+        let mut phone = Shelf::open(&folder(), "android").unwrap();
+        let mut shelf = Shelf::open(&home, "desktop").unwrap();
+        let id = shelf.add("golden.epub", &books::golden::epub()).unwrap().id;
+        phone.add("golden.epub", &books::golden::epub()).unwrap();
+        // The first start of all changes nothing but the mark.
+        let old = shelf.device().to_owned();
+        shelf.settle(&first, 0).unwrap();
+        assert_eq!((shelf.device(), shelf.dirty()), (old.as_str(), false));
+        shelf.set_position(&id, 1, 5).unwrap();
+        shelf.toggle_bookmark(&id, 1, 3).unwrap();
+        shelf.add_reading(&id, 600., 2000, 2026122219).unwrap();
+        phone.merge(shelf.snapshot()).unwrap();
+        // An evening that nobody has heard of yet, and a page that waits.
+        later(60);
+        shelf.add_reading(&id, 300., 1000, 2026122220).unwrap();
+        shelf.move_position(&id, (1, 5), (1, 9), false).unwrap();
+        let (place, waits) = (shelf.progress(&id).unwrap().clone(), shelf.unsure_pages());
+
+        // A mark that cannot be read for once says nothing about the library.
+        let mut shelf = Shelf::open(&home, "desktop").unwrap();
+        shelf.settle("", 0).unwrap();
+        assert_eq!(shelf.device(), old);
+        shelf.settle(&Shelf::new_mark(), 0).unwrap();
+        let new = shelf.device().to_owned();
+        assert!(new != old && shelf.dirty() && shelf.last_book() == Some(id.as_str()));
+        // The page here is still one of this computer: it asks and counts as before.
+        assert_eq!((shelf.progress(&id).unwrap(), shelf.unsure_pages()), (&Progress { device: new.clone(), ..place }, waits.clone()));
+        shelf.count_pages(&waits).unwrap();
+        for _ in 0..2 {
+            shelf.add_reading(&id, 30., 100, 2026122220).unwrap();
+            phone.merge(shelf.snapshot()).unwrap();
+            shelf.merge(phone.snapshot()).unwrap();
+        }
+        for shelf in [&shelf, &phone] {
+            let counted = |seconds, words| Counters { seconds, words };
+            let known = BTreeMap::from([(old.clone(), counted(900., 3000)), (new.clone(), counted(60., 200))]);
+            assert_eq!(shelf.statistics(&id), known);
+            let hours: f64 = shelf.history()[&id].values().flat_map(|hours| hours.values()).map(|slot| slot.0).sum();
+            let place = shelf.progress(&id).unwrap();
+            assert_eq!((hours, place.chapter, place.offset, place.updated_at), (960., 1, 9, waits[&id]));
+            assert_eq!(place.bookmarks, [(1, 3)]);
+        }
     }
 
     #[test]

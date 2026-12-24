@@ -1,0 +1,53 @@
+[package]
+name = "orbit-desktop"
+# That of ../Cargo.toml, the repository: a test compares them.
+version = "0.7.0"
+edition = "2024"
+description = "Orbit Reader for Windows"
+build = "build/main.rs"
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+hypher = { version = "0.1", default-features = false, features = ["alloc", "russian", "english"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+orbit-core = { path = "../core", features = ["native-tls"] }
+orbit-film = { path = "film" }
+raw-window-handle = "0.6"
+resvg = { version = "0.49", default-features = false, features = ["text"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-bidi = "0.3"
+unicode-segmentation = "1"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target."cfg(windows)".dependencies]
+# Exactly what gpui has, with less of it: anything more would make cargo compile gpui anew.
+windows = { version = "=0.62.2", features = ["Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Win32_System_Memory"] }
+
+[build-dependencies]
+# Finds rc.exe for a build with the tools of Microsoft; the GNU ones do without it.
+winresource = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+# For the stand-in for Dropbox, which the tests share with the core.
+sha2 = "0.10"
+
+# Everything below us is optimised once and stays as it is; the settings of this profile itself must not
+# change, or gpui is compiled again (four minutes).
+[profile.release]
+strip = true
+
+# Our own crate is compiled at every change: quick to build, still quick enough to judge the movement. What is given to a
+# person is made with ./build.sh ship, which asks for opt-level 3.
+[profile.release.package.orbit-desktop]
+opt-level = 1
+incremental = true
+codegen-units = 256
+
+[patch.crates-io]
+# As on crates.io but for one line in src/scan/path_aa.rs, see `drop` there: a drawing in a book could end the program.
+tiny-skia = { path = "vendor/tiny-skia" }
+
+[workspace]
+exclude = ["vendor"]

@@ -32,8 +32,22 @@ const TOKEN_LIFETIME: u64 = 14_400;
 const TOKEN_MARGIN: Duration = Duration::from_secs(300);
 /// Dropbox cannot be reached: nothing is wrong here, another time it will do.
 pub const OFFLINE: &str = "Нет связи с Dropbox";
+/// It can be reached, but gave no answer.
+pub const LATE: &str = "Dropbox не ответил вовремя";
 /// A download was stopped by whoever listened to its progress.
 pub const STOPPED: &str = "Загрузка остановлена";
+/// A download came to no end, however often it was taken up again.
+pub const BROKEN_OFF: &str = "Загрузка из Dropbox оборвалась";
+/// The book was deleted or moved in Dropbox since the list was read.
+pub const VANISHED: &str = "Книга исчезла из Dropbox";
+/// Nobody has said which app of Dropbox this is.
+pub const NO_KEY: &str = "Введите App Key Dropbox";
+/// So begin messages that go on with more: trouble at Dropbox itself, a folder that is not there,
+/// a progress file that another device has just written, another file under the name of a book.
+pub const BUSY: &str = "Dropbox временно недоступен";
+pub const NO_FOLDER: &str = "В Dropbox нет папки";
+pub const RIVAL: &str = "Не удалось сохранить прогресс Dropbox";
+pub const OTHER_FILE: &str = "В Dropbox уже есть другой файл";
 /// The slowest upload still waited for, in bytes a second: half a megabit.
 const SLOWEST_UPLOAD: u64 = 60_000;
 /// A download that broke off is taken up again so many times in a row without getting further,
@@ -79,7 +93,7 @@ impl Default for Config {
 fn checked_key(key: &str) -> Result<&str, String> {
     let key = key.trim();
     if key.is_empty() {
-        return Err("Введите App Key Dropbox".into());
+        return Err(NO_KEY.into());
     }
     Ok(key)
 }
@@ -181,7 +195,7 @@ fn reach(request: RequestBuilder) -> Result<Response, String> {
         if e.is_builder() {
             e.to_string()
         } else if e.is_timeout() && !e.is_connect() {
-            "Dropbox не ответил вовремя".into()
+            LATE.into()
         } else {
             OFFLINE.into()
         }
@@ -198,7 +212,7 @@ fn token_request(client: &Client, base: Option<&str>, form: &[(&str, &str)]) -> 
             SIGNED_OUT.into()
         } else {
             // Trouble at Dropbox itself: signing in anew would not help, and would fail too.
-            format!("Dropbox временно недоступен (HTTP {status}), повторим позже.")
+            format!("{BUSY} (HTTP {status}), повторим позже.")
         });
     }
     r.json().map_err(|e| e.to_string())
@@ -300,7 +314,8 @@ fn header_arg(value: &Value) -> String {
     ascii
 }
 
-const CHANGED: &str = "Книга изменилась в Dropbox. Обновите список и попробуйте снова.";
+/// The book is another one since the list was read.
+pub const CHANGED: &str = "Книга изменилась в Dropbox. Обновите список и попробуйте снова.";
 
 /// What is here of a book that is being downloaded, and what Dropbox says about the whole of it.
 struct Arriving {
@@ -469,7 +484,7 @@ impl Dropbox {
 
     pub fn books(&self) -> Result<Vec<File>, String> {
         self.list(&self.root)?
-            .ok_or_else(|| format!("В Dropbox нет папки {}", self.root))
+            .ok_or_else(|| format!("{NO_FOLDER} {}", self.root))
     }
 
     fn download(&self, path: &str, limit: u64) -> Result<Option<(Vec<u8>, File)>, String> {
@@ -589,7 +604,7 @@ impl Dropbox {
         };
         let mut reply = match checked(reply) {
             Ok(reply) => reply,
-            Err(e) if e.not_found() => return Err("Книга исчезла из Dropbox".into()),
+            Err(e) if e.not_found() => return Err(VANISHED.into()),
             Err(e) => return Err(e.message()),
         };
         let meta = file_of(&reply)?;
@@ -609,7 +624,7 @@ impl Dropbox {
         let mut piece = [0; 64 * 1024];
         while arriving.bytes.len() < size {
             match reply.read(&mut piece) {
-                Ok(0) => return Ok(Some("Загрузка из Dropbox оборвалась".into())),
+                Ok(0) => return Ok(Some(BROKEN_OFF.into())),
                 Ok(count) => arriving.bytes.extend_from_slice(&piece[..count.min(size - arriving.bytes.len())]),
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => return Ok(Some(OFFLINE.into())),
@@ -652,7 +667,7 @@ impl Dropbox {
                 if meta.content_hash.as_deref() == Some(hash.as_str()) {
                     Ok(())
                 } else {
-                    Err(format!("В Dropbox уже есть другой файл «{name}». Выберите уникальное имя исходного файла."))
+                    Err(format!("{OTHER_FILE} «{name}». Выберите уникальное имя исходного файла."))
                 }
             }
             Err(e) => Err(e.message()),
@@ -722,7 +737,7 @@ impl Dropbox {
         match checked(self.upload(&format!("{}/{SNAPSHOT_FILE}", self.root), mode, body)?) {
             Ok(_) => Ok(SnapshotWrite::Saved),
             Err(e) if e.conflict() => Ok(SnapshotWrite::Conflict(format!(
-                "Не удалось сохранить прогресс Dropbox. Обновите данные и повторите обмен. {}",
+                "{RIVAL}. Обновите данные и повторите обмен. {}",
                 e.message()
             ))),
             Err(e) => Err(e.message()),

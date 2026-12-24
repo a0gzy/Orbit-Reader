@@ -21,3 +21,4 @@ rand = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
 html2text = "0.12"
+encoding_rs = "0.8"

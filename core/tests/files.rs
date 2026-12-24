@@ -160,6 +160,14 @@ fn pictured(named: bool) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+/// A zip file with one file in it.
+fn packed(name: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(bytes).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
 #[test]
 fn a_file_of_this_device_shows_the_same_before_and_after_it_is_added() {
     use base64::Engine;
@@ -170,6 +178,9 @@ fn a_file_of_this_device_shows_the_same_before_and_after_it_is_added() {
         ("golden.epub", golden::epub()),
         ("golden.fb2", golden::fb2()),
         ("Просто текст.txt", golden::txt()),
+        ("packed.fb2.zip", packed("golden.fb2", &golden::fb2())),
+        ("packed.zip", packed("a.epub", &pictured(false))),
+        ("packed text.zip", packed("1.txt", &golden::txt())),
     ];
     for (name, bytes) in &books {
         let path = dir.join(name);
@@ -186,11 +197,49 @@ fn a_file_of_this_device_shows_the_same_before_and_after_it_is_added() {
     }
     fs::write(dir.join("damaged.epub"), "no zip").unwrap();
     fs::write(dir.join("notes.pdf"), "x").unwrap();
+    fs::write(dir.join("photos.zip"), packed("a.jpg", b"x")).unwrap();
+    assert!(cloud::peek_file(&dir.join("photos.zip")).is_err() && Covers::new(&dir.join("covers")).local(&dir.join("photos.zip")).is_err());
     fs::create_dir_all(dir.join("folder.epub")).unwrap();
     assert!(cloud::peek_file(&dir.join("damaged.epub")).is_err() && cloud::peek_file(&dir.join("notes.pdf")).is_err());
     let names: Vec<_> = cloud::local_books(&dir).unwrap().into_iter().map(|path| path.file_name().unwrap().to_str().unwrap().to_owned()).collect();
-    assert_eq!(names, ["damaged.epub", "golden.epub", "golden.fb2", "named.epub", "unnamed.epub", "Просто текст.txt"]);
+    assert_eq!(names, [
+        "damaged.epub", "golden.epub", "golden.fb2", "named.epub", "packed text.zip", "packed.fb2.zip", "packed.zip", "photos.zip", "unnamed.epub",
+        "Просто текст.txt",
+    ]);
     assert!(cloud::local_books(&dir.join("nowhere")).is_err());
+}
+
+#[test]
+fn a_zip_file_in_dropbox_is_a_book_when_one_lies_in_it() {
+    let (client, state, there, _) = dropbox("zips");
+    let large = "Слово за словом. ".repeat(400_000);
+    for (name, bytes) in [
+        ("book.fb2.zip", packed("golden.fb2", &golden::fb2())),
+        ("photos.zip", packed("a.jpg", b"x")),
+        ("sea.zip", packed("b.epub", &pictured(true))),
+        ("text.zip", packed("1.txt", large.as_bytes())),
+        ("damaged.zip", b"no archive".to_vec()),
+        ("itself.zip", pictured(true)),
+    ] {
+        fs::write(there.join(name), bytes).unwrap();
+    }
+    let covers = Covers::new(&folder("zips-covers"));
+    let files = cloud::remote_books(&client).unwrap();
+    let known = |file: &File| covers.fetch(&client, file).map(|peek| (peek.title, peek.author, peek.cover.is_some(), peek.other)).unwrap();
+    let told = |name: &str| known(files.iter().find(|file| file.name == name).unwrap());
+    let is = |title: &str, author: &str, cover, other| (title.to_owned(), author.to_owned(), cover, other);
+    for _ in 0..2 {
+        assert_eq!(told("book.fb2.zip"), is("Golden FB2", "Орбит Тестов", true, false));
+        assert_eq!(told("sea.zip"), is("Маяк", "Лев Островский", true, false));
+        assert_eq!(told("itself.zip"), is("Маяк", "Лев Островский", true, false));
+        assert_eq!(told("text.zip"), is("text", "", false, false));
+        assert_eq!(told("photos.zip"), is("photos", "", false, true));
+        assert!(told("damaged.zip").3, "nobody can read it");
+        // Everything is kept: the second time nothing is asked for.
+        fs::remove_dir_all(&there).unwrap_or_default();
+        fs::create_dir_all(&there).unwrap();
+    }
+    assert!(state.lock().downloads < 30);
 }
 
 #[test]

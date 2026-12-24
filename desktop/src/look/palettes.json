@@ -1,0 +1,1048 @@
+{
+ "about": "Palettes of direction C, dark version \"light of the book in a dark room\", all three screens. The colours of design/dark/beam are unchanged. New here: page, print, hush, paper, disc, bar, open, the foil line on a spine, the light and the mixtures of the reader and of the statistics. Changed against beam: the shape and the fall of the light (light), how much a light cover is turned down (half_dark.veil), one colour for all lines of a title on the shelf (half_dark.titles; name2 now serves the reader), the picture on the spine of the open book in half-dark (half_dark.open_book). The cover gives one hue, the table adds a lamp to it; every colour is OKLCH lightness and chroma that are the same for all palettes. palette.js next to this file is the working reference and writes this file; rules.js holds the rules of spines, titles, the ribbon and the colours of charts.",
+ "formula": {
+  "colour": "oklch(L, C * give, hue of the role); chroma is lowered until the colour exists in sRGB; lampL and lampC are the bends of that name at the hue of the lamp",
+  "give": "dark tones only (L < 0.6): 0.55 + 0.45 * most chroma of sRGB at this L and hue / mean of it over all hues; for the light not more than 1. Rooms of grey covers: chroma * 0.3",
+  "hues": {
+   "night": "bend night of the hue of the cover: rooms, spines",
+   "lamp": "from the table",
+   "dusk": "bend dusk of the lamp; a lamp between 30 and 105 degrees minus bend sunset of night: the light",
+   "glow": "half-way from dusk to lamp",
+   "ember": "a tenth of the way from dusk to lamp",
+   "tint": "the lamp; 3 degrees less between 80 and 110"
+  },
+  "bends": {
+   "night": [[0, 0], [20, 12], [45, 36], [75, 58], [94, 70], [110, 128], [138, 148], [168, 170], [205, 208], [240, 246], [268, 272], [292, 290], [322, 324], [360, 360]],
+   "dusk": [[0, 5], [12, 14], [45, 32], [66, 42], [80, 46], [100, 50], [118, 128], [221, 236], [355, 360], [360, 365]],
+   "sunset": [[0, 0], [200, 0], [272, 36], [300, 36], [330, 0], [360, 0]],
+   "lampL": [[0, 0.775], [20, 0.775], [45, 0.785], [66, 0.8], [80, 0.815], [91, 0.85], [118, 0.86], [221, 0.81], [330, 0.775], [360, 0.775]],
+   "lampC": [[0, 0.115], [20, 0.115], [45, 0.125], [66, 0.14], [80, 0.15], [118, 0.15], [221, 0.08], [330, 0.115], [360, 0.115]]
+  },
+  "roles": {
+   "room": {
+    "L": 0.175,
+    "C": 0.04,
+    "hue": "night",
+    "use": "the window; the far end of the light"
+   },
+   "floor": {
+    "L": 0.14,
+    "C": 0.03,
+    "hue": "night",
+    "use": "bottom bar, search field"
+   },
+   "shelf": {
+    "L": 0.225,
+    "C": 0.048,
+    "hue": "night",
+    "use": "edge of the shelf, round buttons, field of the open book in the statistics"
+   },
+   "well": {
+    "L": 0.32,
+    "C": 0.058,
+    "hue": "night",
+    "use": "unread chapters, active tab, filters that are on, outlines, spine of the open book"
+   },
+   "text": {
+    "L": 0.88,
+    "C": 0.022,
+    "hue": "night",
+    "use": "text on the four above"
+   },
+   "quiet": {
+    "L": 0.71,
+    "C": 0.04,
+    "hue": "night",
+    "use": "secondary text and icons on them"
+   },
+   "beam": {
+    "L": 0.278,
+    "C": 0.068,
+    "hue": "dusk",
+    "use": "the wide plane of light where it leaves the cover"
+   },
+   "core": {
+    "L": 0.38,
+    "C": 0.096,
+    "hue": "ember",
+    "use": "the inner plane of light where it leaves the cover; the gap of the open book in its series"
+   },
+   "title": {
+    "L": 0.86,
+    "C": "lampC * 0.55",
+    "hue": "tint",
+    "use": "title and minutes in the light"
+   },
+   "soft": {
+    "L": 0.76,
+    "C": "lampC * 0.33",
+    "hue": "tint",
+    "use": "small text in the light, check marks, stars"
+   },
+   "lamp": {
+    "L": "lampL",
+    "C": "lampC * 1",
+    "hue": "lamp",
+    "use": "button, percent, read chapters, minutes of today: the only bright colour; in the reader only a sign"
+   },
+   "ink": {
+    "L": 0.19,
+    "C": 0.045,
+    "hue": "dusk",
+    "use": "text on lamp"
+   },
+   "rim": {
+    "L": 0.6,
+    "C": "lampC * 0.8",
+    "hue": "glow",
+    "use": "edges that face the lamp: right side of the open cover, 2 px on every spine; bookmarks"
+   },
+   "lampdim": {
+    "L": 0.56,
+    "C": "lampC * 0.77",
+    "hue": "dusk",
+    "use": "second field of a cover the app draws itself"
+   },
+   "name": {
+    "L": 0.81,
+    "C": 0.045,
+    "hue": "night",
+    "use": "title and number on a spine in the half-dark; the big number of the statistics"
+   },
+   "name2": {
+    "L": 0.74,
+    "C": "lampC * 0.63",
+    "hue": "lamp",
+    "use": "the big numbers of the reader: chapter, percent, place in the ribbon"
+   },
+   "tag": {
+    "L": 0.3,
+    "C": 0.1,
+    "hue": "night",
+    "use": "plate under the raised book"
+   },
+   "act": {
+    "L": 0.45,
+    "C": 0.11,
+    "hue": "night",
+    "use": "its button; hours, devices and days of the statistics"
+   },
+   "page": {
+    "L": 0.215,
+    "C": 0.03,
+    "hue": "night",
+    "use": "page of the book, the default paper"
+   },
+   "print": {
+    "L": 0.85,
+    "C": "lampC * 0.16",
+    "hue": "tint",
+    "use": "text of the book"
+   },
+   "hush": {
+    "L": 0.78,
+    "C": 0.03,
+    "hue": "night",
+    "use": "text of the controls and of the contents around the page"
+   },
+   "paper": {
+    "L": 0.95,
+    "C": 0.016,
+    "hue": "night",
+    "use": "the light paper in the tone of the book, a choice in the row of papers"
+   },
+   "disc": {
+    "L": 0.66,
+    "C": 0.07,
+    "hue": "night",
+    "use": "the disc of that paper in the row: turned down, but still its hue"
+   }
+  },
+  "spines": {
+   "dim": {
+    "top": [[0.41, 0.1], [0.3, 0.078]],
+    "foot": "L * 0.8, C * 0.88",
+    "use": "[odd, even] volumes on the shelf, each [top, foot]: gradient from the lower edge of the strip to the foot"
+   },
+   "lit": {
+    "tones": [[0.475, 0.135], [0.36, 0.125]],
+    "use": "[odd, even], flat, for the raised book; L goes down until text on it has 4.6"
+   }
+  },
+  "charts": {
+   "bar": {
+    "tones": [[0.5, 0.115], [0.4, 0.095], [0.6, 0.105]],
+    "use": "three tones of a book in a chart, hue night; which one: chartTones in rules.js"
+   },
+   "open": {
+    "colour": "lamp 80 % over core",
+    "use": "the open book in every chart: the lit one"
+   }
+  },
+  "by_eye": ["amber: dusk 34 instead of 47, copper light over a brown room is mud"]
+ },
+ "light": {
+  "source": "all edges of the light meet in one point behind the cover, (290, 425) in a window of 1440 x 900; the cover is at x 40..452, y 224..776; the upper edges pass left of the text column (x 504), never through its letters",
+  "beam": {
+   "path": "M141 776 L470 0 H1440 V560 L452 444 Z",
+   "gradient": "90 degrees, two stops: beam at x 452, room at x 1440"
+  },
+  "inner": {
+   "path": "M419 224 L563 0 H1440 V505 L452 436 V224 Z",
+   "gradient": "the same path is filled twice, 90 degrees, two stops: core with opacity 0.6 at x 452, core with opacity 0 at x 690; the second time at x 1000. Together 84 % of core at the cover; only the strip up to x 672 is over L 0.30",
+   "why": "one plane alone stopped falling all at once at x 778, and that place looked like the edge of a brown panel"
+  },
+  "rim": "M452 224 H455 V776 H452 Z, flat",
+  "gpui": "linear_gradient(90., linear_color_stop(beam, 0.239), linear_color_stop(room, 1.)); inner: stops core at 0.6 at 0.032 to core at 0 at 0.265 and core at 0.6 at 0.032 to core at 0 at 0.569; the shader takes the bounding box of the path, so the stops count from x 141 for the beam and from x 419 for the inner planes. GPUI dithers gradients: no bands.",
+  "reader": {
+   "source": "the light leaves the left edge of the open book (x 330) and falls on the block of the chapter that is being read; y is the top of that block, 306 in the sketch; all edges meet in (870, y + 106) behind the page, so that they pass between the lines of the contents. Weaker than in the library, because it is next to the text",
+   "beam": {
+    "path": "M330 330 L330 506 L0 563.4 L0 279.9 Z",
+    "gradient": "90 degrees, two stops: room at 0, beam at 1 (the edge of the book)"
+   },
+   "inner": {
+    "path": "M330 342 L330 494 L49.5 536.6 L49.5 305.6 Z",
+    "gradient": "twice, 90 degrees, two stops: opacity 0.6 at 1, opacity 0 at 0.471 and at 0 (gone after 45 % and after 85 % of the way)",
+    "colour": "core 55 % over beam"
+   }
+  },
+  "statistics": {
+   "source": "the light leaves the lower edge of the cover (x 40..244, y 370) and falls on the day when the book will be finished; all edges meet in (142, 322) behind the cover, so wide that they pass every date up to the width of the column; it stays inside the field of the book (x 0..424) and ends in the colour of that field, shelf",
+   "beam": {
+    "path": "M40 370 L244 370 L424 454.7 L424 586 L0 586 L0 388.8 Z",
+    "gradient": "180 degrees, two stops: beam at 0 (the cover), shelf at 1"
+   },
+   "inner": {
+    "path": "M50 370 L234 370 L424 469.1 L424 586 L0 586 L0 396.1 Z",
+    "gradient": "twice, 180 degrees, two stops: core with opacity 0.6 at 0, opacity 0 at 0.5 and at 1"
+   },
+   "rim": "3 px of rim under the cover, flat"
+  }
+ },
+ "reader": {
+  "rule": "nothing around the page is lighter than its letters (print, L 0.85): hush for names, quiet for the rest, soft for what belongs to the open book (its title, the chapter, the time left), name2 for the three gold numbers (chapter, percent, place in the ribbon)",
+  "scrolling": "the button that runs the scrolling stays lit for hours right under the text: its field is core, only its sign is lamp; the field is lamp and the sign ink while the pointer is on it. Besides the sign the lamp is only in the logo",
+  "line": "the line that is being read: gradient 90 degrees from core 80 % over page to core 30 % over page, 8 px wider than the text on both sides; its pointer: rim",
+  "bookmark": "rim everywhere: on the page (the ribbon ends over the first line), in the title bar, in the ribbon of chapters; also under the active tab",
+  "edges": "edges of the pages on both sides: gradient from core at the page to beam outside, lines of room at 60 % every 5 px",
+  "fold": "40 px on both sides: floor to floor with opacity 0",
+  "ribbon": {
+   "read": "from core 15 % over beam at the first chapter to core 40 % over beam at the last read one, by (right side / place)^1.6: L 0.29 to 0.32 and not more, because this strip grows with the book",
+   "now": "core, the lightest of all; its read part only in the 36 px that stand over the others: rim 45 % over core",
+   "unread": "well 30 % over shelf and room 35 % over shelf, in turns by the parts of the book or by tens of chapters; darker than any read one, also where lamp and room have the same hue"
+  },
+  "papers": "dark (page, chosen, ring of rim), paper, #FFFFFF, #F2DDB4; in the row the light ones are shown turned down, each in its own hue: disc, #FFFFFF at 60 % over room, oklch(0.66 0.08 85) = #A98F57"
+ },
+ "charts": {
+  "fields": "two: on the left the open book, x 0..424, shelf from top to bottom, everything warm is there; on the right the period, room. The number of the period in name, not in title: it is not the time of the open book",
+  "bars": "bar tone of the book, the open one in open; gap 2 px; a day without reading 4 px of well, a day to come 4 px of shelf",
+  "pile": "the spine of the shelf on its side: 10 px in the colour of the bars, then a gradient 90 degrees from top to foot of its own dim tone (odd or even), letters name. The open book: 10 px of open, then well to well 40 % over shelf, letters title, as its spine in the library. Thickness by the time, never under 28 px; under 36 px the title is one line of 22 px",
+  "days_of_the_open_book": "gradient 180 degrees open to core, the same gold as in the chart of the month; today lamp, flat",
+  "hours": "act, the top hour bar[2]",
+  "devices": "one hue, act at 100, 70 and 45 % over room from the largest to the smallest",
+  "year": "one hue: act at 50, 75 or 100 % over room (under 40, under 60, from 60 minutes). Only the days of the chosen period have the bar tones of their books at the same three strengths, because only these books are named on the screen. No reading: shelf; a day to come: 1 px of well"
+ },
+ "half_dark": {
+  "strip": "the picture strip of a spine at 50 % over the tone of the spine",
+  "rim": "2 px of rim at the left edge of every spine, opacity 0.75 at the first book to 0.25 at the last",
+  "foil": "1.5 px of rim along the slanted lower edge of the strip, on top of the cloth, with upright ends; opacity 0.85 at the first book to 0.5 at the last, 0.9 on the raised one, 1 on the spine of the open book",
+  "raised": "raised (hovered) book: lit tones, cover and strip at 82 %",
+  "titles": "all lines of a title in name; a book that is only in Dropbox in quiet. A second colour, lamp of its own palette, only on the raised book: it shows which one is lit",
+  "open_book": "its spine is well; the strip of the cover is seen at 50 % like on the others; 2 px of room between spine and cover, on the raised book too",
+  "gap": "the place that the open book left in its series: core at the foot to core with opacity 0, the word that it is open in soft, its number in title on the line of the other numbers",
+  "veil": "a light cover is turned down: opacity 1 - (light - 0.42) * 0.9, not under 0.75; for the open cover also minus max(0, colour - 50) * 0.003; light and colour are the measured numbers of the cover (light: mean lightness, 0..1; colour: how much colour there is, 0 for a grey cover, about 80 for a strong blue one); behind it a solid field of room"
+ },
+ "contrast_minimum_over_all_palettes": {
+  "text on room": {
+   "least": 13.17,
+   "in": "sky",
+   "needed": 4.5
+  },
+  "quiet on room": {
+   "least": 7.29,
+   "in": "plum",
+   "needed": 4.5
+  },
+  "soft on room": {
+   "least": 8.65,
+   "in": "emerald",
+   "needed": 4.5
+  },
+  "text on shelf": {
+   "least": 11.78,
+   "in": "olive",
+   "needed": 4.5
+  },
+  "quiet on shelf": {
+   "least": 6.62,
+   "in": "coal",
+   "needed": 4.5
+  },
+  "soft on shelf": {
+   "least": 7.72,
+   "in": "emerald",
+   "needed": 4.5
+  },
+  "text on floor": {
+   "least": 13.82,
+   "in": "brick",
+   "needed": 4.5
+  },
+  "quiet on floor": {
+   "least": 7.62,
+   "in": "plum",
+   "needed": 4.5
+  },
+  "soft on floor": {
+   "least": 9.12,
+   "in": "emerald",
+   "needed": 4.5
+  },
+  "text on well": {
+   "least": 8.66,
+   "in": "emerald",
+   "needed": 4.5
+  },
+  "chapter (soft) in the light at x 504": {
+   "least": 5.12,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "title in the light at x 504": {
+   "least": 7.22,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "percent (lamp) in the light at x 770": {
+   "least": 6.96,
+   "in": "garnet",
+   "needed": 4.5
+  },
+  "captions (soft) in the light at x 893": {
+   "least": 7.46,
+   "in": "coal",
+   "needed": 4.5
+  },
+  "text in the light at x 1101": {
+   "least": 12.3,
+   "in": "amber",
+   "needed": 4.5
+  },
+  "icons (quiet) in the light at x 1260": {
+   "least": 7.06,
+   "in": "plum",
+   "needed": 4.5
+  },
+  "ink on lamp": {
+   "least": 8.68,
+   "in": "garnet",
+   "needed": 4.5
+  },
+  "text on tag": {
+   "least": 9.27,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "text on act": {
+   "least": 4.95,
+   "in": "emerald",
+   "needed": 4.5
+  },
+  "title on well (spine of the open book)": {
+   "least": 7.93,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "title on core (gap in the series)": {
+   "least": 6.52,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "title in the gap (soft on core), 16 px": {
+   "least": 5.15,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "filters: tick (soft) on well": {
+   "least": 5.67,
+   "in": "emerald",
+   "needed": 3
+  },
+  "filters: ring (quiet) on well": {
+   "least": 4.89,
+   "in": "emerald",
+   "needed": 3
+  },
+  "spine: name on the lightest point, 22 px and more": {
+   "least": 4.74,
+   "in": "leaf",
+   "needed": 3
+  },
+  "spine: number on the foot": {
+   "least": 6.68,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "raised spine: text on lit": {
+   "least": 4.62,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "reader: print on page": {
+   "least": 10.93,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "reader: print on the lit line": {
+   "least": 7.14,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "reader: number of a page (quiet) on page": {
+   "least": 6.73,
+   "in": "plum",
+   "needed": 4.5
+  },
+  "reader: hush on room": {
+   "least": 9.44,
+   "in": "plum",
+   "needed": 4.5
+  },
+  "reader: hush on shelf (buttons)": {
+   "least": 8.49,
+   "in": "olive",
+   "needed": 4.5
+  },
+  "reader: hush on well (active section)": {
+   "least": 6.26,
+   "in": "emerald",
+   "needed": 4.5
+  },
+  "reader: soft in the light at x 271": {
+   "least": 6.12,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "reader: button of the scrolling (lamp on core)": {
+   "least": 4.88,
+   "in": "garnet",
+   "needed": 3
+  },
+  "reader: bookmark (rim) on shelf": {
+   "least": 4.08,
+   "in": "leaf",
+   "needed": 3
+  },
+  "reader: number of the chapter (name2) on room, 88 px and more": {
+   "least": 7.88,
+   "in": "leaf",
+   "needed": 3
+  },
+  "ribbon: number (soft) of the last read chapter, 20 px": {
+   "least": 5.9,
+   "in": "violet",
+   "needed": 3
+  },
+  "ribbon: number (name2) of this chapter, 44 px": {
+   "least": 4.33,
+   "in": "violet",
+   "needed": 3
+  },
+  "ribbon: number (quiet) of an unread chapter, 20 px": {
+   "least": 6.09,
+   "in": "emerald",
+   "needed": 3
+  },
+  "papers: ink on the disc in the tone of the book": {
+   "least": 5.76,
+   "in": "brick",
+   "needed": 4.5
+  },
+  "papers: ink on the warm disc": {
+   "least": 5.91,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "statistics: soft in the light at y 412": {
+   "least": 5.4,
+   "in": "violet",
+   "needed": 4.5
+  },
+  "statistics: title in the light at y 440": {
+   "least": 8.2,
+   "in": "plum",
+   "needed": 4.5
+  },
+  "statistics: lamp on shelf (percent, today)": {
+   "least": 7.91,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "statistics: title on shelf": {
+   "least": 10.78,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "statistics: big number (name) on room": {
+   "least": 10.34,
+   "in": "raspberry",
+   "needed": 3
+  },
+  "pile: name and time on the lighter tone of a spine": {
+   "least": 4.74,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "pile: title on well (open book)": {
+   "least": 7.93,
+   "in": "leaf",
+   "needed": 4.5
+  },
+  "devices: text on the lightest step": {
+   "least": 4.95,
+   "in": "emerald",
+   "needed": 4.5
+  },
+  "chart: open on room": {
+   "least": 6.69,
+   "in": "leaf",
+   "needed": 3
+  },
+  "chart: act on room": {
+   "least": 2.4,
+   "in": "plum",
+   "needed": 1.8
+  },
+  "chart: top hour on the others": {
+   "least": 1.86,
+   "in": "leaf",
+   "needed": 1.5
+  },
+  "year: least read day on a day without reading": {
+   "least": 1.32,
+   "in": "plum",
+   "needed": 1.2
+  },
+  "year: a day without reading on room": {
+   "least": 1.1,
+   "in": "garnet",
+   "needed": 1.05
+  },
+  "read on unread chapters (lamp on well)": {
+   "least": 5.82,
+   "in": "leaf",
+   "needed": 3
+  },
+  "lit edge on room (rim on room)": {
+   "least": 4.53,
+   "in": "leaf",
+   "needed": 3
+  }
+ },
+ "palettes": [
+  {
+   "id": "garnet",
+   "hue": 20,
+   "hues": {
+    "night": 12,
+    "lamp": 12,
+    "dusk": 14
+   },
+   "room": "#20070B",
+   "floor": "#140406",
+   "shelf": "#301015",
+   "well": "#4E242A",
+   "text": "#E6D2D3",
+   "quiet": "#B9989B",
+   "beam": "#44181E",
+   "core": "#6C2933",
+   "title": "#F7C1C6",
+   "soft": "#C8A8AB",
+   "lamp": "#F596A2",
+   "ink": "#240A0E",
+   "rim": "#B06870",
+   "lampdim": "#A25E65",
+   "name": "#DCB6B9",
+   "name2": "#D4989F",
+   "tag": "#58081F",
+   "act": "#8B3243",
+   "page": "#271315",
+   "print": "#D9C9CA",
+   "hush": "#CAB0B2",
+   "paper": "#F9EAEB",
+   "disc": "#B98187",
+   "dim": [["#7A2B3A", "#5C1927"], ["#501622", "#3B0B15"]],
+   "bar": ["#9E3E50", "#752B38", "#B6646F"],
+   "open": "#DA808C",
+   "lit": ["#9E2C45", "#740729"]
+  },
+  {
+   "id": "brick",
+   "hue": 45,
+   "hues": {
+    "night": 36,
+    "lamp": 221,
+    "dusk": 236
+   },
+   "room": "#1F0904",
+   "floor": "#140502",
+   "shelf": "#2F120A",
+   "well": "#4D271D",
+   "text": "#E5D3CE",
+   "quiet": "#B99991",
+   "beam": "#022C41",
+   "core": "#004866",
+   "title": "#B2D8E6",
+   "soft": "#A0B5BD",
+   "lamp": "#85CDE5",
+   "ink": "#011622",
+   "rim": "#56889F",
+   "lampdim": "#567A90",
+   "name": "#DCB7AD",
+   "name2": "#88B3C1",
+   "tag": "#561200",
+   "act": "#883A25",
+   "page": "#26140F",
+   "print": "#C5D0D4",
+   "hush": "#CAB1AA",
+   "paper": "#F9EBE7",
+   "disc": "#B98375",
+   "dim": [["#78321F", "#5A2010"], ["#4E1C0E", "#3A0F05"]],
+   "bar": ["#9B4630", "#73311F", "#B66853"],
+   "open": "#6AB2CC",
+   "lit": ["#9A371B", "#701A00"]
+  },
+  {
+   "id": "amber",
+   "hue": 75,
+   "hues": {
+    "night": 58,
+    "lamp": 86,
+    "dusk": 34
+   },
+   "room": "#1C0C02",
+   "floor": "#110601",
+   "shelf": "#2A1606",
+   "well": "#462C17",
+   "text": "#E3D4CA",
+   "quiet": "#B59C89",
+   "beam": "#441A10",
+   "core": "#6B2D17",
+   "title": "#EBCD92",
+   "soft": "#C1AF8E",
+   "lamp": "#F4C140",
+   "ink": "#240B06",
+   "rim": "#B36D2A",
+   "lampdim": "#AD5845",
+   "name": "#D8BAA5",
+   "name2": "#C5A762",
+   "tag": "#482300",
+   "act": "#7C4613",
+   "page": "#23160D",
+   "print": "#D5CDBD",
+   "hush": "#C7B3A5",
+   "paper": "#F7ECE4",
+   "disc": "#B38867",
+   "dim": [["#6D3C0F", "#512901"], ["#472302", "#331700"]],
+   "bar": ["#8E531F", "#693B11", "#AF6F3B"],
+   "open": "#D9A338",
+   "lit": ["#8A4900", "#5E2F00"]
+  },
+  {
+   "id": "olive",
+   "hue": 110,
+   "hues": {
+    "night": 128,
+    "lamp": 96,
+    "dusk": 49
+   },
+   "room": "#0C1303",
+   "floor": "#060B02",
+   "shelf": "#162008",
+   "well": "#2B3819",
+   "text": "#D3DACB",
+   "quiet": "#9AA78C",
+   "beam": "#401D08",
+   "core": "#65330C",
+   "title": "#E3D092",
+   "soft": "#BCB18E",
+   "lamp": "#ECCD49",
+   "ink": "#220D03",
+   "rim": "#AB7319",
+   "lampdim": "#A75F36",
+   "name": "#B8C7A8",
+   "name2": "#BCAB63",
+   "tag": "#223500",
+   "act": "#455F1A",
+   "page": "#161C0E",
+   "print": "#D3CEBD",
+   "hush": "#B2BBA7",
+   "paper": "#EBF1E5",
+   "disc": "#869B6C",
+   "dim": [["#3C5316", "#293C05"], ["#233406", "#162400"]],
+   "bar": ["#526E25", "#3A5017", "#6E8C44"],
+   "open": "#D1AE3D",
+   "lit": ["#456500", "#2E4600"]
+  },
+  {
+   "id": "leaf",
+   "hue": 138,
+   "hues": {
+    "night": 148,
+    "lamp": 2,
+    "dusk": 7
+   },
+   "room": "#041507",
+   "floor": "#030C04",
+   "shelf": "#0B210F",
+   "well": "#1E3A22",
+   "text": "#CEDCCF",
+   "quiet": "#91A994",
+   "beam": "#431823",
+   "core": "#6B293A",
+   "title": "#F6C0CE",
+   "soft": "#C7A8AF",
+   "lamp": "#F396B0",
+   "ink": "#240A10",
+   "rim": "#AE6879",
+   "lampdim": "#A05E6C",
+   "name": "#AEC9B1",
+   "name2": "#D298A7",
+   "tag": "#003911",
+   "act": "#236532",
+   "page": "#101D12",
+   "print": "#D9C9CD",
+   "hush": "#ABBDAD",
+   "paper": "#E8F2E9",
+   "disc": "#759E7A",
+   "dim": [["#1E582B", "#0D401A"], ["#0C3717", "#03270B"]],
+   "bar": ["#2F743D", "#1E552A", "#51915C"],
+   "open": "#D88098",
+   "lit": ["#0E6C2B", "#004B19"]
+  },
+  {
+   "id": "emerald",
+   "hue": 168,
+   "hues": {
+    "night": 170,
+    "lamp": 45,
+    "dusk": 32
+   },
+   "room": "#01150E",
+   "floor": "#010C08",
+   "shelf": "#042219",
+   "well": "#153B2F",
+   "text": "#CADCD5",
+   "quiet": "#89AA9E",
+   "beam": "#441912",
+   "core": "#6C2B1E",
+   "title": "#F8C4AC",
+   "soft": "#C9A99C",
+   "lamp": "#FB9E74",
+   "ink": "#240B07",
+   "rim": "#B36A53",
+   "lampdim": "#A55E50",
+   "name": "#A5CBBC",
+   "name2": "#D59B82",
+   "tag": "#003729",
+   "act": "#00654E",
+   "page": "#0D1D18",
+   "print": "#DACAC3",
+   "hush": "#A5BEB4",
+   "paper": "#E5F2ED",
+   "disc": "#65A08C",
+   "dim": [["#005843", "#003F30"], ["#003729", "#00261C"]],
+   "bar": ["#0E745B", "#025541", "#2B9477"],
+   "open": "#DE8763",
+   "lit": ["#006A51", "#004937"]
+  },
+  {
+   "id": "sea",
+   "hue": 205,
+   "hues": {
+    "night": 208,
+    "lamp": 80,
+    "dusk": 42
+   },
+   "room": "#001418",
+   "floor": "#000C0E",
+   "shelf": "#012025",
+   "well": "#10393F",
+   "text": "#C8DCDF",
+   "quiet": "#85A9AF",
+   "beam": "#421B0B",
+   "core": "#683012",
+   "title": "#EECC93",
+   "soft": "#C2AE8E",
+   "lamp": "#F5B63B",
+   "ink": "#240C04",
+   "rim": "#B36D29",
+   "lampdim": "#AB5B3B",
+   "name": "#A0CAD0",
+   "name2": "#CAA463",
+   "tag": "#00353B",
+   "act": "#00616C",
+   "page": "#0B1D1F",
+   "print": "#D6CCBD",
+   "hush": "#A2BDC1",
+   "paper": "#E3F2F4",
+   "disc": "#5B9EA9",
+   "dim": [["#00555E", "#003D44"], ["#00353B", "#00252A"]],
+   "bar": ["#00707D", "#00525B", "#0091A0"],
+   "open": "#D99B33",
+   "lit": ["#006772", "#00464E"]
+  },
+  {
+   "id": "sky",
+   "hue": 240,
+   "hues": {
+    "night": 246,
+    "lamp": 66,
+    "dusk": 19
+   },
+   "room": "#03121F",
+   "floor": "#020A14",
+   "shelf": "#081D2F",
+   "well": "#1A354C",
+   "text": "#CCD9E5",
+   "quiet": "#8EA5BA",
+   "beam": "#44181B",
+   "core": "#6D2A29",
+   "title": "#F4C89C",
+   "soft": "#C6AC93",
+   "lamp": "#FAAA51",
+   "ink": "#240A0C",
+   "rim": "#B76848",
+   "lampdim": "#AB585B",
+   "name": "#AAC4DD",
+   "name2": "#D1A06E",
+   "tag": "#003052",
+   "act": "#1B5989",
+   "page": "#0F1B25",
+   "print": "#D8CBBF",
+   "hush": "#A8BACA",
+   "paper": "#E6F0F9",
+   "disc": "#6E97BB",
+   "dim": [["#164E78", "#05375B"], ["#06304F", "#00213B"]],
+   "bar": ["#27689B", "#184B73", "#4686BB"],
+   "open": "#DE9049",
+   "lit": ["#00609C", "#00406A"]
+  },
+  {
+   "id": "cobalt",
+   "hue": 268,
+   "hues": {
+    "night": 272,
+    "lamp": 91,
+    "dusk": 12
+   },
+   "room": "#080D29",
+   "floor": "#05071A",
+   "shelf": "#11183B",
+   "well": "#242E5D",
+   "text": "#D2D7E7",
+   "quiet": "#98A1BB",
+   "beam": "#44181F",
+   "core": "#6C292C",
+   "title": "#E8CF92",
+   "soft": "#BEB08E",
+   "lamp": "#F2C947",
+   "ink": "#240A0E",
+   "rim": "#B86936",
+   "lampdim": "#AD5562",
+   "name": "#B6C0DF",
+   "name2": "#C1A962",
+   "tag": "#1A1D74",
+   "act": "#3948AC",
+   "page": "#13182D",
+   "print": "#D4CDBC",
+   "hush": "#B0B7CB",
+   "paper": "#EAEEFA",
+   "disc": "#8390BE",
+   "dim": [["#323F97", "#212A74"], ["#1C2565", "#11174D"]],
+   "bar": ["#4658BA", "#303D90", "#6A7CBF"],
+   "open": "#D7A942",
+   "lit": ["#3B49C6", "#242699"]
+  },
+  {
+   "id": "violet",
+   "hue": 292,
+   "hues": {
+    "night": 290,
+    "lamp": 118,
+    "dusk": 128
+   },
+   "room": "#110B26",
+   "floor": "#090618",
+   "shelf": "#1C1537",
+   "well": "#332A57",
+   "text": "#D7D5E5",
+   "quiet": "#A19EB9",
+   "beam": "#1F2E08",
+   "core": "#364A0E",
+   "title": "#CCD99B",
+   "soft": "#AEB693",
+   "lamp": "#C8DE63",
+   "ink": "#0E1703",
+   "rim": "#738B31",
+   "lampdim": "#628036",
+   "name": "#C0BDDD",
+   "name2": "#A5B36D",
+   "tag": "#31176A",
+   "act": "#57419F",
+   "page": "#19162B",
+   "print": "#CCD0BF",
+   "hush": "#B7B5CA",
+   "paper": "#EEEDF9",
+   "disc": "#918BBB",
+   "dim": [["#4C388C", "#36256B"], ["#2F205D", "#211346"]],
+   "bar": ["#654EB3", "#493786", "#8075BA"],
+   "open": "#ABC052",
+   "lit": ["#5F3FB8", "#411E8C"]
+  },
+  {
+   "id": "plum",
+   "hue": 322,
+   "hues": {
+    "night": 324,
+    "lamp": 355,
+    "dusk": 0
+   },
+   "room": "#1A081C",
+   "floor": "#100411",
+   "shelf": "#28112B",
+   "well": "#442547",
+   "text": "#DFD3E0",
+   "quiet": "#AE99B0",
+   "beam": "#421827",
+   "core": "#692941",
+   "title": "#F4C0D3",
+   "soft": "#C6A8B2",
+   "lamp": "#F096B9",
+   "ink": "#230A13",
+   "rim": "#AC6880",
+   "lampdim": "#9F5E72",
+   "name": "#D0B8D2",
+   "name2": "#D098AD",
+   "tag": "#490E4F",
+   "act": "#78367E",
+   "page": "#221323",
+   "print": "#D8C9CE",
+   "hush": "#C1B1C2",
+   "paper": "#F4EBF5",
+   "disc": "#A884AB",
+   "dim": [["#692F6E", "#4E1D53"], ["#441948", "#310D35"]],
+   "bar": ["#89438F", "#652E6A", "#9F6AA4"],
+   "open": "#D580A1",
+   "lit": ["#86328E", "#601268"]
+  },
+  {
+   "id": "raspberry",
+   "hue": 353,
+   "hues": {
+    "night": 353,
+    "lamp": 60,
+    "dusk": 39
+   },
+   "room": "#1F0712",
+   "floor": "#13040A",
+   "shelf": "#2E101E",
+   "well": "#4C2435",
+   "text": "#E4D2D8",
+   "quiet": "#B798A3",
+   "beam": "#431A0C",
+   "core": "#6A2E16",
+   "title": "#F6C6A0",
+   "soft": "#C7AB95",
+   "lamp": "#FCA65B",
+   "ink": "#240B04",
+   "rim": "#B46B41",
+   "lampdim": "#A85D44",
+   "name": "#D9B5C3",
+   "name2": "#D39E73",
+   "tag": "#540932",
+   "act": "#87325B",
+   "page": "#25131B",
+   "print": "#D9CBC0",
+   "hush": "#C8B0B9",
+   "paper": "#F8EAEF",
+   "disc": "#B58196",
+   "dim": [["#762B4F", "#591A39"], ["#4D1731", "#390B22"]],
+   "bar": ["#993E69", "#712B4C", "#B06485"],
+   "open": "#DF8E4D",
+   "lit": ["#982C63", "#6F0943"]
+  },
+  {
+   "id": "graphite",
+   "grey": "light",
+   "hues": {
+    "night": 239,
+    "lamp": 82,
+    "dusk": 40
+   },
+   "room": "#0C1115",
+   "floor": "#070A0C",
+   "shelf": "#171D21",
+   "well": "#2C343A",
+   "text": "#D4D8DB",
+   "quiet": "#9BA3A8",
+   "beam": "#431B0C",
+   "core": "#693013",
+   "title": "#EECB93",
+   "soft": "#C2AE8E",
+   "lamp": "#F5BA3D",
+   "ink": "#240C04",
+   "rim": "#B36D28",
+   "lampdim": "#AC5A3C",
+   "name": "#B9C2C9",
+   "name2": "#C9A563",
+   "tag": "#22303A",
+   "act": "#475864",
+   "page": "#161A1D",
+   "print": "#D6CCBD",
+   "hush": "#B2B8BD",
+   "paper": "#ECEFF1",
+   "disc": "#87949E",
+   "dim": [["#3E4D57", "#2A3740"], ["#252F37", "#182127"]],
+   "bar": ["#546673", "#3C4A54", "#708391"],
+   "open": "#D99E35",
+   "lit": ["#4A5F6E", "#2D404D"]
+  },
+  {
+   "id": "coal",
+   "grey": "dark",
+   "hues": {
+    "night": 47,
+    "lamp": 55,
+    "dusk": 37
+   },
+   "room": "#150F0C",
+   "floor": "#0C0807",
+   "shelf": "#211A16",
+   "well": "#3A302C",
+   "text": "#DBD6D4",
+   "quiet": "#A89F9B",
+   "beam": "#441A0E",
+   "core": "#6C2C17",
+   "title": "#F7C5A4",
+   "soft": "#C8AA97",
+   "lamp": "#FCA364",
+   "ink": "#240B05",
+   "rim": "#B46B48",
+   "lampdim": "#A75D48",
+   "name": "#C9BEBA",
+   "name2": "#D49D78",
+   "tag": "#3A2A22",
+   "act": "#645047",
+   "page": "#1D1816",
+   "print": "#D9CAC1",
+   "hush": "#BDB6B3",
+   "paper": "#F1EDEC",
+   "disc": "#9E8F87",
+   "dim": [["#58463D", "#40312A"], ["#372B24", "#271D17"]],
+   "bar": ["#735E54", "#54443C", "#917B70"],
+   "open": "#DF8B55",
+   "lit": ["#6F564A", "#4D382D"]
+  }
+ ]
+}

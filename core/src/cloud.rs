@@ -11,7 +11,7 @@
 //! - `sync`: one exchange round with the other devices (`orbit-progress-v1.json`)
 //!   and with Moon+ Reader (`.po` files), the same rules as the Windows app.
 use crate::{
-    books,
+    books::{self, packed},
     dropbox::{content_hash, Dropbox, File, SnapshotWrite},
     moon,
     shelf::{Entry, Shelf},
@@ -27,17 +27,10 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-/// Supported book files in a Dropbox folder.
+/// Supported book files in a folder, also of Dropbox: EPUB, FB2, TXT, Markdown, and zip files, in which such a book may lie.
+/// Whether one really does, `Covers` finds out.
 pub fn is_book(name: &str) -> bool {
-    crate::dropbox::filename(name)
-        && matches!(
-            Path::new(name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("epub" | "fb2" | "txt" | "md")
-        )
+    crate::dropbox::filename(name) && books::is_book(name)
 }
 
 /// What a book in Dropbox looks like on the shelf before it is downloaded.
@@ -48,6 +41,9 @@ pub struct Peek {
     pub author: String,
     pub series: Option<String>,
     pub series_index: Option<f32>,
+    /// A zip file without a book in it, or with several: nothing for a shelf.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub other: bool,
     /// The cover image file, when `Covers` keeps one.
     #[serde(skip)]
     pub cover: Option<PathBuf>,
@@ -124,13 +120,6 @@ impl Seek for Ranged<'_> {
     }
 }
 
-fn stem(name: &str) -> String {
-    Path::new(name)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| name.to_owned())
-}
-
 /// Why a book in Dropbox shows no title and cover.
 enum PeekError {
     /// Dropbox did not give the data: no network, no sign-in, a changed file.
@@ -174,12 +163,35 @@ fn read_peek(
             .inspect_err(|error| *failure.borrow_mut() = Some(error.clone()))?;
         return whole_peek(&bytes, &file.name);
     }
+    if lower.ends_with(".zip") {
+        let ranged = Ranged { client, file, position: 0, blocks: BTreeMap::new(), fetched: 0, failure };
+        return packed_peek(ranged, &file.name);
+    }
     Ok((unread(&file.name), None))
+}
+
+/// What a zip file holds is told by its directory; the book in it has to be read whole. A large one
+/// shows only its name.
+fn packed_peek(source: impl Read + Seek, name: &str) -> Result<(Peek, Option<Vec<u8>>), String> {
+    // Nobody expects a book in every zip file; in `a.fb2.zip` somebody does.
+    let none = || Ok((Peek { other: !books::is_open(name), ..unread(name) }, None));
+    let Ok(mut archive) = zip::ZipArchive::new(source) else { return none() };
+    let Ok(found) = packed::find(&archive) else { return none() };
+    let Some(place) = found.place else {
+        let source = archive.into_inner();
+        return epub_peek(source, name, false);
+    };
+    let small = archive.by_index(place).is_ok_and(|file| file.compressed_size() <= FB2_WHOLE && file.size() <= books::MAX_BYTES);
+    if matches!(found.kind, "txt" | "md") || !small {
+        return Ok((unread(name), None));
+    }
+    let bytes = packed::take(&mut archive, place)?;
+    opened_peek(&packed::Opened { kind: found.kind, bytes: bytes.into() }, name)
 }
 
 /// What is shown of a book that was not read.
 fn unread(name: &str) -> Peek {
-    Peek { title: stem(name), ..Peek::default() }
+    Peek { title: books::stem(name), ..Peek::default() }
 }
 
 /// Reads the directory of an EPUB, its package file and the cover, and nothing else. `any` takes
@@ -191,11 +203,11 @@ fn epub_peek(source: impl Read + Seek, name: &str, any: bool) -> Result<(Peek, O
     let (title, author) = books::epub_names(&d);
     let meta = books::epub_meta(&d);
     let peek = Peek {
-        title: title.unwrap_or_else(|| stem(name)),
+        title: title.unwrap_or_else(|| books::stem(name)),
         author: author.unwrap_or_default(),
         series: meta.series,
         series_index: meta.series_index,
-        cover: None,
+        ..Peek::default()
     };
     let named = books::epub_cover_href(&d).map(|href| books::resolve(&root, href));
     let picture = named.or_else(|| books::epub_first_picture(&mut archive, &d, &root).filter(|_| any));
@@ -216,8 +228,17 @@ fn whole_peek(bytes: &[u8], name: &str) -> Result<(Peek, Option<Vec<u8>>), Strin
     use base64::Engine;
     let book = books::import_bytes(Path::new(name), name, bytes)?;
     let meta = book.meta.unwrap_or_default();
-    let peek = Peek { title: book.title, author: book.author, series: meta.series, series_index: meta.series_index, cover: None };
+    let peek = Peek { title: book.title, author: book.author, series: meta.series, series_index: meta.series_index, ..Peek::default() };
     Ok((peek, book.cover.and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())))
+}
+
+/// The same of a book that is here, out of its archive if it had one.
+fn opened_peek(book: &packed::Opened, name: &str) -> Result<(Peek, Option<Vec<u8>>), String> {
+    match book.kind {
+        "epub" => epub_peek(std::io::Cursor::new(&book.bytes), name, true),
+        "fb2" => whole_peek(&book.bytes, &format!("{}.fb2", books::stem(name))),
+        _ => Ok((unread(name), None)),
+    }
 }
 
 /// A book file on this device that is not on the shelf.
@@ -235,16 +256,17 @@ pub struct LocalBook {
 /// stored; a file that is no book that can be read is an error.
 pub fn peek_file(path: &Path) -> Result<(LocalBook, Option<Vec<u8>>), String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    if !is_book(&name) {
-        return Err("Поддерживаются EPUB, FB2, TXT и Markdown без DRM".into());
+    // Nothing else is worth reading.
+    peek_bytes(&name, &if is_book(&name) { books::source_bytes(path)? } else { Vec::new() })
+}
+
+/// `peek_file` for a file that was read already.
+fn peek_bytes(name: &str, bytes: &[u8]) -> Result<(LocalBook, Option<Vec<u8>>), String> {
+    if !is_book(name) {
+        return Err(packed::UNSUPPORTED.into());
     }
-    let bytes = books::source_bytes(path)?;
-    let (peek, cover) = match path.extension().unwrap_or_default().to_ascii_lowercase().to_str() {
-        Some("epub") => epub_peek(std::io::Cursor::new(&bytes), &name, true)?,
-        Some("fb2") => whole_peek(&bytes, &name)?,
-        _ => (unread(&name), None),
-    };
-    let book = LocalBook { id: books::digest(&bytes), content_hash: content_hash(&bytes), size: bytes.len() as u64, peek };
+    let (peek, cover) = opened_peek(&packed::open(name, bytes)?, name)?;
+    let book = LocalBook { id: books::digest(bytes), content_hash: content_hash(bytes), size: bytes.len() as u64, peek };
     Ok((book, cover))
 }
 
@@ -326,7 +348,8 @@ impl Covers {
     }
 
     /// What `peek_file` finds, kept by the name of the file, its size and its time: a file is
-    /// read once and not again until it is another one. So is one that cannot be read.
+    /// read once and not again until it is another one. So is one that is no book. One that
+    /// somebody else has for himself just now is an error of this moment, and nothing is kept.
     pub fn local(&self, path: &Path) -> Result<LocalBook, String> {
         let data = fs::metadata(path).map_err(|e| format!("Файл книги недоступен: {e}"))?;
         let time = data.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
@@ -340,7 +363,8 @@ impl Covers {
                 book
             });
         }
-        let found = peek_file(path).map(|(mut book, cover)| {
+        let bytes = books::source_bytes(path)?;
+        let found = peek_bytes(&name, &bytes).map(|(mut book, cover)| {
             book.peek.cover = self.keep_image(&key, cover);
             book
         });
@@ -408,9 +432,8 @@ pub fn download_with(
         }
     }
     let bytes = client.download_book_with(file, told)?;
-    let mut shelf = lock(shelf);
-    let entry = shelf.add(&file.name, &bytes)?;
-    shelf.set_dropbox_name(&entry.id, &file.name)?;
+    let entry = Shelf::add_beside(shelf, &file.name, &bytes)?;
+    lock(shelf).set_dropbox_name(&entry.id, &file.name)?;
     Ok(entry)
 }
 
@@ -437,6 +460,8 @@ pub struct Round {
     pub moved: Vec<String>,
     /// Whether everything that had to reach the cloud got there.
     pub complete: bool,
+    /// Books that were read elsewhere in another text, see `Shelf::read_in_another_text`.
+    unlike: Vec<String>,
 }
 
 /// How many times the progress file is read and merged anew when another
@@ -450,9 +475,19 @@ impl Round {
         if moon_on {
             shelf.moon_sift(&mut snapshot.progress, told);
         }
+        self.unlike.extend(shelf.read_in_another_text(&snapshot.progress));
+        shelf.give_way(&snapshot.progress);
         match shelf.merge(snapshot) {
             Ok(replaced) => self.replaced.extend(replaced),
             Err(error) => self.log.push(error),
+        }
+    }
+
+    /// Pages turned here before the others were asked count now, see `Shelf::count_pages`.
+    fn count(&mut self, shelf: &mut Shelf, mut asked: BTreeMap<String, u64>) {
+        asked.retain(|id, _| !self.unlike.contains(id));
+        if let Err(error) = shelf.count_pages(&asked) {
+            self.log.push(error);
         }
     }
 
@@ -473,11 +508,15 @@ impl Round {
 /// The Orbit devices talk to each other through the progress file alone. The
 /// `.po` files are for Moon+ Reader: an Orbit device writes them for it, and
 /// reads what Moon+ Reader itself has written there.
+///
+/// Pages that were turned before the round count from its first good answer on, with the time
+/// they were read at; until then they give way to what was read elsewhere, see
+/// `Shelf::move_position`. A round without an answer says nothing about the others.
 pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>, moon_on: bool) -> Round {
     let mut round = Round::default();
-    let (names, seen) = {
+    let (names, seen, asked) = {
         let shelf = lock(shelf);
-        (shelf.moon_names(), shelf.moon_seen())
+        (shelf.moon_names(), shelf.moon_seen(), shelf.unsure_pages())
     };
     // With Moon+ off its .po files are neither read nor written.
     let moon = if moon_on { client.moon_positions(&names, &seen) } else { Ok(Vec::new()) };
@@ -508,6 +547,10 @@ pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>, moon_
             Err(error) => round.log.push(format!("Moon+ Reader · {error}")),
         }
         round.note_moves(&shelf, &before);
+        // Everybody has answered who could have read on.
+        if revision.is_ok() && moon_readable {
+            round.count(&mut shelf, asked);
+        }
         shelf.snapshot()
     };
     let mut complete = false;
@@ -528,6 +571,7 @@ pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>, moon_
                 }
             }
             // Another device wrote after we had read: take that over as well.
+            let asked = lock(shelf).unsure_pages();
             match client.read_snapshot() {
                 Ok((theirs, now)) => {
                     let mut shelf = lock(shelf);
@@ -536,6 +580,9 @@ pub fn sync(shelf: &Mutex<Shelf>, client: &Dropbox, current: Option<&str>, moon_
                         round.take_over(&mut shelf, theirs, moon_on, &BTreeMap::new());
                     }
                     round.note_moves(&shelf, &before);
+                    if moon_readable {
+                        round.count(&mut shelf, asked);
+                    }
                     snapshot = shelf.snapshot();
                     revision = now;
                 }
@@ -687,7 +734,7 @@ mod tests {
         // The first page turned there counts, however far back it is.
         two.read(&two.tablet, 0, 30);
         two.exchange(&two.tablet, true);
-        assert_eq!(two.exchange(&two.phone, true).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&two.phone, true).moved, std::slice::from_ref(&two.id));
         assert_eq!(two.place(&two.phone), (0, 30));
     }
 
@@ -703,7 +750,7 @@ mod tests {
         two.read(&two.tablet, 2, 700);
         let round = two.exchange(&two.tablet, true);
         assert_eq!((round.complete, round.log), (true, vec![SENT.to_owned()]));
-        assert_eq!(two.exchange(&two.phone, true).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&two.phone, true).moved, std::slice::from_ref(&two.id));
         assert_eq!(two.place(&two.phone), (2, 700));
         // The place that came back is no news, on neither side.
         for shelf in [&two.tablet, &two.phone, &two.tablet, &two.phone] {
@@ -716,7 +763,7 @@ mod tests {
         // place all the same, and passes it on to Moon+ Reader.
         two.read(&two.tablet, 3, 40);
         assert!(two.exchange(&two.tablet, false).complete);
-        assert_eq!(two.exchange(&two.phone, true).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&two.phone, true).moved, std::slice::from_ref(&two.id));
         assert_eq!(two.place(&two.phone), (3, 40));
         let po = fs::read_to_string(two.po()).unwrap();
         assert!(po.starts_with(lock(&two.phone).device()), "{po}");
@@ -728,7 +775,7 @@ mod tests {
         let round = sync(&two.phone, &two.client, Some(&two.id), true);
         assert!(round.complete && round.log.is_empty(), "{:?}", round.log);
         assert!(lock(&two.phone).moon_links().is_empty());
-        assert_eq!(two.exchange(&two.tablet, true).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&two.tablet, true).moved, std::slice::from_ref(&two.id));
         assert_eq!(two.place(&two.tablet), (1, 20));
     }
 
@@ -869,7 +916,7 @@ mod tests {
         old_pc((0, 0), hours_later, &[]);
         assert!(two.exchange(&two.tablet, true).moved.is_empty());
         old_pc((1, 900), hours_later, &[]);
-        assert_eq!(two.exchange(&two.tablet, true).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&two.tablet, true).moved, std::slice::from_ref(&two.id));
         assert_eq!(two.place(&two.tablet), (1, 900));
         assert_eq!(lock(&two.tablet).progress(&two.id).unwrap().bookmarks, [(0, 5), (2, 700)]);
     }
@@ -964,7 +1011,7 @@ mod tests {
         two.read(&two.phone, 2, 700);
         assert!(two.exchange(&two.phone, true).complete);
         repeat(&two);
-        assert_eq!(two.exchange(&two.tablet, true).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&two.tablet, true).moved, std::slice::from_ref(&two.id));
         assert_eq!(two.place(&two.tablet), (2, 700));
         // Everybody rests: nobody writes the older page back.
         for shelf in [&two.phone, &two.tablet, &two.phone] {
@@ -1041,7 +1088,7 @@ mod tests {
         let mut shelf = Shelf::open(&folder("hint-third"), "android").unwrap();
         shelf.add("moon.epub", &moon_epub()).unwrap();
         let third = Mutex::new(shelf);
-        assert_eq!(two.exchange(&third, true).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&third, true).moved, std::slice::from_ref(&two.id));
         assert_eq!((two.place(&third).0, lock(&third).progress(&two.id).unwrap().updated_at), (2, 0));
         // Whatever was really read is better, also when it was read before that file was written.
         two.exchange(&two.phone, false);
@@ -1095,7 +1142,7 @@ mod tests {
         lock(&two.tablet).merge(ahead).unwrap();
         two.read(&two.phone, 2, 20);
         two.exchange(&two.phone, false);
-        assert_eq!(two.exchange(&two.tablet, false).moved, [two.id.clone()]);
+        assert_eq!(two.exchange(&two.tablet, false).moved, std::slice::from_ref(&two.id));
         assert_eq!(two.place(&two.tablet), (2, 20));
     }
 
@@ -1136,7 +1183,7 @@ mod tests {
         let file = remote_books(&two.client).unwrap().remove(0);
         let id = download(shelf, &two.client, &file).unwrap().id;
         assert_ne!(id, two.id);
-        assert_eq!(lock(shelf).moon_names().values().map(|book| book.id.clone()).collect::<Vec<_>>(), [id.clone()]);
+        assert_eq!(lock(shelf).moon_names().values().map(|book| book.id.clone()).collect::<Vec<_>>(), std::slice::from_ref(&id));
         two.exchange(shelf, true);
         assert_eq!(lock(shelf).progress(&id).map(|p| (p.chapter, p.offset)), Some((3, 0)));
         lock(shelf).set_position(&id, 1, 30).unwrap();
@@ -1455,7 +1502,7 @@ mod tests {
         // A book never opened on the tablet takes the phone position silently.
         let second = sync(&tablet, &client, None, true);
         assert!(second.complete, "{:?}", second.log);
-        assert_eq!(second.moved, [id.clone()]);
+        assert_eq!(second.moved, std::slice::from_ref(&id));
         let there = lock(&tablet).progress(&id).cloned().unwrap();
         assert_eq!((there.chapter, there.offset), (1, 40));
 
@@ -1495,7 +1542,7 @@ mod tests {
         let moved = lock(&phone).progress(&id).cloned().unwrap();
         assert_eq!((moved.chapter, moved.offset), (moon_chapter[2], 0));
         assert_eq!(third.replaced.len(), 1);
-        assert_eq!(third.moved, [id.clone()]);
+        assert_eq!(third.moved, std::slice::from_ref(&id));
         // Reading on: the new place goes back to Moon+ as a .po file.
         lock(&phone).set_position(&id, moon_chapter[3], 0).unwrap();
         let fourth = sync(&phone, &client, Some(&id), true);

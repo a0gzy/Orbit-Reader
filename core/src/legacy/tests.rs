@@ -319,7 +319,7 @@ fn an_end_in_the_middle_leaves_nothing_and_is_repeated() {
     assert_eq!(carried(&new), Some(settings));
     forget(&new);
     assert!(carried(&new).is_none());
-    assert_eq!(names(&new), ["books", READING]);
+    assert_eq!(names(&new), ["books", DONE, READING]);
 }
 
 #[test]
@@ -338,6 +338,55 @@ fn a_library_somebody_uses_is_never_replaced() {
     fs::write(folder.new_library().join(READING), "{\"device\":").unwrap();
     assert!(refused(&folder));
     assert_eq!(fs::read(folder.new_library().join(READING)).unwrap(), b"{\"device\":");
+}
+
+/// An old program that was installed and never got a book: its settings come along once, and not again at every start.
+#[test]
+fn an_old_library_without_books_comes_once() {
+    let folder = Folder::new();
+    folder.write(STATE, &json!({"books": [books::sample()], "device": "desktop-1", "font": 24.0}));
+    let (old, new) = (folder.old(), folder.new_library());
+    assert_eq!(folder.take().unwrap().font, 24.);
+    // The program ended before it had them: they are still there, and the library is taken over once more.
+    assert!(waits(&old, &new) && carried(&new).is_some());
+    assert_eq!(folder.take().unwrap().books, 0);
+    forget(&new);
+    assert!(!waits(&old, &new) && carried(&new).is_none() && folder.take().is_err());
+    // The file could not be deleted: it is worth nothing any more.
+    fs::write(new.join(CARRIED), "{}").unwrap();
+    assert!(carried(&new).is_none());
+}
+
+/// A backup, OneDrive or the old program itself has one of the two files for itself.
+#[cfg(windows)]
+#[test]
+fn a_file_that_is_held_is_waited_for_and_never_left_out() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = Folder::new();
+    let (list, state) = library(&folder);
+    folder.write(STATE, &state);
+    let mut backup = state.clone();
+    backup["books"].as_array_mut().unwrap().pop();
+    folder.write(BACKUP, &backup);
+    let mut reading = state.clone();
+    reading["progress"][&list[0].id]["offset"] = 9.into();
+    folder.write(READING, &reading);
+    let hold = |name: &str| fs::OpenOptions::new().read(true).share_mode(0).open(folder.old().join(name)).unwrap();
+    for name in [STATE, READING] {
+        let held = hold(name);
+        assert!(folder.take().is_err_and(|error| error.contains("занят")), "{name}");
+        drop(held);
+        assert!(folder.untouched() && waits(&folder.old(), &folder.new_library()), "{name}");
+    }
+    // For a moment: that is waited for.
+    let held = hold(READING);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        drop(held);
+    });
+    let carried = folder.take().unwrap();
+    assert!(!carried.from_backup && carried.books == 3);
+    assert_eq!(folder.open().progress(&list[0].id).unwrap().offset, 9);
 }
 
 #[test]

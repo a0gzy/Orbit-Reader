@@ -1,0 +1,9 @@
+{
+  "titles.volume": "том тома томе т. vol vol. volume band",
+  "titles.book": "книга книги книге кн кн. book часть части ч. part выпуск вып.",
+  "titles.chapter": "глава гл. chapter ch.",
+  "titles.cycle": "цикл серия series",
+  "titles.ordinals": "первый первая первое first one, второй вторая второе second two, третий третья третье third three, четвёртый четвёртая четвёртое fourth four, пятый пятая пятое fifth five, шестой шестая шестое sixth six, седьмой седьмая седьмое seventh seven, восьмой восьмая восьмое eighth eight, девятый девятая девятое ninth nine, десятый десятая десятое tenth ten, одиннадцатый одиннадцатая одиннадцатое eleventh eleven, двенадцатый двенадцатая двенадцатое twelfth twelve",
+  "titles.cover": "Обложка",
+  "titles.beginning": "Начало"
+}

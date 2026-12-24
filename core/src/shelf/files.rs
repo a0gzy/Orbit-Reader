@@ -32,7 +32,8 @@ pub struct FileFacts {
     pub kept: Option<PathBuf>,
 }
 
-const NO_FILE: &str = "Файла этой книги здесь нет. Добавьте его ещё раз: место, закладки и время чтения останутся.";
+/// The file of a book is neither in the library nor where the reader kept it.
+pub const NO_FILE: &str = "Файла этой книги здесь нет. Добавьте его ещё раз: место, закладки и время чтения останутся.";
 /// More characters than this are no heading.
 const HEADING: usize = 200;
 /// Unfinished folders are left alone for so long: another program may just be filling them.
@@ -52,6 +53,19 @@ pub(super) fn tidy(root: &Path) {
             let _ = fs::remove_dir_all(&path);
         }
     }
+    // Files that were being written when the program ended, and nothing else that lies there.
+    for file in root.parent().and_then(|home| fs::read_dir(home).ok()).into_iter().flatten().flatten() {
+        let old = file.metadata().and_then(|data| data.modified()).is_ok_and(|time| time.elapsed().is_ok_and(|age| age > UNFINISHED));
+        if old && is_unwritten(&file.file_name().to_string_lossy()) && file.path().is_file() {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
+/// A name that `write_atomic` gives a file before it is whole: `reading.1f0c2b7d9a3e4f56.tmp`.
+fn is_unwritten(name: &str) -> bool {
+    let number = name.strip_suffix(".tmp").and_then(|rest| rest.rsplit_once('.')).map_or("", |(_, number)| number);
+    number.len() >= 8 && number.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Brings the places of `read_anew` to an end that were written down before the new text was
@@ -89,10 +103,38 @@ fn safe_name(name: &str) -> String {
     if name.is_empty() || device { format!("_{name}") } else { name.to_owned() }
 }
 
+/// Does something with a file that somebody else may just have for himself: a virus scanner, a
+/// backup, OneDrive. That is over in a moment and worth a second of patience.
+fn patiently<T>(mut work: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    // Windows: the file is open elsewhere, or a part of it is locked.
+    let held = |e: &std::io::Error| cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33));
+    for _ in 0..20 {
+        match work() {
+            Err(e) if held(&e) => std::thread::sleep(Duration::from_millis(50)),
+            done => return done,
+        }
+    }
+    work()
+}
+
+/// The contents of a file, with `patiently`. An error that is not `NotFound` never means that
+/// there is none: whoever takes it for that writes over what is there.
+pub fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
+    patiently(|| fs::read(path))
+}
+
+/// The file is gone, also when it was not there.
+pub(super) fn remove_patiently(path: &Path) -> std::io::Result<()> {
+    match patiently(|| fs::remove_file(path)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Moves a folder or a file that was just written. Virus scanners and backups look into new
 /// files, and Windows moves neither an open file nor a folder in which one is open: worth some
 /// patience, a second for a file and five for a folder, before it is a failure.
-pub(crate) fn move_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn move_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut pause = Duration::from_millis(10);
     let longest = Duration::from_millis(if from.is_dir() { 3000 } else { 500 });
     loop {
@@ -110,7 +152,10 @@ pub(crate) fn move_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
 pub(crate) fn read_file(id: &str, places: &[PathBuf]) -> Result<Vec<u8>, String> {
     places
         .iter()
-        .find_map(|path| books::source_bytes(path).ok().filter(|bytes| books::digest(bytes) == id))
+        .find_map(|path| {
+            let _ = patiently(|| fs::File::open(path));
+            books::source_bytes(path).ok().filter(|bytes| books::digest(bytes) == id)
+        })
         .ok_or_else(|| NO_FILE.into())
 }
 
@@ -174,7 +219,7 @@ impl Shelf {
         self.beside(id, "tmp")
     }
 
-    fn beside(&self, id: &str, what: &str) -> PathBuf {
+    pub(super) fn beside(&self, id: &str, what: &str) -> PathBuf {
         self.dir.join("books").join(format!("{id}.{:x}.{what}", rand::random::<u64>()))
     }
 
@@ -260,18 +305,32 @@ impl Shelf {
     /// file with it. That one has to be this very book still. When it is another one by now,
     /// or cannot be deleted, nothing is deleted at all and the message says why.
     pub fn delete(&mut self, id: &str, with_original: bool) -> Result<(), String> {
-        let facts = self.file(id)?;
-        if let Some(path) = facts.original.filter(|_| with_original) {
-            if !crate::cloud::is_book(&path.file_name().unwrap_or_default().to_string_lossy()) {
-                return Err("Файлы этого типа Orbit не удаляет. Удалите его сами.".into());
+        self.delete_by(id, with_original, |path| fs::remove_file(path).map_err(|e| format!("Не удалось удалить файл: {e}")))
+    }
+
+    /// `delete` for an app that has another way to get rid of a file, such as the recycle bin.
+    pub fn delete_by(&mut self, id: &str, with_original: bool, away: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+        if with_original {
+            if let Some(path) = self.deletable(id)? {
+                away(&path)?;
             }
-            let bytes = books::source_bytes(&path).map_err(|e| format!("Файл книги недоступен: {e}"))?;
-            if books::digest(&bytes) != id {
-                return Err("Файл изменился с тех пор, как книгу добавили, поэтому он не удалён. Уберите книгу с полки или удалите файл сами.".into());
-            }
-            fs::remove_file(&path).map_err(|e| format!("Не удалось удалить файл: {e}"))?;
         }
         self.remove(id)
+    }
+
+    /// The reader's own file of a book, when it may be deleted together with it, None when there
+    /// is none any more. For an app that cannot hold the shelf while the file goes: Windows may
+    /// ask somebody about it.
+    pub fn deletable(&self, id: &str) -> Result<Option<PathBuf>, String> {
+        let Some(path) = self.file(id)?.original else { return Ok(None) };
+        if !crate::cloud::is_book(&path.file_name().unwrap_or_default().to_string_lossy()) {
+            return Err("Файлы этого типа Orbit не удаляет. Удалите его сами.".into());
+        }
+        let bytes = books::source_bytes(&path).map_err(|e| format!("Файл книги недоступен: {e}"))?;
+        if books::digest(&bytes) != id {
+            return Err("Файл изменился с тех пор, как книгу добавили, поэтому он не удалён. Уберите книгу с полки или удалите файл сами.".into());
+        }
+        Ok(Some(path))
     }
 
     /// Books whose text was read out of the file by an older version of the parser: other
@@ -477,6 +536,71 @@ mod tests {
             let place = shelf.progress(&id).cloned();
             assert!(!shelf.read_anew(&id).unwrap());
             assert_eq!(shelf.progress(&id), place.as_ref());
+        }
+    }
+
+    /// A book as parser 3 put it on the shelf: the same text, and nothing beside it.
+    fn of_parser_3(dir: &Path, name: &str, bytes: &[u8]) -> String {
+        use serde_json::Value;
+        let id = Shelf::open(dir, "desktop").unwrap().add(name, bytes).unwrap().id;
+        let home = dir.join("books").join(&id);
+        let mut entry: Value = crate::shelf::read_json(&home.join("book.json")).unwrap();
+        for chapter in 0..entry["chapters"].as_array().unwrap().len() {
+            let file = home.join(format!("c{chapter}.json"));
+            let mut stored: Value = crate::shelf::read_json(&file).unwrap();
+            let known = stored.as_object_mut().unwrap();
+            known.retain(|key, _| !matches!(key.as_str(), "runs" | "links" | "typed" | "forms"));
+            write_json(&file, &stored).unwrap();
+        }
+        entry["parser"] = 3.into();
+        write_json(&home.join("book.json"), &entry).unwrap();
+        id
+    }
+
+    #[test]
+    fn emphasis_comes_to_the_books_of_a_shelf_and_nothing_else_changes() {
+        let dir = folder("emphasis");
+        let ids = [("golden.epub", golden::epub()), ("golden.fb2", golden::fb2()), ("Повесть.txt", "Глава 1\n\nЛодка пришла.".into())]
+            .map(|(name, bytes)| of_parser_3(&dir, name, &bytes));
+        let gone = of_parser_3(&dir, "gone.fb2", "<FictionBook><body><section><p>Ветер <strong>был</strong>.</p></section></body></FictionBook>".as_bytes());
+        let mut shelf = Shelf::open(&dir, "desktop").unwrap();
+        for id in ids.iter().chain([&gone]) {
+            let chapter = shelf.book(id).unwrap().chapters.len() - 1;
+            shelf.set_position(id, chapter, 5).unwrap();
+            shelf.toggle_bookmark(id, 0, 3).unwrap();
+            shelf.add_reading(id, 60., 200, 2026122220).unwrap();
+        }
+        shelf.set_edits(&ids[0], Edits { rating: 4, ..Edits::default() }).unwrap();
+        // The other devices know everything, and need not hear anything of this.
+        shelf.published(&shelf.snapshot()).unwrap();
+        fs::remove_file(shelf.source_path(&gone)).unwrap();
+        let read = |name: &str| fs::read(dir.join(name)).unwrap();
+        let (reading, lost) = (read("reading.json"), read(&format!("books/{gone}/c0.json")));
+        let before = [&ids[0], &ids[1], &ids[2], &gone].map(|id| shelf.book(id).unwrap().clone());
+
+        let mut waiting = shelf.outdated();
+        waiting.sort();
+        let mut there = ids.to_vec();
+        there.sort();
+        assert_eq!(waiting, there, "without its file nothing can be read anew");
+        for id in waiting {
+            assert!(!shelf.read_anew(&id).unwrap(), "the text is another one");
+        }
+        assert_eq!(shelf.read_anew(&gone).unwrap_err(), NO_FILE);
+        // Not a byte of what was read is another one: places, bookmarks, hours, and nothing is to be sent.
+        assert_eq!(read("reading.json"), reading);
+        assert_eq!(read(&format!("books/{gone}/c0.json")), lost);
+        for shelf in [&shelf, &Shelf::open(&dir, "desktop").unwrap()] {
+            assert!(!shelf.dirty() && shelf.outdated().is_empty());
+            for old in &before {
+                let new = shelf.book(&old.id).unwrap();
+                assert_eq!((&new.text_revision, &new.chapters, new.added_at, &new.edits), (&old.text_revision, &old.chapters, old.added_at, &old.edits));
+                assert_eq!(new.parser, if old.id == gone { 3 } else { books::PARSER });
+                assert_eq!(shelf.progress(&old.id).unwrap().bookmarks, [(0, 3)]);
+            }
+            let runs = |id: &str| shelf.chapter(id, shelf.book(id).unwrap().chapters.len() - 2).unwrap().runs.len();
+            assert!(runs(&ids[0]) > 0 && runs(&ids[1]) > 0 && shelf.chapter(&gone, 0).unwrap().runs.is_empty());
+            assert_eq!((shelf.book(&ids[2]).unwrap().toc[0].title.as_str(), shelf.chapter(&ids[2], 0).unwrap().typed), ("Глава 1", true));
         }
     }
 

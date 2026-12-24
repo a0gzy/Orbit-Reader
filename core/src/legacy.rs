@@ -43,6 +43,7 @@ use serde::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -100,6 +101,8 @@ const READING: &str = "reading.json";
 const CARRIED: &str = "carried.json";
 /// Lies among books that were moved to their place while their places were not yet: see `move_in`.
 const UNFINISHED: &str = "taking-over";
+/// Lies in a library that has everything of the old one, its settings too: see `forget`.
+const DONE: &str = "came-over";
 /// The old program did not exist before (2026-11-25): no book was added earlier.
 const FIRST_DAY: u64 = 1_795_564_800;
 
@@ -283,6 +286,8 @@ fn new_id() -> String {
     format!("desktop-{:x}", rand::random::<u64>())
 }
 
+const UNREADABLE: &str = "Библиотека прежней версии не читается, она осталась как была";
+
 /// Why a library did not come along.
 enum Trouble {
     /// It is damaged itself.
@@ -297,8 +302,20 @@ impl From<String> for Trouble {
     }
 }
 
+/// A file of the old library, None when there is none. The old program, a backup or OneDrive may
+/// have it for itself: that is waited for. When it does not end, everything waits for the next
+/// start: nothing older is taken for it, and nothing is left out without a word.
+fn read(path: &Path) -> Result<Option<Vec<u8>>, Trouble> {
+    match shelf::read_patiently(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Trouble::New(format!("Файл прежней программы занят: {error}"))),
+    }
+}
+
+/// It was read, and it is not what it should be.
 fn unreadable(error: impl std::fmt::Display) -> Trouble {
-    Trouble::Old(format!("Библиотека прежней версии не читается, она осталась как была: {error}"))
+    Trouble::Old(format!("{UNREADABLE}: {error}"))
 }
 
 /// Whether there is an old library and the new one is still empty: the first start, or one
@@ -308,8 +325,12 @@ pub fn waits(old: &Path, new: &Path) -> bool {
 }
 
 /// Whether nobody has used the new library yet. One that cannot be read is not empty: it must
-/// not be written over.
+/// not be written over. Neither is one that has taken over everything already, though an old
+/// library without a single book left it as blank as it was.
 fn is_empty(new: &Path) -> bool {
+    if new.join(DONE).exists() {
+        return false;
+    }
     // Asked at every start: usually the first book answers.
     let books = new.join("books");
     let mut folders = fs::read_dir(&books).into_iter().flatten().flatten();
@@ -322,11 +343,14 @@ fn is_empty(new: &Path) -> bool {
 
 /// The settings that came along with the library, as long as the program has not taken them.
 pub fn carried(new: &Path) -> Option<Carried> {
-    shelf::read_json(&new.join(CARRIED)).ok()
+    shelf::read_json(&new.join(CARRIED)).ok().filter(|_| !new.join(DONE).exists())
 }
 
-/// The program has written the settings into its own.
+/// The program has written the settings into its own. They are never taken a second time: what
+/// somebody has changed since would be lost.
 pub fn forget(new: &Path) {
+    // First the mark: with it the file is worth nothing, also when it cannot be deleted now.
+    let _ = fs::write(new.join(DONE), "");
     let _ = fs::remove_file(new.join(CARRIED));
 }
 
@@ -376,7 +400,7 @@ fn move_in(staging: &Path, new: &Path) -> Result<(), String> {
         fs::write(from.join(UNFINISHED), "")?;
         shelf::move_patiently(&from, &books)?;
         [CARRIED, READING].iter().try_for_each(|name| shelf::move_patiently(&staging.join(name), &new.join(name))).inspect_err(|_| {
-            forget(new);
+            let _ = fs::remove_file(new.join(CARRIED));
             let _ = fs::remove_dir_all(&books);
         })
     };
@@ -390,9 +414,11 @@ fn fill(old: &Path, name: &str, folder: &Path, told: &mut dyn FnMut(usize, usize
     fs::create_dir_all(folder.join("books")).map_err(|e| format!("Папка библиотеки недоступна: {e}"))?;
     // The old program may be running. It writes whole files, but the two belong together: one
     // `reading.json` from before the state is read and one from after it are enough to tell.
-    let before = fs::read(old.join(READING));
-    let state = fs::read(old.join(name)).map_err(unreadable)?;
-    let after = fs::read(old.join(READING));
+    let before = read(&old.join(READING))?;
+    // Gone since `waits` has seen it: that is no reason to take an older one either.
+    let missing = || Trouble::New(format!("{UNREADABLE}: файла {name} нет"));
+    let state = read(&old.join(name))?.ok_or_else(missing)?;
+    let after = read(&old.join(READING))?;
     let about: About = serde_json::from_slice(&state).map_err(unreadable)?;
     let mut read: Read = serde_json::from_slice(&state).map_err(unreadable)?;
     if let Some(newer) = [after, before].into_iter().flatten().find_map(|bytes| read.newer(&bytes)) {

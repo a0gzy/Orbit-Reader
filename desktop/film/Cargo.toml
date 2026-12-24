@@ -1,0 +1,8 @@
+[package]
+name = "orbit-film"
+version = "0.1.0"
+edition = "2024"
+description = "Pictures of a film out of pictures of a window: arithmetic on pixels, nothing else"
+
+# A crate of its own because our program is built with little optimisation, and these loops need all of it.
+[dependencies]

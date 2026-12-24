@@ -319,4 +319,4 @@ ist 0.4.0). Um die APK zu signieren, braucht das Repository die Secrets
 
 ---
 
-<p align="center"><sub>Gemacht für mich selbst und für alle, die auf mehr als einem Bildschirm lesen. Die verwendeten Bibliotheken stehen in <a href="CREDITS.md">CREDITS.md</a>.</sub></p>
+<p align="center"><sub>Gemacht für mich selbst und für alle, die auf mehr als einem Bildschirm lesen. Die verwendeten Bibliotheken stehen in <a href="CREDITS.md">CREDITS.md</a>.<br><a href="PRIVACY.md#in-english">Datenschutzerklärung</a> (auf Englisch)</sub></p>

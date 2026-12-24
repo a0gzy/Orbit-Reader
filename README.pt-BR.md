@@ -314,4 +314,4 @@ Para assinar o APK, o repositório precisa dos secrets `ANDROID_KEYSTORE_BASE64`
 
 ---
 
-<p align="center"><sub>Feito para mim e para todo mundo que lê em mais de uma tela. As bibliotecas usadas estão listadas em <a href="CREDITS.md">CREDITS.md</a>.</sub></p>
+<p align="center"><sub>Feito para mim e para todo mundo que lê em mais de uma tela. As bibliotecas usadas estão listadas em <a href="CREDITS.md">CREDITS.md</a>.<br><a href="PRIVACY.md#in-english">Política de privacidade</a> (em inglês)</sub></p>

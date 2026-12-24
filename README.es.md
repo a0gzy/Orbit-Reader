@@ -323,4 +323,4 @@ El workflow `.github/workflows/release.yml` compila el APK y crea una release co
 
 ---
 
-<p align="center"><sub>Hecho para mí y para todos los que leen en más de una pantalla. Las bibliotecas utilizadas figuran en <a href="CREDITS.md">CREDITS.md</a>.</sub></p>
+<p align="center"><sub>Hecho para mí y para todos los que leen en más de una pantalla. Las bibliotecas utilizadas figuran en <a href="CREDITS.md">CREDITS.md</a>.<br><a href="PRIVACY.md#in-english">Política de privacidad</a> (en inglés)</sub></p>

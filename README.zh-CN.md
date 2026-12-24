@@ -232,4 +232,4 @@ signing.keyAlias=...
 
 ---
 
-<p align="center"><sub>为自己而做，也为每一个在不止一块屏幕上阅读的人而做。所用的库列在 <a href="CREDITS.md">CREDITS.md</a> 中。</sub></p>
+<p align="center"><sub>为自己而做，也为每一个在不止一块屏幕上阅读的人而做。所用的库列在 <a href="CREDITS.md">CREDITS.md</a> 中。<br><a href="PRIVACY.md#in-english">隐私政策</a>（英文）</sub></p>

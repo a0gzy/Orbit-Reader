@@ -307,4 +307,4 @@ sign the APK the repository needs the secrets `ANDROID_KEYSTORE_BASE64`,
 
 ---
 
-<p align="center"><sub>Made for myself and for everyone who reads on more than one screen. The libraries used are listed in <a href="CREDITS.md">CREDITS.md</a>.</sub></p>
+<p align="center"><sub>Made for myself and for everyone who reads on more than one screen. The libraries used are listed in <a href="CREDITS.md">CREDITS.md</a>.<br><a href="PRIVACY.md#in-english">Privacy policy</a></sub></p>

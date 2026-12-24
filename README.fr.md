@@ -327,4 +327,4 @@ la 0.4.0). Pour signer l’APK, le dépôt a besoin des secrets `ANDROID_KEYSTOR
 
 ---
 
-<p align="center"><sub>Fait pour moi et pour tous ceux qui lisent sur plus d’un écran. Les bibliothèques utilisées sont listées dans <a href="CREDITS.md">CREDITS.md</a>.</sub></p>
+<p align="center"><sub>Fait pour moi et pour tous ceux qui lisent sur plus d’un écran. Les bibliothèques utilisées sont listées dans <a href="CREDITS.md">CREDITS.md</a>.<br><a href="PRIVACY.md#in-english">Politique de confidentialité</a> (en anglais)</sub></p>

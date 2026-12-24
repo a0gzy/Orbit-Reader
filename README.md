@@ -299,4 +299,4 @@ Workflow `.github/workflows/release.yml` соберёт APK и создаст р
 
 ---
 
-<p align="center"><sub>Сделано для себя и для тех, кто читает на нескольких экранах. Используемые библиотеки — в <a href="CREDITS.md">CREDITS.md</a>.</sub></p>
+<p align="center"><sub>Сделано для себя и для тех, кто читает на нескольких экранах. Используемые библиотеки — в <a href="CREDITS.md">CREDITS.md</a>.<br><a href="PRIVACY.md">Политика конфиденциальности · Privacy policy</a></sub></p>

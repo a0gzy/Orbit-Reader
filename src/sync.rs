@@ -209,8 +209,12 @@ pub fn publish_channels(
     if settings.dropbox.enabled {
         match dropbox::connect(&settings.dropbox) {
             Ok(client) => {
-                moon_result = moon.filter(|_| settings.dropbox.moon).map(|request| request.run(&client));
                 let result = dropbox_revision.and_then(|revision| client.write_snapshot(snapshot, revision));
+                // The other Orbit devices read the progress file, so the file for Moon+
+                // Reader must not run ahead of it.
+                if result.is_ok() {
+                    moon_result = moon.filter(|_| settings.dropbox.moon).map(|request| request.run(&client));
+                }
                 log.push(match result {
                     Ok(()) => "OK: Dropbox".into(),
                     Err(error) => format!("Метаданные Orbit Reader · {error}"),

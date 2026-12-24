@@ -7,16 +7,106 @@
 //! Dropbox paths map onto the folder: `/Apps/Books/a.epub` is
 //! `<folder>/Apps/Books/a.epub`. Sign-in at `/oauth2/authorize` shows the
 //! code `mock-code`; any code and refresh token are accepted.
+//!
+//! Every token request gives a new access token, and only those are accepted.
+//! With `MOCK_TOKEN_TTL=60` in the environment a token stops working after 60
+//! seconds although the reply promises four hours, as it looks to an app whose
+//! clock stood still: its next request gets `401 expired_access_token`.
+//!
+//! `MOCK_PACE=2000000` sends downloads at two million bytes a second, so that
+//! the progress of one can be seen and stopped; `MOCK_CUT=5000000` breaks every
+//! download off after so many bytes, and an app has to go on from there.
 #![allow(dead_code)]
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::VecDeque,
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
+
+const PROGRESS_FILE: &str = "/orbit-progress-v1.json";
+
+/// What the server knows and counts; a check changes it while it runs.
+pub struct State {
+    /// How long an access token really works.
+    pub lifetime: Duration,
+    /// What `expires_in` of a token reply says, in seconds.
+    pub promised: u64,
+    /// Refresh tokens are refused, as after the app was disconnected.
+    pub signed_out: bool,
+    /// Requests about paths with this in them are answered with 503.
+    pub trouble: Option<String>,
+    /// Contents another device writes to the progress file just before the
+    /// next uploads of it, one for each.
+    pub rivals: VecDeque<Vec<u8>>,
+    /// Access tokens given out, with the time.
+    tokens: Vec<(String, Instant)>,
+    /// Requests answered with 401.
+    pub refused: usize,
+    /// Uploads of the progress file, refused ones included.
+    pub progress_uploads: usize,
+    /// How fast the contents of files are sent, in bytes a second.
+    pub pace: Option<u64>,
+    /// Every download breaks off after so many bytes.
+    pub cut: Option<usize>,
+    /// Downloads of files, whole ones and parts.
+    pub downloads: usize,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            lifetime: Duration::from_secs(14_400),
+            promised: 14_400,
+            signed_out: false,
+            trouble: None,
+            rivals: VecDeque::new(),
+            tokens: Vec::new(),
+            refused: 0,
+            progress_uploads: 0,
+            pace: None,
+            cut: None,
+            downloads: 0,
+        }
+    }
+}
+
+impl State {
+    /// Every access token given out so far stops working.
+    pub fn expire_tokens(&mut self) {
+        for (token, _) in &mut self.tokens {
+            *token = format!("expired {token}");
+        }
+    }
+
+    /// How many access tokens were given out.
+    pub fn issued(&self) -> usize {
+        self.tokens.len()
+    }
+
+    fn accepts(&self, authorization: Option<&str>) -> bool {
+        authorization.and_then(|value| value.strip_prefix("Bearer ")).is_some_and(|sent| {
+            self.tokens
+                .iter()
+                .any(|(token, given)| token == sent && given.elapsed() < self.lifetime)
+        })
+    }
+}
+
+/// The state shared by the server and the check that runs it.
+#[derive(Clone, Default)]
+pub struct Shared(Arc<Mutex<State>>);
+
+impl Shared {
+    pub fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
 
 pub fn content_hash(bytes: &[u8]) -> String {
     let mut digest = Sha256::new();
@@ -82,10 +172,34 @@ fn not_found() -> (u16, Vec<(String, String)>, Vec<u8>) {
     (409, vec![], br#"{"error_summary":"path/not_found/.."}"#.to_vec())
 }
 
-fn reply(stream: &mut TcpStream, status: u16, headers: &[(String, String)], body: &[u8]) -> std::io::Result<()> {
+/// Sends a file as the network of the check wants it: slowly, or only its beginning.
+fn send_file(stream: &mut TcpStream, body: &[u8], pace: Option<u64>, cut: Option<usize>) -> std::io::Result<()> {
+    let sent = &body[..cut.map_or(body.len(), |cut| cut.min(body.len()))];
+    match pace {
+        Some(pace) => {
+            // Twenty pieces a second.
+            for piece in sent.chunks((pace as usize / 20).max(1)) {
+                stream.write_all(piece)?;
+                stream.flush()?;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        None => stream.write_all(sent)?,
+    }
+    stream.flush()?;
+    if sent.len() < body.len() {
+        stream.shutdown(std::net::Shutdown::Both)?;
+        return Err(std::io::Error::other("broken off for the check"));
+    }
+    Ok(())
+}
+
+fn reply(stream: &mut TcpStream, status: u16, headers: &[(String, String)], body: &[u8], network: (Option<u64>, Option<usize>)) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         206 => "Partial Content",
+        400 => "Bad Request",
+        401 => "Unauthorized",
         409 => "Conflict",
         _ => "Error",
     };
@@ -94,8 +208,7 @@ fn reply(stream: &mut TcpStream, status: u16, headers: &[(String, String)], body
         write!(stream, "{key}: {value}\r\n")?;
     }
     write!(stream, "\r\n")?;
-    stream.write_all(body)?;
-    stream.flush()
+    send_file(stream, body, network.0, network.1)
 }
 
 /// Non-ASCII characters in the result header are escaped, as Dropbox does.
@@ -113,7 +226,7 @@ fn header_json(value: &Value) -> String {
     out
 }
 
-fn handle(root: &Path, method: &str, target: &str, headers: &[(String, String)], body: &[u8]) -> (u16, Vec<(String, String)>, Vec<u8>) {
+fn handle(root: &Path, state: &Shared, method: &str, target: &str, headers: &[(String, String)], body: &[u8]) -> (u16, Vec<(String, String)>, Vec<u8>) {
     let header = |name: &str| {
         headers
             .iter()
@@ -125,6 +238,17 @@ fn handle(root: &Path, method: &str, target: &str, headers: &[(String, String)],
         .unwrap_or(Value::Null);
     let rpc: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let path = target.split('?').next().unwrap_or(target);
+    if path.starts_with("/2/") {
+        let mut state = state.lock();
+        if !state.accepts(header("authorization")) {
+            state.refused += 1;
+            return (401, vec![], br#"{"error_summary":"expired_access_token/"}"#.to_vec());
+        }
+        let about = arg["path"].as_str().or(rpc["path"].as_str()).unwrap_or("");
+        if state.trouble.as_deref().is_some_and(|part| about.contains(part)) {
+            return (503, vec![], br#"{"error_summary":"internal_error/"}"#.to_vec());
+        }
+    }
     match (method, path) {
         ("GET", "/oauth2/authorize") => (
             200,
@@ -133,13 +257,16 @@ fn handle(root: &Path, method: &str, target: &str, headers: &[(String, String)],
                 .as_bytes()
                 .to_vec(),
         ),
-        ("POST", "/oauth2/token") => (
-            200,
-            vec![],
-            json!({"access_token":"mock-access","refresh_token":"mock-refresh","token_type":"bearer","expires_in":14400})
-                .to_string()
-                .into_bytes(),
-        ),
+        ("POST", "/oauth2/token") => {
+            let mut state = state.lock();
+            if state.signed_out && String::from_utf8_lossy(body).contains("grant_type=refresh_token") {
+                return (400, vec![], br#"{"error":"invalid_grant","error_description":"refresh token is invalid or revoked"}"#.to_vec());
+            }
+            let token = format!("mock-access-{}", state.tokens.len() + 1);
+            state.tokens.push((token.clone(), Instant::now()));
+            let reply = json!({"access_token":token,"refresh_token":"mock-refresh","token_type":"bearer","expires_in":state.promised});
+            (200, vec![], reply.to_string().into_bytes())
+        }
         ("POST", "/2/files/list_folder") => {
             let shown = rpc["path"].as_str().unwrap_or("");
             let Some(dir) = local(root, shown).filter(|d| d.is_dir()) else {
@@ -193,6 +320,13 @@ fn handle(root: &Path, method: &str, target: &str, headers: &[(String, String)],
             let Some(file) = local(root, shown) else {
                 return not_found();
             };
+            if shown.ends_with(PROGRESS_FILE) {
+                let mut state = state.lock();
+                state.progress_uploads += 1;
+                if let Some(theirs) = state.rivals.pop_front() {
+                    let _ = fs::write(&file, theirs);
+                }
+            }
             let existing = meta(&file, shown);
             let mode = &arg["mode"];
             let allowed = match (mode.as_str(), mode[".tag"].as_str(), &existing) {
@@ -217,7 +351,7 @@ fn handle(root: &Path, method: &str, target: &str, headers: &[(String, String)],
     }
 }
 
-fn connection(root: PathBuf, stream: TcpStream) -> std::io::Result<()> {
+fn connection(root: PathBuf, state: Shared, stream: TcpStream) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut stream = stream;
     loop {
@@ -246,17 +380,25 @@ fn connection(root: PathBuf, stream: TcpStream) -> std::io::Result<()> {
             .unwrap_or(0);
         let mut body = vec![0; size];
         reader.read_exact(&mut body)?;
-        let (status, extra, out) = handle(&root, &method, &target, &headers, &body);
-        reply(&mut stream, status, &extra, &out)?;
+        let (status, extra, out) = handle(&root, &state, &method, &target, &headers, &body);
+        let network = match target == "/2/files/download" && status < 300 {
+            true => {
+                let mut state = state.lock();
+                state.downloads += 1;
+                (state.pace, state.cut)
+            }
+            false => (None, None),
+        };
+        reply(&mut stream, status, &extra, &out, network)?;
     }
 }
 
 /// Serves `root` on the listener until the process ends.
-pub fn serve(root: PathBuf, listener: TcpListener) {
+pub fn serve(root: PathBuf, listener: TcpListener, state: Shared) {
     for stream in listener.incoming().flatten() {
-        let root = root.clone();
+        let (root, state) = (root.clone(), state.clone());
         std::thread::spawn(move || {
-            let _ = connection(root, stream);
+            let _ = connection(root, state, stream);
         });
     }
 }
@@ -266,6 +408,21 @@ fn main() {
     let root = PathBuf::from(args.next().expect("usage: mock_dropbox <folder> [port]"));
     let port = args.next().unwrap_or_else(|| "8787".into());
     let listener = TcpListener::bind(format!("127.0.0.1:{port}")).expect("port is busy");
+    let state = Shared::default();
+    if let Ok(seconds) = std::env::var("MOCK_TOKEN_TTL") {
+        let seconds = seconds.trim().parse().expect("MOCK_TOKEN_TTL is a number of seconds");
+        state.lock().lifetime = Duration::from_secs(seconds);
+        println!("Access tokens work for {seconds} s");
+    }
+    let number = |name: &str| std::env::var(name).ok().map(|value| value.trim().parse::<u64>().unwrap_or_else(|_| panic!("{name} is a number")));
+    if let Some(pace) = number("MOCK_PACE") {
+        state.lock().pace = Some(pace);
+        println!("Files are sent at {pace} bytes a second");
+    }
+    if let Some(cut) = number("MOCK_CUT") {
+        state.lock().cut = Some(cut as usize);
+        println!("Downloads break off after {cut} bytes");
+    }
     println!("Mock Dropbox: {} on http://127.0.0.1:{port}", root.display());
-    serve(root, listener);
+    serve(root, listener, state);
 }

@@ -217,14 +217,6 @@ class ChapterPages private constructor(
         return page.coerceIn(0, pageCount - 1)
     }
 
-    /** Text of a page as the core has it, without the added hyphens. */
-    fun pageText(page: Int): String {
-        val text = content.text
-        val from = text.offsetByCodePoints(0, pageStart(page).coerceIn(0, map.chars))
-        val to = text.offsetByCodePoints(0, pageEnd(page).coerceIn(0, map.chars))
-        return text.substring(from, to.coerceAtLeast(from))
-    }
-
     /** Words from a character offset to the end of the chapter. */
     fun wordsFrom(offset: Int): Int {
         val text = content.text
@@ -317,6 +309,25 @@ class ChapterPages private constructor(
         val line = layout.getLineForVertical(y.toInt().coerceIn(0, height))
         return map.toChars(layout.getLineStart(line))
     }
+
+    /**
+     * The place to keep for the height at the top of the screen: the line that is there, or
+     * the next one once more than half of it has passed. A picture is a single line, as tall
+     * as itself: what is read may be far below the start of it.
+     */
+    fun placeAtY(y: Float): Int {
+        val at = y.toInt().coerceIn(0, height)
+        var line = layout.getLineForVertical(at)
+        if (line + 1 < layout.lineCount && layout.getLineBottom(line) - at < at - layout.getLineTop(line)) line++
+        // A page never starts with an empty line: a place on one would open past itself.
+        while (line + 1 < layout.lineCount && blank(layout, line)) line++
+        return map.toChars(layout.getLineStart(line))
+    }
+
+    /** Words between two heights of the chapter, in chapter pixels. */
+    fun wordsBetweenY(top: Float, bottom: Float): Int = wordsBetween(
+        offsetAtY(top), if (bottom >= height) map.chars else offsetAtY(bottom)
+    )
 
     /** Top of the line that shows `offset`, in chapter pixels. */
     fun yOf(offset: Int): Int = layout.getLineTop(layout.getLineForOffset(map.toDisplay(offset)))

@@ -408,6 +408,113 @@ pub struct Link {
     pub offset: usize,
     #[serde(default)]
     pub spacing: Spacing,
+    /// Dropbox server time of that revision, when Moon+ Reader was read; 0 in
+    /// links of older versions.
+    #[serde(default)]
+    pub modified: u64,
+    /// An Orbit device wrote the file, for Moon+ Reader to read. The devices
+    /// tell each other more through the progress file: the exact place and when it
+    /// was read (the `.po` file only knows when it was sent).
+    #[serde(default)]
+    pub by_orbit: bool,
+    /// When our place was read that the file agrees with, 0 when ours is another one:
+    /// as long as nothing was read since, we follow Moon+ Reader whatever the clocks
+    /// say. Links of older versions do not know it.
+    #[serde(default)]
+    pub agreed: Option<u64>,
+    /// The device that wrote the file: an Orbit device its id, Moon+ Reader a number.
+    #[serde(default)]
+    pub writer: String,
+}
+
+impl Link {
+    /// The same place, as far as the line starts of Moon+ Reader tell.
+    fn near(&self, chapter: usize, offset: usize) -> bool {
+        near((self.chapter, self.offset), (chapter, offset))
+    }
+
+    /// Whether Moon+ Reader has been told this place.
+    pub fn holds(&self, chapter: usize, offset: usize) -> bool {
+        (chapter, offset) == (self.chapter, self.offset) || (self.by_orbit && self.near(chapter, offset))
+    }
+
+    /// Whether the progress file may move the book. A record that says when it was
+    /// read is judged by that alone. An older version of the apps puts the time there
+    /// at which it took over the place of the `.po` file: that place is no news, unless
+    /// that device was read there and wrote the file itself. Another place is news when
+    /// Moon+ Reader was not read later.
+    pub fn admits(&self, record: &crate::Progress) -> bool {
+        if record.timed {
+            true
+        } else if self.near(record.chapter, record.offset) {
+            self.writer == record.device
+        } else {
+            self.by_orbit || record.updated_at > self.modified
+        }
+    }
+
+    /// What the `.po` files just read say, by book. The progress file that came with
+    /// them is judged by these as well: a place may be taken over in it already.
+    pub fn told(positions: &[crate::dropbox::MoonPosition]) -> BTreeMap<String, Link> {
+        let link = |position: &crate::dropbox::MoonPosition| {
+            let found = position.target.as_ref().ok()?;
+            Some(Link {
+                revision: position.revision.clone(),
+                chapter: found.chapter,
+                offset: found.offset,
+                spacing: found.spacing,
+                modified: position.modified,
+                by_orbit: by_orbit(position.writer()),
+                agreed: Some(0),
+                writer: position.writer().to_owned(),
+            })
+        };
+        positions.iter().filter_map(|position| Some((position.book_id.clone(), link(position)?))).collect()
+    }
+
+    /// Judges the records of the progress file before they are merged: by the `.po` files
+    /// read together with it (`told`), by what those said before (`known`) and by our own
+    /// places. A record that may not move its book is no reading any more; its bookmarks
+    /// still count.
+    pub fn sift(
+        records: &mut [crate::Progress],
+        told: &BTreeMap<String, Link>,
+        known: &BTreeMap<String, Link>,
+        ours: &BTreeMap<String, crate::Progress>,
+    ) {
+        for record in records {
+            let id = &record.book_id;
+            let (told, known) = (told.get(id), known.get(id));
+            let ours = ours.get(id).filter(|ours| ours.read_at() > 0);
+            let here = (record.chapter, record.offset);
+            let news = match (told, ours) {
+                // An older version repeats the place another device has written there, and
+                // hides when that was read. It was before the file was written.
+                (Some(told), ours) if !record.timed && told.near(here.0, here.1) && told.writer != record.device => {
+                    record.updated_at = record.updated_at.min(told.modified);
+                    ours.is_none_or(|ours| {
+                        // The writer knew our place when the file before held it, and has gone
+                        // on from there. A place of ours nobody has heard of yet stays.
+                        let went_on = known.is_some_and(|known| {
+                            known.holds(ours.chapter, ours.offset) && known.modified <= told.modified
+                        });
+                        record.updated_at = record.updated_at.max(ours.updated_at + 1);
+                        went_on && !near(here, (ours.chapter, ours.offset))
+                    })
+                }
+                _ => known.is_none_or(|known| known.admits(record)),
+            };
+            if !news {
+                (record.updated_at, record.timed) = (0, false);
+            }
+        }
+    }
+}
+
+/// Whether an Orbit app wrote a `.po` file: they put their device id there,
+/// Moon+ Reader a plain number.
+pub fn by_orbit(device: &str) -> bool {
+    ["android-", "desktop-"].iter().any(|kind| device.starts_with(kind))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -423,35 +530,33 @@ pub enum Incoming {
 /// Moon stores a line start, so its copy of our position may be slightly earlier.
 const ECHO_DISTANCE: usize = 160;
 
+fn near(one: (usize, usize), other: (usize, usize)) -> bool {
+    one.0 == other.0 && one.1.abs_diff(other.1) <= ECHO_DISTANCE
+}
+
 pub fn incoming(
     found: &Located,
     modified: u64,
     local: Option<&crate::Progress>,
     link: Option<&Link>,
 ) -> Incoming {
-    let Some(local) = local else {
+    // A book that was only opened has no place yet.
+    let Some(local) = local.filter(|local| local.read_at() > 0) else {
         return Incoming::Adopt;
     };
-    let here = (local.chapter, local.offset);
-    if here == (found.chapter, found.offset) {
+    // Our own place, or the one another Orbit device has already told us.
+    if found.chapter == local.chapter
+        && found.offset <= local.offset
+        && local.offset - found.offset <= ECHO_DISTANCE
+    {
         return Incoming::Record;
     }
     let moved = match link {
-        Some(link) => here != (link.chapter, link.offset),
-        None => here != (0, 0),
+        Some(Link { agreed: Some(agreed), .. }) => local.updated_at != *agreed,
+        Some(link) => (local.chapter, local.offset) != (link.chapter, link.offset),
+        None => true,
     };
-    if !moved {
-        let echo = link.is_some()
-            && found.chapter == local.chapter
-            && found.offset <= local.offset
-            && local.offset - found.offset <= ECHO_DISTANCE;
-        return if echo {
-            Incoming::Record
-        } else {
-            Incoming::Adopt
-        };
-    }
-    if modified >= local.updated_at {
+    if !moved || modified >= local.updated_at {
         Incoming::Adopt
     } else {
         Incoming::Keep
@@ -466,12 +571,28 @@ pub struct WriteRequest {
     pub expected_revision: Option<String>,
 }
 
+/// What became of a place offered to Moon+ Reader.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Offered {
+    /// Written: the revision of the `.po` file and the server time of it.
+    Saved { revision: String, modified: u64 },
+    /// There is nobody to offer it to: the book is not in the Dropbox folder,
+    /// or Moon+ Reader never synchronised there. That is how it is for people
+    /// without Moon+, and no failure of the exchange.
+    Nobody,
+    /// Cannot be written, and asking again from the same page changes nothing.
+    Refused(String),
+}
+
 pub struct Written {
     pub book_id: String,
     pub chapter: usize,
     pub offset: usize,
+    /// When the place was read here.
+    pub read_at: u64,
     pub spacing: Spacing,
-    pub result: Result<String, String>,
+    /// An error is a passing one (no network, trouble at Dropbox): worth another try.
+    pub result: Result<Offered, String>,
 }
 
 impl WriteRequest {
@@ -480,6 +601,7 @@ impl WriteRequest {
             book_id: self.progress.book_id,
             chapter: self.progress.chapter,
             offset: self.progress.offset,
+            read_at: self.progress.updated_at,
             spacing: self.book.spacing.unwrap_or_default(),
             result: Err(error),
         }
@@ -717,12 +839,18 @@ mod tests {
             bookmarks: vec![],
             moon_raw: None,
             text_revision: Some("epub".into()),
+            timed: true,
         };
+        // A link of an older version knows only the place.
         let link = Link {
             revision: "r".into(),
             chapter: 27,
             offset: 900,
             spacing: Spacing::Double,
+            modified: 0,
+            by_orbit: false,
+            agreed: None,
+            writer: String::new(),
         };
         let at = |chapter, offset| Located {
             chapter,
@@ -754,9 +882,97 @@ mod tests {
             incoming(&at(30, 12), 500, Some(&pc), Some(&link)),
             Incoming::Adopt
         );
+        // The other tablet has told us already, through the progress file.
+        assert_eq!(
+            incoming(&at(27, 2380), 500, Some(&pc), Some(&link)),
+            Incoming::Record
+        );
+        assert_eq!(incoming(&at(27, 2380), 500, Some(&pc), None), Incoming::Record);
+
+        // A link that knows when we agreed: the same page read again is reading.
+        pc.offset = 900;
+        let link = Link { agreed: Some(100), ..link };
+        assert_eq!(incoming(&at(30, 12), 50, Some(&pc), Some(&link)), Incoming::Adopt);
+        pc.updated_at = 150;
+        assert_eq!(incoming(&at(30, 12), 140, Some(&pc), Some(&link)), Incoming::Keep);
+        assert_eq!(incoming(&at(30, 12), 160, Some(&pc), Some(&link)), Incoming::Adopt);
+        // Without a link the later reading wins, also over the first page.
+        (pc.chapter, pc.offset) = (0, 0);
+        assert_eq!(incoming(&at(30, 12), 140, Some(&pc), None), Incoming::Keep);
+        // A book that was only opened gives way, whatever an older version noted then.
+        pc.timed = false;
+        assert_eq!(incoming(&at(30, 12), 140, Some(&pc), None), Incoming::Adopt);
+        (pc.timed, pc.updated_at) = (true, 0);
+        assert_eq!(incoming(&at(0, 0), 140, Some(&pc), None), Incoming::Adopt);
         assert_eq!(percent(0.3229), "32.2%");
         assert_eq!(percent(0.32), "32.0%");
         assert_eq!(percent(1.), "100%");
+    }
+
+    #[test]
+    fn the_file_of_moon_reader_gives_way_only_to_later_reading() {
+        let mut link = Link {
+            revision: "r".into(),
+            chapter: 3,
+            offset: 500,
+            spacing: Spacing::Double,
+            modified: 1000,
+            by_orbit: by_orbit("1761302579746"),
+            agreed: None,
+            writer: "1761302579746".into(),
+        };
+        // A record of version 0.4.0.
+        let record = |chapter, offset, updated_at| crate::Progress {
+            book_id: "book".into(),
+            title: "Book".into(),
+            chapter,
+            offset,
+            percent: 0.5,
+            updated_at,
+            device: "phone".into(),
+            bookmarks: vec![],
+            moon_raw: None,
+            text_revision: None,
+            timed: false,
+        };
+        assert!(link.admits(&record(4, 0, 1001)) && !link.admits(&record(4, 0, 1000)));
+        // The same place, taken over by another device a little later.
+        assert!(!link.admits(&record(3, 560, 1200)) && !link.admits(&record(3, 440, 1200)));
+        assert!(link.admits(&record(3, 700, 1200)));
+        assert!(link.holds(3, 500) && !link.holds(3, 520));
+
+        // Written by an Orbit device: the time is that of sending, not of reading.
+        link.by_orbit = by_orbit("android-1234") && by_orbit("desktop-1234");
+        link.writer = "desktop-1234".into();
+        assert!(link.admits(&record(4, 0, 900)) && !link.admits(&record(3, 560, 1200)));
+        // The device that wrote the file was read there.
+        assert!(link.admits(&crate::Progress { device: "desktop-1234".into(), ..record(3, 560, 1200) }));
+        assert!(link.holds(3, 520) && !link.holds(3, 700));
+
+        // A record with the time of reading is judged by it when it is merged.
+        let timed = crate::Progress { timed: true, ..record(3, 500, 900) };
+        assert!(link.admits(&timed));
+        let mut records = [timed.clone(), crate::Progress { bookmarks: vec![(1, 2)], ..record(3, 560, 1200) }];
+        let links = |link: &Link| BTreeMap::from([("book".to_owned(), link.clone())]);
+        let none = BTreeMap::new();
+        Link::sift(&mut records, &none, &links(&link), &BTreeMap::new());
+        assert_eq!(records[0], timed);
+        assert_eq!((records[1].updated_at, records[1].bookmarks.len()), (0, 1));
+
+        // The computer wrote a new file, and an old tablet repeats it with a time of its own.
+        let told = Link { chapter: 5, offset: 0, modified: 1100, ..link.clone() };
+        let ours = |chapter, updated_at| BTreeMap::from([("book".to_owned(), record(chapter, 500, updated_at))]);
+        let sifted = |ours: &BTreeMap<String, crate::Progress>| {
+            let mut records = [crate::Progress { device: "android-old".into(), ..record(5, 60, 1500) }];
+            Link::sift(&mut records, &links(&told), &links(&link), ours);
+            records[0].updated_at
+        };
+        // Our place was in the file before: the computer has read on from there, whatever
+        // our clock says. A place of ours that nobody knows stays.
+        assert_eq!((sifted(&ours(3, 1000)), sifted(&ours(3, 9000))), (1100, 9001));
+        assert_eq!((sifted(&ours(4, 1050)), sifted(&ours(5, 1000))), (0, 0));
+        // A book nobody has read here is taken over with the time of the file.
+        assert_eq!((sifted(&BTreeMap::new()), sifted(&ours(0, 0))), (1100, 1100));
     }
 
     #[test]

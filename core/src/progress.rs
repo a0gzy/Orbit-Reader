@@ -1,6 +1,10 @@
 //! Reading progress, the `orbit-progress-v1.json` snapshot and the rule that
 //! merges snapshots from other devices into the local state.
-use crate::statistics::{ByBook, Counters};
+use crate::{
+    history::{self, History},
+    marks::{self, Marks},
+    statistics::{ByBook, Counters},
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -11,14 +15,44 @@ pub struct Progress {
     pub chapter: usize,
     pub offset: usize,
     pub percent: f32,
+    /// When the reader came to this place, by the clock of that device; 0 for a
+    /// book that was only opened.
     pub updated_at: u64,
     pub device: String,
+    /// The bookmarks of the book in the order of the text, for the screens and for
+    /// older versions of the apps; what became of each of them is in `Snapshot::marks`.
     #[serde(default)]
     pub bookmarks: Vec<(usize, usize)>,
     #[serde(default)]
     pub moon_raw: Option<String>,
     #[serde(default)]
     pub text_revision: Option<String>,
+    /// `updated_at` really is the time of reading. Up to version 0.4.0 it was also
+    /// the time at which a book was opened, or a place taken over from Moon+ Reader;
+    /// those versions do not know this field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timed: bool,
+}
+
+impl Progress {
+    /// The text the offsets belong to.
+    pub fn text(&self) -> &str {
+        self.text_revision.as_deref().unwrap_or_default()
+    }
+
+    /// When this place was read, 0 when it never was: at the very start of a book an
+    /// older version was perhaps only opened.
+    pub fn read_at(&self) -> u64 {
+        if !self.timed && (self.chapter, self.offset) == (0, 0) { 0 } else { self.updated_at }
+    }
+
+    /// Which of two positions of a book holds: the one read later. Two that are equally
+    /// late are told apart by what is the same everywhere, so that all devices agree on
+    /// one of them, in whatever order they meet: the one further on in the book.
+    fn beats(&self, other: &Progress) -> bool {
+        (self.read_at(), self.timed, self.chapter, self.offset, &self.device)
+            > (other.read_at(), other.timed, other.chapter, other.offset, &other.device)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -31,6 +65,14 @@ pub struct Snapshot {
     /// book id; the later change of a book wins.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub edits: BTreeMap<String, crate::catalog::Edits>,
+    /// Hours of reading of every device. Older versions of the apps drop the
+    /// field when they rewrite the file; the next exchange puts it back.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "history::lenient")]
+    pub history: History,
+    /// Bookmarks with the time each was set or taken away; dropped and put back
+    /// like the hours.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "marks::lenient")]
+    pub marks: Marks,
 }
 
 /// Positions replaced by a newer one are kept, at most this many.
@@ -43,6 +85,7 @@ fn validate(v: Snapshot) -> Result<Snapshot, String> {
             .any(|p| !p.percent.is_finite() || p.percent < 0.0 || p.percent > 1.0)
         || v.statistics.values().flat_map(|devices| devices.values())
             .any(|s| !s.seconds.is_finite() || s.seconds < 0.0)
+        || !history::valid(&v.history)
     {
         return Err("Неподдерживаемый формат прогресса".into());
     }
@@ -87,15 +130,13 @@ fn own_counters(
     }
 }
 
-/// Everything a device knows, in the form sent to the other devices: its
-/// positions, its own counters and the counters the others reported.
-pub fn snapshot(
+/// Counters of every device, this one included, by book.
+pub fn all_statistics(
     device: &str,
-    progress: &BTreeMap<String, Progress>,
     seconds: &BTreeMap<String, f64>,
     words: &BTreeMap<String, usize>,
     peers: &ByBook,
-) -> Snapshot {
+) -> ByBook {
     let mut statistics = peers.clone();
     for book_id in seconds.keys().chain(words.keys()) {
         statistics
@@ -103,11 +144,27 @@ pub fn snapshot(
             .or_default()
             .insert(device.to_owned(), own_counters(seconds, words, book_id));
     }
+    statistics
+}
+
+/// Everything a device knows, in the form sent to the other devices: its
+/// positions, its own counters and hours and what the others reported.
+pub fn snapshot(
+    device: &str,
+    progress: &BTreeMap<String, Progress>,
+    seconds: &BTreeMap<String, f64>,
+    words: &BTreeMap<String, usize>,
+    peers: &ByBook,
+    history: &History,
+    marks: &Marks,
+) -> Snapshot {
     Snapshot {
         version: 1,
         progress: progress.values().cloned().collect(),
-        statistics,
+        statistics: all_statistics(device, seconds, words, peers),
         edits: BTreeMap::new(),
+        history: history.clone(),
+        marks: marks.clone(),
     }
 }
 
@@ -121,6 +178,10 @@ pub struct Local<'a> {
     pub words: &'a mut BTreeMap<String, usize>,
     /// Counters reported by the other devices, by book and device.
     pub peers: &'a mut ByBook,
+    /// Hours of reading of every device, this one included.
+    pub history: &'a mut History,
+    /// Bookmarks of every device, with the time each was set or taken away.
+    pub marks: &'a mut Marks,
     /// Positions that lost to a newer one or do not fit the local text.
     pub archive: &'a mut Vec<Progress>,
 }
@@ -128,16 +189,16 @@ pub struct Local<'a> {
 impl Local<'_> {
     /// Everything this device knows, in the form sent to the other devices.
     pub fn snapshot(&self) -> Snapshot {
-        snapshot(self.device, self.progress, self.seconds, self.words, self.peers)
+        snapshot(self.device, self.progress, self.seconds, self.words, self.peers, self.history, self.marks)
     }
 
-    /// Takes over what another device reported. Counters of one device are
-    /// combined by maximum; the most recently read position of a book wins and
-    /// the one it replaces goes to the archive. `revisions` holds the text
-    /// revision of every book loaded here: a remote position made for another
-    /// text cannot be applied and is archived instead.
+    /// Takes over what another device reported. Counters and hours of one
+    /// device are combined by maximum, bookmarks one by one by their last change; the
+    /// most recently read position of a book wins and the one it replaces goes to the
+    /// archive. `revisions` holds the text revision of every book loaded here: a remote
+    /// position made for another text cannot be applied and is archived instead.
     ///
-    /// Returns the ids of the books whose position was replaced.
+    /// Returns the ids of the books that are at another place now.
     pub fn merge(&mut self, revisions: &BTreeMap<String, String>, snap: Snapshot) -> Vec<String> {
         for (book_id, devices) in snap.statistics {
             for (device, counters) in devices {
@@ -157,6 +218,11 @@ impl Local<'_> {
                 }
             }
         }
+        history::merge(self.history, snap.history);
+        marks::merge(self.marks, snap.marks);
+        for local in self.progress.values() {
+            marks::learn(self.marks, &local.book_id, local.text(), &local.bookmarks);
+        }
         let mut replaced = Vec::new();
         for remote in snap.progress {
             if self.progress.get(&remote.book_id).is_some_and(|local| {
@@ -174,19 +240,25 @@ impl Local<'_> {
                     continue;
                 }
             }
+            marks::learn(self.marks, &remote.book_id, remote.text(), &remote.bookmarks);
             // The most recently read position wins; the other one is kept in the archive.
-            let newer = self.progress.get(&remote.book_id).is_none_or(|local| {
-                remote.updated_at > local.updated_at
-                    && (local.chapter, local.offset, &local.bookmarks)
-                        != (remote.chapter, remote.offset, &remote.bookmarks)
-            });
-            if newer {
-                let id = remote.book_id.clone();
-                if let Some(old) = self.progress.insert(id.clone(), remote) {
-                    archive(self.archive, old);
+            if self.progress.get(&remote.book_id).is_none_or(|local| remote.beats(local)) {
+                let (id, place) = (remote.book_id.clone(), (remote.chapter, remote.offset));
+                match self.progress.insert(id.clone(), remote) {
+                    // The same place, read there later: only the time is news. Without it an
+                    // older place of a third device would come back.
+                    Some(old) if (old.chapter, old.offset) == place => {}
+                    old => {
+                        if let Some(old) = old {
+                            archive(self.archive, old);
+                        }
+                        replaced.push(id);
+                    }
                 }
-                replaced.push(id);
             }
+        }
+        for local in self.progress.values_mut() {
+            local.bookmarks = marks::list(self.marks, &local.book_id, local.text());
         }
         replaced
     }
@@ -246,6 +318,7 @@ mod tests {
             bookmarks: vec![],
             moon_raw: None,
             text_revision: Some("rev".into()),
+            timed: true,
         }
     }
 
@@ -255,6 +328,8 @@ mod tests {
         seconds: BTreeMap<String, f64>,
         words: BTreeMap<String, usize>,
         peers: ByBook,
+        history: History,
+        marks: Marks,
         archive: Vec<Progress>,
     }
 
@@ -266,6 +341,8 @@ mod tests {
                 seconds: &mut self.seconds,
                 words: &mut self.words,
                 peers: &mut self.peers,
+                history: &mut self.history,
+                marks: &mut self.marks,
                 archive: &mut self.archive,
             }
         }
@@ -277,6 +354,8 @@ mod tests {
             progress,
             statistics: Default::default(),
             edits: Default::default(),
+            history: Default::default(),
+            marks: Default::default(),
         }
     }
 
@@ -299,13 +378,33 @@ mod tests {
         assert_eq!((state.progress["book"].chapter, state.progress["book"].offset), (3, 7));
         assert_eq!(state.progress["book"].device, "pc");
         assert_eq!(state.archive, [at("book", 2, 100, 50, "tablet")]);
-        // The same place with a newer stamp is not a move.
+        // The same place read later is not a move, but it was read later: what a third
+        // device read in between does not win any more.
         let replaced = state.local().merge(&revisions(), snapshot(vec![at("book", 3, 7, 90, "phone")]));
         assert!(replaced.is_empty());
-        assert_eq!(state.progress["book"].updated_at, 60);
+        assert_eq!(state.progress["book"].updated_at, 90);
+        assert!(state.local().merge(&revisions(), snapshot(vec![at("book", 4, 1, 80, "pc")])).is_empty());
         // A book unknown here is simply taken.
         let replaced = state.local().merge(&revisions(), snapshot(vec![at("other", 1, 1, 10, "pc")]));
         assert_eq!(replaced, ["other"]);
+    }
+
+    #[test]
+    fn bookmarks_kept_in_lists_are_not_lost_to_a_later_reading() {
+        let with = |record: Progress, bookmarks: &[(usize, usize)]| Progress { bookmarks: bookmarks.to_vec(), ..record };
+        let mut state = State::default();
+        // Set before bookmarks had times; the computer has read on and has another one.
+        state.progress.insert("book".into(), with(at("book", 2, 100, 50, "tablet"), &[(2, 100), (1, 5)]));
+        state.local().merge(&revisions(), snapshot(vec![with(at("book", 3, 7, 60, "pc"), &[(3, 7)])]));
+        assert_eq!(state.progress["book"].bookmarks, [(1, 5), (2, 100), (3, 7)]);
+        // An older position moves nobody, and its bookmarks are news all the same.
+        state.local().merge(&revisions(), snapshot(vec![with(at("book", 1, 1, 10, "phone"), &[(0, 9)])]));
+        assert_eq!((state.progress["book"].chapter, state.progress["book"].bookmarks.len()), (3, 4));
+        // Offsets of another text are none here.
+        let mut foreign = with(at("book", 3, 7, 70, "phone"), &[(0, 1)]);
+        foreign.text_revision = Some("other".into());
+        state.local().merge(&revisions(), snapshot(vec![foreign]));
+        assert_eq!(state.progress["book"].bookmarks.len(), 4);
     }
 
     #[test]
@@ -367,6 +466,44 @@ mod tests {
     }
 
     #[test]
+    fn hours_travel_with_the_snapshot_and_come_back_by_maximum() {
+        let mut state = State::default();
+        history::add(&mut state.history, "book", "tablet", 2026122220, 90.25, 300);
+        let sent = state.local().snapshot();
+        let json = serde_json::to_value(&sent).unwrap();
+        assert_eq!(json["version"], 1);
+        assert_eq!(json["history"]["book"]["tablet"]["2026122220"], serde_json::json!([90.3, 300]));
+
+        // Our own hours from the cloud, one behind and one lost here, and the
+        // hours of another device, in any order and repeated.
+        let text = r#"{"version":1,"progress":[],"history":{"book":{
+            "tablet":{"2026122220":[60,350],"2026122119":[10,20]},
+            "pc":{"2026122220":[5,6],"2026139999":[1,1],"soon":[1,1],"99999999999":[1,1]}}}}"#;
+        let remote = decode_snapshot(text.as_bytes()).unwrap();
+        // Keys that are no hours are left out, the rest of the file is used.
+        assert_eq!(remote.history["book"]["pc"].len(), 1);
+        for _ in 0..2 {
+            state.local().merge(&revisions(), remote.clone());
+        }
+        use history::Slot;
+        assert_eq!(
+            state.history["book"]["tablet"],
+            BTreeMap::from([(2026122119, Slot(10., 20)), (2026122220, Slot(90.3, 350))])
+        );
+        assert_eq!(state.history["book"]["pc"], BTreeMap::from([(2026122220, Slot(5., 6))]));
+        // A snapshot of an older app has no history and takes nothing away.
+        let before = state.history.clone();
+        state.local().merge(&revisions(), snapshot(vec![]));
+        assert_eq!(state.history, before);
+
+        assert!(decode_snapshot(text.replace("[5,6]", "[-5,6]").as_bytes()).is_err());
+        let mut broken = remote;
+        history::merge(&mut broken.history, state.history);
+        broken.history.get_mut("book").unwrap().get_mut("pc").unwrap().insert(2026122221, Slot(f64::NAN, 1));
+        assert!(checked_snapshot(broken).is_err());
+    }
+
+    #[test]
     fn snapshot_format_is_the_documented_one() {
         let text = r#"{"version":1,"progress":[{"book_id":"sha256-of-source-bytes","title":"Book","chapter":0,"offset":123,"percent":0.2,"updated_at":1795590000,"device":"desktop-id","bookmarks":[[0,123]],"moon_raw":null}]}"#;
         let snap = decode_snapshot(text.as_bytes()).unwrap();
@@ -375,6 +512,7 @@ mod tests {
         let again: serde_json::Value = serde_json::to_value(&snap).unwrap();
         assert_eq!(again["progress"][0]["offset"], 123);
         assert!(again.get("statistics").is_none());
+        assert!(again.get("history").is_none());
         assert!(decode_snapshot(br#"{"version":2,"progress":[]}"#).is_err());
         assert!(decode_snapshot(text.replace("0.2", "1.5").as_bytes()).is_err());
     }

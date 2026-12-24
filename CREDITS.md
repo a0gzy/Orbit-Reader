@@ -15,5 +15,14 @@ roxmltree, html2text, rfd, image, webbrowser, keyring, UniFFI.
 
 Android app: Kotlin, Jetpack Compose, AndroidX, kotlinx.coroutines, JNA.
 
-Each library is used under its own open-source license. Reading fonts on Windows
-are taken from the fonts installed in the system; no fonts are bundled.
+Each library is used under its own open-source license.
+
+## Fonts
+
+The Android app carries **Spectral** (Production Type) and **Sofia Sans** with
+**Sofia Sans Extra Condensed** shapes in its narrow cut (Lettersoup), both under
+the SIL Open Font License 1.1. The text of the license is in the app (settings,
+"О программе") and in `android/app/src/main/res/raw/ofl.txt`.
+
+Reading fonts on Windows are taken from the fonts installed in the system; none
+are bundled there.

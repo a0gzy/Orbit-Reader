@@ -12,6 +12,8 @@ import dev.orbit.reader.core.CloudConfig
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.core.PlaceLeft
 import dev.orbit.reader.core.SyncReport
+import dev.orbit.reader.core.dropboxOffline
+import dev.orbit.reader.core.dropboxSignedOut
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +26,7 @@ import kotlinx.coroutines.withContext
 import java.security.KeyStore
 import java.text.DateFormat
 import java.util.Date
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -37,9 +40,12 @@ import javax.crypto.spec.GCMParameterSpec
 private class TokenVault(context: Context) {
     private val prefs = context.getSharedPreferences("cloud_secret", Context.MODE_PRIVATE)
 
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+    /** `getKey` and not `getEntry`: the latter hides every trouble behind a null. */
+    private fun existing(): SecretKey? =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(ALIAS, null) as? SecretKey
+
+    /** For a new sign-in, in place of the old key: that may be lost, or there and no longer working. */
+    private fun freshKey(): SecretKey {
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -50,14 +56,25 @@ private class TokenVault(context: Context) {
         return generator.generateKey()
     }
 
+    /** A sign-in is kept here, whether or not this device can read it. */
+    val holds: Boolean get() = prefs.contains(TOKEN)
+
+    /**
+     * Null when there is nothing this device can ever read. Throws while the Keystore
+     * does not answer: that passes, and must not look like a sign-out.
+     */
     fun read(): String? {
         val stored = prefs.getString(TOKEN, null) ?: return null
+        // Never a new key here: it would take the place of the one the token is sealed with.
+        val key = existing() ?: return null
         return try {
             val raw = Base64.decode(stored, Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, raw, 0, 12))
             String(cipher.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (_: AEADBadTagException) {
+            null
+        } catch (_: IllegalArgumentException) {
             null
         }
     }
@@ -68,7 +85,7 @@ private class TokenVault(context: Context) {
             return
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
+        cipher.init(Cipher.ENCRYPT_MODE, freshKey())
         val sealed = cipher.iv + cipher.doFinal(token.toByteArray(Charsets.UTF_8))
         prefs.edit().putString(TOKEN, Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
     }
@@ -109,18 +126,47 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
         moonSync = on
         prefs.edit().putBoolean(MOON, on).apply()
     }
-    var signedIn by mutableStateOf(vault.read() != null)
+    var signedIn by mutableStateOf(readable())
         private set
+
+    /** Whether there is a sign-in to use; also while the Keystore does not answer. */
+    private fun readable() = runCatching { vault.read() }.fold({ it != null }, { true })
+
+    /** Dropbox no longer accepts the sign-in of this device: only a new one helps. */
+    var refused by mutableStateOf(false)
+        private set
+    private val refusal by lazy { dropboxSignedOut() }
+    private val silence by lazy { dropboxOffline() }
 
     /** A round is going on now. */
     var syncing by mutableStateOf(false)
         private set
     /** "Синхронизировано в 12:40" or the problem of the last round. */
-    var status by mutableStateOf(prefs.getString(STATUS, null))
+    var status by mutableStateOf(prefs.getString(STATUS, null)?.let { it + dayOf(prefs.getLong(STATUS_AT, 0)) })
         private set
+
+    /** ", 21.12.2026" when that was not today: the status itself tells only the time. */
+    private fun dayOf(moment: Long): String {
+        val day = DateFormat.getDateInstance(DateFormat.SHORT)
+        val then = day.format(Date(moment))
+        return if (moment == 0L || then == day.format(Date())) "" else ", $then"
+    }
     /** Messages of recent rounds, newest first. */
     var log by mutableStateOf<List<String>>(emptyList())
         private set
+
+    init {
+        if (!signedIn && vault.holds) note("Сохранённый вход в Dropbox на этом устройстве не читается, войдите заново")
+    }
+
+    /** For the statistics: whether what was read on the other devices is in them; null without Dropbox. */
+    val exchange: String?
+        get() = when {
+            !signedIn -> null
+            syncing -> "Сверяемся с другими устройствами…"
+            trouble.isNotEmpty() -> "$status. Чтение с других устройств может быть неполным."
+            else -> status
+        }
     /** Bumped after each round that changed positions, with the books moved. */
     var moved by mutableStateOf<Pair<Int, List<String>>>(0 to emptyList())
         private set
@@ -159,7 +205,12 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
 
     fun config(): CloudConfig = CloudConfig(appKey, root, testServer.ifBlank { null }, moonSync)
 
-    fun token(): String = vault.read().orEmpty()
+    /** Asked for by every request; the message is for the journal. */
+    fun token(): String = try {
+        vault.read().orEmpty()
+    } catch (error: Exception) {
+        throw IllegalStateException("$LOCKED: ${error.message ?: error}", error)
+    }
 
     fun configure(appKey: String, root: String, testServer: String) {
         this.appKey = appKey.trim()
@@ -180,21 +231,37 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
     fun signedIn(token: String) {
         vault.write(token)
         signedIn = true
+        refused = false
+        failed = false
         note("Dropbox подключён")
     }
 
     fun signOut() {
         vault.write(null)
         signedIn = false
+        refused = false
+        failed = false
         note("Dropbox отключён на этом устройстве")
     }
 
-    fun changedShelf() {
-        shelfVersion++
+    private fun note(line: String) {
+        val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+        // Two rounds within one minute have the same thing to say.
+        if (log.firstOrNull() == "$time · $line") return
+        log = (listOf("$time · $line") + log).take(40)
     }
 
-    private fun note(line: String) {
-        log = (listOf(line) + log).take(40)
+    /** The last round did not work as it should, whoever has asked for it. */
+    var failed by mutableStateOf(false)
+        private set
+
+    /** What the journal has told about the last round; empty after a good one. */
+    private var trouble = emptyList<String>()
+
+    /** A day without a network is a line or two in the journal, not two lines for every page turn. */
+    private fun noteTrouble(lines: List<String>) {
+        lines.filter { it !in trouble }.forEach(::note)
+        trouble = lines
     }
 
     /**
@@ -202,6 +269,8 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
      * book open in the reader; its position is offered to Moon+ Reader.
      */
     fun syncNow(current: String? = null, quiet: Boolean = false, leaving: Boolean = false) {
+        // One bad moment of the Keystore at the start must not last as long as the app.
+        if (!signedIn && vault.holds) signedIn = readable()
         if (!signedIn) return
         pending?.cancel()
         pending = null
@@ -222,6 +291,8 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
                 syncing = true
                 val report: Result<SyncReport> = try {
                     withContext(Dispatchers.IO) {
+                        // What was read last is written before it is sent.
+                        Saver.flush()
                         runCatching { shelf.sync(config(), token(), current) }
                     }
                 } finally {
@@ -229,15 +300,32 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
                 }
                 syncing = false
                 val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+                failed = report.getOrNull()?.complete != true
                 report.onSuccess { round ->
-                    round.log.forEach(::note)
-                    status = if (round.complete) "Синхронизировано в $time" else "Отправлено не всё ($time), повторим позже"
+                    val before = trouble
+                    if (round.complete) {
+                        round.log.forEach(::note)
+                        trouble = emptyList()
+                    } else {
+                        noteTrouble(round.log)
+                    }
+                    refused = round.log.any { refusal in it }
+                    status = when {
+                        round.complete -> "Синхронизировано в $time"
+                        refused -> SIGN_IN_AGAIN
+                        round.log.any { silence in it } -> "Нет связи с Dropbox ($time)"
+                        else -> "Отправлено не всё ($time), повторим позже"
+                    }
                     if (current != null) {
-                        val text = if (round.complete) "Позиция синхронизирована с Dropbox · $time"
-                        else "Позиция сохранена на устройстве; Dropbox — позже"
+                        val text = when {
+                            round.complete -> "Позиция синхронизирована с Dropbox · $time"
+                            refused -> SAVED_HERE
+                            else -> "Позиция сохранена на устройстве; Dropbox — позже"
+                        }
                         notice = ((notice?.first ?: 0) + 1) to text
                         if (away) {
-                            note(if (round.complete) "Позиция отправлена при сворачивании в $time" else "При сворачивании в $time отправлено не всё")
+                            if (round.complete) note("Позиция отправлена при сворачивании")
+                            else if (before.isEmpty()) note("При сворачивании отправлено не всё")
                             // Shown over whatever is on the screen, as Moon+ does.
                             android.widget.Toast.makeText(app, "Orbit: $text", android.widget.Toast.LENGTH_SHORT).show()
                         }
@@ -249,14 +337,24 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
                     shelfVersion++
                 }.onFailure { error ->
                     val message = error.message ?: error.toString()
-                    status = "Нет связи с Dropbox ($time)"
-                    if (!quiet) note(message)
+                    refused = refusal in message
+                    status = when {
+                        refused -> SIGN_IN_AGAIN
+                        message.startsWith(LOCKED) -> "$LOCKED ($time)"
+                        else -> "Нет связи с Dropbox ($time)"
+                    }
+                    val before = trouble
+                    if (!quiet || refused) noteTrouble(listOf(message))
                     if (current != null) {
-                        notice = ((notice?.first ?: 0) + 1) to "Позиция сохранена на устройстве; Dropbox недоступен"
-                        if (away) note("Не удалось отправить позицию при сворачивании ($time): $message")
+                        notice = ((notice?.first ?: 0) + 1) to
+                            if (refused) SAVED_HERE else "Позиция сохранена на устройстве; Dropbox недоступен"
+                        if (away && before.isEmpty()) {
+                            note("Не удалось отправить позицию при сворачивании: $message")
+                            trouble = trouble + message
+                        }
                     }
                 }
-                prefs.edit().putString(STATUS, status).apply()
+                prefs.edit().putString(STATUS, status).putLong(STATUS_AT, System.currentTimeMillis()).apply()
             }
         }
     }
@@ -316,12 +414,16 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
     }
 
     companion object {
+        private const val SIGN_IN_AGAIN = "Войдите в Dropbox заново"
+        private const val SAVED_HERE = "Позиция сохранена на устройстве; войдите в Dropbox заново"
+        private const val LOCKED = "Android сейчас не отдаёт сохранённый вход в Dropbox"
         private const val APP_KEY = "app_key"
         private const val ROOT = "root"
         private const val TEST = "test_server"
         private const val AUTO = "auto"
         private const val MOON = "moon"
         private const val STATUS = "status"
+        private const val STATUS_AT = "status_at"
         private const val LEFT = "places_left"
     }
 }

@@ -1,0 +1,154 @@
+package dev.orbit.reader.settings
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import dev.orbit.reader.core.BookCard
+import dev.orbit.reader.data.Settings
+import dev.orbit.reader.data.ThemeMode
+import dev.orbit.reader.library.Bow
+import dev.orbit.reader.look.LocalLook
+import dev.orbit.reader.look.LocalTints
+import dev.orbit.reader.look.Out
+import dev.orbit.reader.look.Signs
+import dev.orbit.reader.look.ThemeTiles
+import dev.orbit.reader.look.between
+import dev.orbit.reader.look.drawSmallCover
+import dev.orbit.reader.look.turning
+import dev.orbit.reader.stats.rememberCover
+
+/**
+ * How the program looks: its light, day or night, the ground, and the mode for e-ink. `others`: more books wait below to give their light;
+ * `shelf`: also how the books stand in the library.
+ */
+@Composable
+internal fun LookPart(settings: Settings, opened: Opened, others: Boolean = false, shelf: Boolean = true) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val roomy = maxWidth >= 560.dp
+        val tall = if (roomy) 1.44f else if (maxWidth >= 420.dp) 1.5f else 1.2f
+        Column {
+            // On e-ink there are no lights to choose from.
+            Opening(!settings.eink) {
+                Column(Modifier.padding(bottom = 24.dp)) {
+                    ThemeTiles(settings.look, LocalLook.current.goal.dark, tileBook(settings, opened), if (roomy) 6 else 3, tall = tall) { settings.light = it }
+                    // What nobody could guess: where these colours come from.
+                    if (opened.known) Hint(lightTold(settings.light, opened.lit(settings.skyBook)?.title, others && opened.books.size > 1), Modifier.padding(top = 14.dp))
+                }
+            }
+            Beside(
+                roomy,
+                {
+                    Pick(listOf(ThemeMode.Dark, ThemeMode.Light, ThemeMode.System).map { it to modeTold(it) }, settings.theme, sign = {
+                        when (it) { ThemeMode.Dark -> Signs.MOON; ThemeMode.Light -> Signs.SUN; else -> null }
+                    }) { settings.theme = it }
+                },
+                if (shelf) ({
+                    Named("Полка") {
+                        Pick(listOf(false to "Корешки", true to "Обложки"), settings.shelfGrid, sign = { if (it) Signs.GRID else Signs.SHELF }) { settings.shelfGrid = it }
+                    }
+                }) else null,
+                // By day there is no black ground: the switch waits in its place.
+                if (!settings.eink) ({
+                    Toggle("Чёрный фон", settings.blackGround, hint = "Для экранов, где чёрный не светится", enabled = settings.theme != ThemeMode.Light) { settings.blackGround = it }
+                }) else null,
+                { Toggle("E-ink", settings.eink, hint = "Чёрное и белое, без движения") { settings.eink = it } },
+                air = 14.dp,
+            )
+        }
+    }
+}
+
+// ---- The books that wait behind the horizon. A press on one of them, and it gives its light to the whole program.
+
+private const val WIDE = 44f
+private const val HIGH = WIDE * 1.5f
+private const val APART = 14f
+
+/** So deep a cover stands behind the edge of the ground, and so much higher is the one that has the light. */
+private const val SUNK = 11f
+private const val LIFTED = 13f
+
+/** What they need over the horizon: the covers, and over them the lamp of the one that shines. */
+internal const val WAITING = HIGH - SUNK + LIFTED + 20f
+
+/** So many of them, and always the one whose light is on: its place in the row stays when another one is pressed. */
+internal fun <T> waiting(all: List<T>, lit: T?, most: Int): List<T> = when {
+    all.size <= most -> all
+    lit == null || all.indexOf(lit) < most -> all.take(most)
+    else -> all.take(most - 1) + lit
+}
+
+/**
+ * The books on the horizon. The foot of this place is the lowest point of the edge of the ground (`bow`), the first book stands at `from` there and
+ * `side` from the left here. `shines`: the light comes from a book, otherwise they have all gone down.
+ */
+@Composable
+internal fun Waiting(books: List<BookCard>, lit: String?, bow: Bow, from: Dp, side: Dp, wide: Dp, shines: Boolean, lift: (String) -> Unit) {
+    val most = ((wide.value + APART) / (WIDE + APART)).toInt().coerceIn(1, 11)
+    val shown = remember(books, lit, most) { waiting(books, books.firstOrNull { it.id == lit }, most) }
+    Box(Modifier.fillMaxWidth().padding(start = side).height((WAITING + bow.rise).dp)) {
+        // A single book has nobody to change places with.
+        if (shown.size > 1) shown.forEachIndexed { at, book ->
+            key(book.id) {
+                val x = at * (WIDE + APART)
+                WaitingBook(book, book.id == lit, at, x, WAITING + bow.rise - (bow.low - bow.y(from.value + x + WIDE / 2)) + SUNK - HIGH, shines) { lift(book.id) }
+            }
+        }
+    }
+}
+
+/** `top` is where its cover begins while it waits. */
+@Composable
+private fun WaitingBook(book: BookCard, lit: Boolean, at: Int, x: Float, top: Float, shines: Boolean, lift: () -> Unit) {
+    val look = LocalLook.current
+    val own = LocalTints.current.of(book.id).night
+    val cover = rememberCover(book.coverPath, WIDE.dp)
+    val there = remember { Animatable(if (look.still) 1f else 0f) }
+    LaunchedEffect(shines) { (if (shines) 1f else 0f).let { if (look.still) there.snapTo(it) else there.animateTo(it, tween(520, at * 40, Out)) } }
+    val up = remember { Animatable(if (lit) 1f else 0f) }
+    LaunchedEffect(lit) { (if (lit) 1f else 0f).let { if (look.still) up.snapTo(it) else up.animateTo(it, turning()) } }
+    Spacer(
+        Modifier
+            .offset { IntOffset((x - APART / 2).dp.roundToPx(), (top - LIFTED * up.value + (1f - there.value) * (HIGH + 40f)).dp.roundToPx()) }
+            .size((WIDE + APART).dp, HIGH.dp)
+            .clickable(remember { MutableInteractionSource() }, null, enabled = shines, role = Role.RadioButton, onClickLabel = "Взять его свет", onClick = lift)
+            .semantics { contentDescription = "Свет книги «${book.title}»"; selected = lit }
+            .drawBehind {
+                val c = look.now
+                val from = Offset((APART / 2).dp.toPx(), 0f)
+                drawSmallCover(from, WIDE.dp.toPx(), c, own, cover.picture, 1.dp.toPx())
+                // Those that wait stand in the half-dark.
+                if (c.dark) drawRect(c.room.copy(alpha = 0.34f * (1f - up.value)), from, Size(WIDE.dp.toPx(), HIGH.dp.toPx()))
+                if (up.value > 0f) {
+                    val lamp = Offset(size.width / 2, -between(2f, 11f, up.value).dp.toPx())
+                    drawCircle(c.lamp.copy(alpha = 0.2f * up.value), 7.dp.toPx(), lamp)
+                    drawCircle(c.lamp.copy(alpha = up.value), 3.2.dp.toPx(), lamp)
+                }
+            }
+    )
+}

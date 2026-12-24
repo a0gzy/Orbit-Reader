@@ -1,5 +1,6 @@
-# Builds the Android APK and the Windows app and publishes them as a GitHub
-# release. Runs for a version tag (v0.3.0) or by hand for any tag.
+# Builds the Android APK and publishes it as a GitHub release. Runs for a
+# version tag (v0.6.0) or by hand for any tag. The Windows app is not part of
+# it for now: its new program comes with the next version.
 name: Release
 
 on:
@@ -106,44 +107,8 @@ jobs:
           name: android
           path: out/*
 
-  windows:
-    needs: version
-    runs-on: windows-latest
-    env:
-      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ env.TAG }}
-      - name: Use the default Rust toolchain
-        shell: bash
-        run: |
-          rm -f .cargo/config.toml rust-toolchain.toml
-          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
-      - name: Build
-        run: cargo build --release --locked -p orbit-reader
-      - name: Package
-        shell: bash
-        run: |
-          mkdir -p out "pack/Orbit Reader"
-          cp target/release/orbit-reader.exe "out/OrbitReader-${{ needs.version.outputs.version }}.exe"
-          cp target/release/orbit-reader.exe "pack/Orbit Reader/Orbit Reader.exe"
-          cp dist/README.txt "pack/Orbit Reader/README.txt"
-          cd pack && 7z a "../out/OrbitReader-${{ needs.version.outputs.version }}-windows.zip" "Orbit Reader" > /dev/null
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: out/*
-
   release:
-    needs: [version, android, windows]
+    needs: [version, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

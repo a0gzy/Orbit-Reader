@@ -2,98 +2,69 @@ package dev.orbit.reader.reader
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import dev.orbit.reader.data.ToolButton
-import dev.orbit.reader.settings.OptionsTab
-import dev.orbit.reader.settings.ReaderOptionsTabs
-import dev.orbit.reader.settings.ToolbarEditor
-import dev.orbit.reader.settings.NamesDialog
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalContext
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.currentCompositionLocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -106,43 +77,90 @@ import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.ReaderTheme
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.TapAction
-import dev.orbit.reader.data.TurnStyle
 import dev.orbit.reader.data.ThemeMode
-import dev.orbit.reader.ui.BackArrow
-import dev.orbit.reader.ui.BookmarkGlyph
-import dev.orbit.reader.ui.ChevronGlyph
-import dev.orbit.reader.ui.DayNightGlyph
-import dev.orbit.reader.ui.ListGlyph
-import dev.orbit.reader.ui.PictureGlyph
-import dev.orbit.reader.ui.SearchGlyph
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import java.util.Locale
+import dev.orbit.reader.data.ToolButton
+import dev.orbit.reader.data.TurnStyle
+import dev.orbit.reader.library.Spot
+import dev.orbit.reader.look.Above
+import dev.orbit.reader.look.Drawer
+import dev.orbit.reader.look.LampButton
+import dev.orbit.reader.look.Line
+import dev.orbit.reader.look.LocalLayers
+import dev.orbit.reader.look.LocalLook
+import dev.orbit.reader.look.Question
+import dev.orbit.reader.look.Sign
+import dev.orbit.reader.look.Signs
+import dev.orbit.reader.look.Words
+import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.settings.NamesDialog
+import dev.orbit.reader.settings.OptionsTab
+import dev.orbit.reader.settings.ReaderOptionsTabs
+import dev.orbit.reader.settings.ToolbarEditor
+import dev.orbit.reader.settings.parseReplacements
+import dev.orbit.reader.stats.BookStatsScreen
+import dev.orbit.reader.stats.bookName
+import dev.orbit.reader.ui.screenLockText
+import dev.orbit.reader.ui.toggleScreenLock
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/** A page turn asked for by a tap, a key or the end of a swipe. */
-private class Turn(val direction: Int)
+/**
+ * A page turn asked for by a tap or a key, or by automatic reading. The latter
+ * is about the screen it was reading, `from`: when another turn was quicker,
+ * the page now on the screen has not been read yet.
+ */
+private class Turn(val direction: Int, val from: Screen? = null)
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** A menu beside a button that was pressed. */
+private class Asked(val at: Rect, val lines: List<Line>)
+
 @Composable
 fun ReaderScreen(
     library: OrbitLibrary,
     settings: Settings,
     cloud: Cloud,
     bookId: String,
+    /** The place to open instead of the saved one: a chapter chosen on the map of the book, a place on its orbit. */
+    chosen: Spot? = null,
     onClose: () -> Unit,
 ) {
+    val page = pageLook(settings)
+    // What belongs to the whole program, its settings and the statistics, keeps its light whatever colours the page has.
+    val program = currentCompositionLocalContext
+    InLightOfPage(page, own = settings.readerTheme != ReaderTheme.App && !settings.eink, black = settings.blackGround, eink = settings.eink) {
+        OpenBook(library, settings, cloud, bookId, page, program, chosen, onClose)
+    }
+}
+
+/** The open book with everything that comes over its page, in the light of that page. */
+@Composable
+private fun OpenBook(
+    library: OrbitLibrary, settings: Settings, cloud: Cloud, bookId: String, look: PageLook, program: CompositionLocalContext, chosen: Spot?, onClose: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
-    val controller = remember(bookId) { ReaderController(library, bookId, scope) }
+    val controller = remember(bookId) { ReaderController(library, bookId, scope, chosen) }
     var menu by remember { mutableStateOf(false) }
-    // The settings sheet, open at one of its tabs; null when closed.
+    val strip = rememberStripState(bookId)
+    val still = LocalLook.current.still
+    SideEffect { strip.still = still }
+    // A menu beside one of its buttons; null when closed.
+    var asked by remember { mutableStateOf<Asked?>(null) }
+    // Counts the jumps: with each one the way back is offered for a whole minute again.
+    var leaps by remember { mutableIntStateOf(0) }
+    // The drawer with the settings, open at one of its tabs; null when closed.
     var sheet by remember { mutableStateOf<OptionsTab?>(null) }
     var editingButtons by remember { mutableStateOf(false) }
     var editingNames by remember { mutableStateOf(false) }
-    var locked by remember { mutableStateOf(false) }
-    // The side panel with chapters, bookmarks and pictures; null when closed.
+    // The drawer with chapters, bookmarks, pictures and the search; null when closed.
     var panel by remember { mutableStateOf<PanelTab?>(null) }
+    // The statistics of this book over the text.
+    var counting by remember { mutableStateOf(false) }
     // A picture shown on the whole screen, by its index in the book.
     var viewing by remember { mutableStateOf<Int?>(null) }
     // Words selected by a long press, and a picture asked for by one.
@@ -156,18 +174,23 @@ fun ReaderScreen(
         val index = images.indexOfFirst { it.path == path }
         if (index >= 0) viewing = index
     }
-    LaunchedEffect(controller.current) { if (!selecting) selection = null }
+    // A new page takes the selection away. Scrolling keeps it: it moves with the text.
+    LaunchedEffect(if (settings.scrollMode) controller.current?.chapter else controller.current) {
+        if (!selecting) selection = null
+    }
     // Automatic page turns: on or off, paused by a tap on the circle, and how far.
     var auto by remember { mutableStateOf(false) }
     var autoPaused by remember { mutableStateOf(false) }
-    val autoProgress = remember { Animatable(0f) }
-    var autoMillis by remember { mutableFloatStateOf(0f) }
-    val covered = menu || sheet != null || editingButtons || editingNames || panel != null || viewing != null
+    val autoState = remember { AutoState() }
+    // Questions, too, about a newer place or a newer version: the volume keys would turn the page behind them.
+    val layers = LocalLayers.current
+    val covered = menu || sheet != null || editingButtons || editingNames || panel != null || viewing != null || counting || layers.open
     val turns = remember { Channel<Turn>(Channel.UNLIMITED) }
     val scrollCommands = remember { Channel<Int>(Channel.UNLIMITED) }
-    var scrollProgress by remember { mutableFloatStateOf(0f) }
     val slide = remember { Animatable(0f) }
     var busy by remember { mutableStateOf(false) }
+    // A finger moves the page now: automatic turns wait for it.
+    var dragging by remember { mutableStateOf(false) }
     var screenWidth by remember { mutableFloatStateOf(1f) }
     // Height of the finger during a swipe: it tilts the page curl.
     var touchY by remember { mutableFloatStateOf(Float.NaN) }
@@ -175,16 +198,36 @@ fun ReaderScreen(
         if (settings.effectiveTurn == TurnStyle.None) 0
         else (base * (if (settings.effectiveTurn == TurnStyle.Curl) 1.7f else 1f) / settings.turnSpeed).toInt()
 
+    // Page turns run one at a time and to their end, whoever asked for them: a
+    // turn cut short would leave the reader deaf to swipes.
+    val moving = remember { Mutex() }
+    suspend fun move(direction: Int, millis: Int, width: Float, from: Screen? = null) = moving.withLock {
+        if (from != null && controller.current !== from) return@withLock
+        busy = true
+        try {
+            untilTaken { slide.animateTo(-direction * width, tween(duration(millis), easing = FastOutSlowInEasing)) }
+            controller.turn(direction)
+            untilTaken { slide.snapTo(0f) }
+        } finally {
+            busy = false
+        }
+    }
+    // The last page counts too: its time is written before the book closes.
+    val leave = {
+        controller.pause()
+        onClose()
+    }
+
     val view = LocalView.current
     val activity = view.context as? Activity
     // Full screen while reading; the system bars come back with the menu.
-    DisposableEffect(menu, panel, activity) {
+    DisposableEffect(menu, panel, counting, activity) {
         val window = activity?.window
         if (window != null) {
             val bars = WindowCompat.getInsetsController(window, view)
             bars.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (menu || panel != null) bars.show(WindowInsetsCompat.Type.systemBars())
+            if (menu || panel != null || counting) bars.show(WindowInsetsCompat.Type.systemBars())
             else bars.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {}
@@ -219,13 +262,18 @@ fun ReaderScreen(
     LaunchedEffect(bookId) { cloud.syncAuto(bookId) }
     // Only rounds after the book opened: an earlier one is handled below.
     val movesAtOpen = remember(bookId) { cloud.moved.first }
+    val heed = { if (settings.askPosition) controller.offerSaved() else controller.followSaved() }
+    // A page turned here may find the newer place before the round that brought it is over.
+    SideEffect { controller.news = heed }
     LaunchedEffect(cloud.moved) {
         if (cloud.moved.first > movesAtOpen && bookId in cloud.moved.second) {
             // The place left is here on the screen; nothing to ask on the next opening.
             cloud.takeLeft(bookId)
-            if (settings.askPosition) controller.offerSaved() else controller.followSaved()
+            heed()
         }
     }
+    // Bookmarks set or taken away on the other devices, without a move of the place.
+    LaunchedEffect(cloud.shelfVersion) { if (controller.current != null) controller.refreshBookmarks() }
     // Moved while the book was closed: asked once it is on the screen.
     val opened = controller.current != null
     LaunchedEffect(opened) {
@@ -235,21 +283,56 @@ fun ReaderScreen(
     // position when the app leaves the screen (home, screen off) and is asked
     // for news when it comes back.
     var resumes by remember { mutableIntStateOf(0) }
+    // Automatic turns wait while the app is away, or a page would turn at the return.
+    var away by remember { mutableStateOf(false) }
+    // The book opens, or the reader is back in the app: another device may have read on
+    // meanwhile. Until that is known the text does not move by itself, and pages turned
+    // by hand give way to what was read elsewhere.
+    var asking by remember { mutableStateOf(false) }
+    // Every question has its own number: a wait that ends while the app is away would
+    // otherwise leave the next one without anybody to end it.
+    var questions by remember { mutableIntStateOf(0) }
+    val ask = {
+        asking = true
+        controller.asks(true)
+    }
+    LaunchedEffect(questions) {
+        if (questions == 0) return@LaunchedEffect
+        ask()
+        kotlinx.coroutines.withTimeoutOrNull(10_000) {
+            kotlinx.coroutines.withTimeoutOrNull(1_500) { snapshotFlow { cloud.syncing }.first { it } }
+            snapshotFlow { cloud.syncing }.first { !it }
+        }
+        asking = false
+        controller.asks(false, here = !away && !counting)
+    }
+    // Time under the menu, a drawer, a picture or the statistics is no reading: the clock stands until the page is free again. The words of the
+    // page are not lost, the time before counts for them.
+    val hidden by rememberUpdatedState(covered)
+    LaunchedEffect(controller, covered) { if (covered) controller.pause() else if (!away) controller.resume() }
     LifecycleResumeEffect(controller) {
-        controller.resume()
+        if (!hidden) controller.resume()
+        away = false
+        if (cloud.signedIn && cloud.autoSync) {
+            questions++
+            ask()
+        }
         if (resumes++ > 0) cloud.syncAuto(bookId)
         onPauseOrDispose {
+            away = true
             controller.pause()
             cloud.syncAuto(bookId, leaving = true)
         }
     }
 
+    // Drawers, questions and menus lie above the page and hear the way back before it.
     BackHandler {
         when {
             sheet != null -> sheet = null
             panel != null -> panel = null
             menu -> menu = false
-            else -> onClose()
+            selection != null -> selection = null
+            else -> leave()
         }
     }
 
@@ -260,33 +343,29 @@ fun ReaderScreen(
                 scrollCommands.trySend(turn.direction)
                 continue
             }
-            busy = true
             val target = if (turn.direction > 0) controller.next else controller.previous
             if (target == null) {
                 // The end of the book, or the next chapter is still being prepared.
-                slide.animateTo(-turn.direction * screenWidth * 0.05f, tween(90))
-                slide.animateTo(0f, tween(160))
+                untilTaken {
+                    slide.animateTo(-turn.direction * screenWidth * 0.05f, tween(90))
+                    slide.animateTo(0f, tween(160))
+                }
             } else {
                 touchY = Float.NaN
-                slide.animateTo(
-                    -turn.direction * screenWidth,
-                    tween(duration(220), easing = FastOutSlowInEasing)
-                )
-                controller.turn(turn.direction)
-                slide.snapTo(0f)
+                move(turn.direction, 220, screenWidth, turn.from)
             }
-            busy = false
         }
     }
 
-    val look = pageLook(settings)
     val paper = look.paper
     val ink = look.ink
     val muted = look.muted
     // The page colour with its surface (cloth, paper), shared by the turn and the background.
     val fill = remember(look.texture, paper) { Textures.paint(look.texture, paper.toArgb()) }
     val turner = remember(fill) { PageTurn(fill) }
-    val accent = MaterialTheme.colorScheme.primary
+    val light = LocalLook.current.goal
+    val ground = remember(fill, light) { groundOf(fill, settings.readerTheme != ReaderTheme.App, light) }
+    val accent = light.lamp
     val highlight = remember(accent) {
         android.graphics.Paint().apply { color = accent.copy(alpha = 0.32f).toArgb() }
     }
@@ -311,7 +390,7 @@ fun ReaderScreen(
             .fillMaxSize()
             .drawBehind { drawIntoCanvas { it.nativeCanvas.drawRect(0f, 0f, size.width, size.height, fill) } }
             .brightnessEdge(
-                enabled = { !menu && panel == null && viewing == null && selection == null && !selecting },
+                enabled = { !menu && panel == null && viewing == null && !counting && selection == null && !selecting },
                 current = { if (settings.brightnessOwn) settings.brightness else systemBrightness(activity) },
                 change = {
                     settings.brightnessOwn = true
@@ -342,7 +421,7 @@ fun ReaderScreen(
         if (pageWidth > 0 && pageHeight > 0) {
             val style = PageStyle(
                 pageWidth, pageHeight, textSize, settings.lineSpacing, settings.justify, density.density,
-                dev.orbit.reader.settings.parseReplacements(settings.replacements),
+                parseReplacements(settings.replacements),
                 settings.font, settings.paragraphSpacing, settings.indent,
             )
             LaunchedEffect(style, columns) { controller.setViewport(style, columns) }
@@ -371,22 +450,23 @@ fun ReaderScreen(
                 else -> menu = true
             }
         }
-        val scrollMillis = current?.let { screen ->
-            val words = screen.chapter.words(screen.firstPage, screen.firstPage)
-            val speed = (controller.pace?.wordsPerMinute ?: 220).coerceAtLeast(60)
-            ((words * 60_000f / speed) * settings.autoTurn).coerceIn(4_000f, 900_000f)
-        } ?: 0f
+        LaunchedEffect(controller.pace) { controller.pace?.let { settings.adoptOldAutoTurn(it.wordsPerMinute) } }
+        val scrolledBy = remember { mutableFloatStateOf(0f) }
+        val autoSpeed = settings.autoSpeed(controller.pace?.wordsPerMinute ?: 220)
         if (settings.scrollMode) ScrollReader(
             controller, leftPx, topPx, pageHeight.toFloat(), inkColor, highlight, selection,
             scrollCommands,
             auto = auto,
-            autoPaused = autoPaused || covered,
-            autoMillisPerScreen = scrollMillis,
-            onAutoProgress = { scrollProgress = it; autoMillis = scrollMillis },
+            // Selected words stand still while something is done with them.
+            autoPaused = autoPaused || covered || away || asking || controller.offered != null || selection != null,
+            autoSpeed = autoSpeed,
+            autoEndSeconds = if (settings.autoEndByPace) null else settings.autoEndSeconds,
+            autoState = autoState,
             onAutoEnd = { auto = false },
             onTap = ::scrollTap,
             onPicture = { path -> controller.loadImages(); pendingPicture = path },
             onSelect = { selection = it },
+            height = scrolledBy,
         ) else
         Canvas(
             Modifier
@@ -523,20 +603,25 @@ fun ReaderScreen(
                             position += crossed.x - down.position.x
                             lastX = crossed.x
                         }
-                        while (!lifted) {
-                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            tracker.addPosition(change.uptimeMillis, change.position)
-                            lastTime = change.uptimeMillis
-                            change.consume()
-                            touchY = change.position.y
-                            val amount = change.position.x - lastX
-                            lastX = change.position.x
-                            val neighbour = if (position + amount < 0) controller.next else controller.previous
-                            // Without a page to show the finger meets resistance.
-                            position += if (neighbour == null) amount * 0.2f else amount
-                            val target = position
-                            scope.launch { slide.snapTo(target) }
-                            if (!change.pressed) break
+                        dragging = true
+                        try {
+                            while (!lifted) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                lastTime = change.uptimeMillis
+                                change.consume()
+                                touchY = change.position.y
+                                val amount = change.position.x - lastX
+                                lastX = change.position.x
+                                val neighbour = if (position + amount < 0) controller.next else controller.previous
+                                // Without a page to show the finger meets resistance.
+                                position += if (neighbour == null) amount * 0.2f else amount
+                                val target = position
+                                scope.launch { slide.snapTo(target) }
+                                if (!change.pressed) break
+                            }
+                        } finally {
+                            dragging = false
                         }
                         // Few samples (a very short flick) give no speed: the average then.
                         val elapsed = (lastTime - down.uptimeMillis).coerceAtLeast(1L)
@@ -552,14 +637,7 @@ fun ReaderScreen(
                         val neighbour = if (towards > 0) controller.next else controller.previous
                         scope.launch {
                             if ((flick || far) && abs(moved) > 2f && neighbour != null) {
-                                busy = true
-                                slide.animateTo(
-                                    -towards * size.width.toFloat(),
-                                    tween(duration(170), easing = FastOutSlowInEasing)
-                                )
-                                controller.turn(towards)
-                                slide.snapTo(0f)
-                                busy = false
+                                move(towards, 170, size.width.toFloat())
                             } else {
                                 slide.animateTo(0f, tween(150))
                             }
@@ -597,19 +675,17 @@ fun ReaderScreen(
         if (current == null) {
             val failure = controller.error
             if (failure == null) {
-                CircularProgressIndicator(Modifier.align(Alignment.Center))
+                Waiting(Modifier.align(Alignment.Center), muted, accent)
             } else {
                 Column(
-                    Modifier
-                        .align(Alignment.Center)
-                        .padding(32.dp),
+                    Modifier.align(Alignment.Center).padding(24.dp).widthIn(max = 460.dp).floating(RoundedCornerShape(24.dp)).padding(horizontal = 28.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Книга не открылась", style = MaterialTheme.typography.titleMedium)
+                    Words("Книга не открылась", titleLetters(24f)) { title }
                     Spacer(Modifier.height(8.dp))
-                    Text(failure, color = muted, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onClose) { Text("К библиотеке") }
+                    Words(failure, sayLetters(15f)) { quiet }
+                    Spacer(Modifier.height(22.dp))
+                    LampButton("К библиотеке", high = 48.dp, large = false, action = leave)
                 }
             }
         } else {
@@ -621,196 +697,173 @@ fun ReaderScreen(
                 controller.sectionTitle()
             }
             val marked = controller.marksOn(current).isNotEmpty()
-            Text(
-                header,
+            HeadLine(
+                header, muted,
                 Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = left, end = right + if (marked) 28.dp else 0.dp, top = (top - 30.dp).coerceAtLeast(2.dp)),
-                color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    .padding(start = left, end = right + if (marked) 28.dp else 0.dp, top = (top - 30.dp).coerceAtLeast(2.dp))
             )
             if (marked) {
-                BookmarkGlyph(
-                    MaterialTheme.colorScheme.primary, filled = true,
+                Sign(
+                    Signs.FLAG,
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = 12.dp)
-                        .offset(y = (-2).dp),
-                    size = 30.dp
-                )
+                        .offset(y = (-3).dp),
+                    size = 32.dp, filled = true
+                ) { lamp }
             }
 
-            // Footer as in Moon+: battery and clock, time left in the chapter
-            // with the page in it, time left in the book, percent of the book.
-            val left2 = remember(current, controller.pace) { controller.minutesLeft(current) }
-            val chapterLeft = left2?.let { minutesText(it.first) }
-            val bookLeft = left2?.let { minutesText(it.second) }
+            // The foot as in Moon+: battery and clock, time left in the chapter with the page in it, time left in the book, percent of the book.
+            // Automatic reading goes at its own speed, whatever the usual one is.
+            val at = if (auto) autoSpeed else null
+            val left2 = remember(current, controller.pace, at) { controller.minutesLeft(current, at) }
             val pageCount = current.chapter.pageCount
-            fun pageOf(column: Int): String? {
-                val page = current.left + column
-                return if (page in 0 until pageCount) "(${page + 1}/$pageCount)" else null
-            }
-            val percent = percentText(controller.fraction())
-            val pageWidthDp = with(density) { pageWidth.toDp() }
-            val footerStyle = Modifier
-                .align(Alignment.BottomStart)
-                .padding(bottom = (bottom - 30.dp).coerceAtLeast(2.dp))
-            if (columns == 2) {
-                FooterRow(footerStyle.offset(x = left).width(pageWidthDp)) {
-                    ClockPart(battery, clock, muted)
-                    Spacer(Modifier.weight(1f))
-                    FooterText(listOfNotNull(chapterLeft?.let { "$it осталось в главе" }, pageOf(0)), muted)
-                    Spacer(Modifier.weight(1.4f))
-                }
-                FooterRow(footerStyle.offset(x = left + pageWidthDp + gutter).width(pageWidthDp)) {
-                    Spacer(Modifier.weight(1.4f))
-                    FooterText(listOfNotNull(bookLeft?.let { "$it осталось в книге" }, pageOf(1)), muted)
-                    Spacer(Modifier.weight(1f))
-                    FooterText(listOf(percent), muted)
-                }
-            } else {
-                val roomy = pageWidthDp >= 560.dp
-                // A phone in portrait: clock, pages with the time left in the chapter,
-                // percent; the time left in the book would not fit.
-                val tight = pageWidthDp < 440.dp
-                FooterRow(footerStyle.offset(x = left).width(pageWidthDp)) {
-                    ClockPart(battery, clock, muted)
-                    Spacer(Modifier.weight(1f))
-                    FooterText(
-                        listOfNotNull(
-                            chapterLeft?.let {
-                                when {
-                                    roomy -> "$it осталось в главе"
-                                    tight -> "$it ·"
-                                    else -> "глава $it"
-                                }
-                            },
-                            pageOf(0)
-                        ),
-                        muted
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (bookLeft != null && !tight) {
-                        FooterText(listOf(if (roomy) "$bookLeft осталось в книге" else "книга $bookLeft"), muted)
-                        Spacer(Modifier.weight(1f))
-                    }
-                    FooterText(listOf(percent), muted)
-                }
+            fun pageOf(column: Int): Int? = (current.left + column).takeIf { it in 0 until pageCount }?.plus(1)
+            val room = (bottom - cutout.calculateBottomPadding() - 30.dp).coerceAtLeast(2.dp)
+            // The way back stands there for a while: then nothing looks out from under it.
+            val footSeen = animateFloatAsState(if (controller.before != null && !menu) 0f else 1f, if (settings.eink) snap() else tween(220), label = "foot")
+            FootLine(
+                Foot(battery, clock, left2?.first, left2?.second, pageOf(0), if (columns == 2) pageOf(1) else null, pageCount, exactPercent(controller.fraction())),
+                muted, with(density) { pageWidth.toDp() }, gutter.takeIf { columns == 2 },
+                Modifier.align(Alignment.BottomStart).padding(start = left, bottom = room + cutout.calculateBottomPadding()).graphicsLayer { alpha = footSeen.value }
+            )
+            // Under it lies the way through the book, where the margin leaves it the room.
+            val outline = controller.outline
+            if (settings.bookLine && room >= 10.dp && outline != null) {
+                val whole = outline.length.toLong().coerceAtLeast(1).toFloat()
+                val open = outline.chapters.getOrNull(current.chapter.index)
+                val from = (open?.start?.toLong() ?: 0L) / whole
+                BookLine(
+                    controller.fraction(), from, from + (open?.length?.toInt() ?: 0) / whole, paper, muted,
+                    Modifier.align(Alignment.BottomStart).padding(start = left, end = right, bottom = cutout.calculateBottomPadding() + 2.dp).fillMaxWidth().graphicsLayer { alpha = footSeen.value }
+                )
             }
         }
 
         // Automatic turns: the time of a screen is its words at the reading speed.
-        LaunchedEffect(current) { autoProgress.snapTo(0f) }
-        LaunchedEffect(auto, autoPaused, covered, current, settings.autoTurn, controller.pace) {
+        LaunchedEffect(settings.scrollMode) { if (!settings.scrollMode) controller.returnToPages() }
+        LaunchedEffect(current, settings.scrollMode) { if (!settings.scrollMode) autoState.ring = 0f }
+        val held = autoPaused || covered || dragging || away || asking || controller.offered != null ||
+            selecting || selection != null
+        LaunchedEffect(auto, held, current, autoSpeed, settings.scrollMode) {
             val screen = current
-            if (!auto || autoPaused || covered || screen == null || settings.scrollMode) return@LaunchedEffect
+            if (!auto || held || screen == null || settings.scrollMode) return@LaunchedEffect
             val words = screen.chapter.words(screen.firstPage, screen.lastPage)
-            val speed = (controller.pace?.wordsPerMinute ?: 220).coerceAtLeast(60)
+            autoState.words = words
             // Pages of pictures get a few seconds of their own.
-            val millis = ((words * 60_000f / speed) * settings.autoTurn).coerceIn(4_000f, 900_000f)
-            autoMillis = millis
-            val left = ((1f - autoProgress.value) * millis).toInt().coerceAtLeast(1)
-            autoProgress.animateTo(1f, tween(left, easing = LinearEasing))
-            if (controller.next == null) {
-                auto = false
-            } else {
-                turns.trySend(Turn(+1))
+            val millis = (words * 60_000f / autoSpeed).coerceIn(4_000f, 900_000f)
+            // Counted by the clock and not by an animation: where the system is told to
+            // remove animations they end at once, and the book would leaf itself through.
+            var last = withFrameNanos { it }
+            while (autoState.ring < 1f) {
+                val now = withFrameNanos { it }
+                autoState.ring = (autoState.ring + (now - last) / 1e6f / millis).coerceAtMost(1f)
+                last = now
             }
+            if (screen.chapter.index + 1 >= controller.chapterCount && controller.next == null) {
+                auto = false
+                return@LaunchedEffect
+            }
+            // The next chapter may still be laid out: a long one takes a moment.
+            val ready = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                snapshotFlow { controller.next }.first { it != null }
+            }
+            if (ready == null) auto = false else turns.trySend(Turn(+1, screen))
         }
         if (auto && current != null) {
             AutoCircle(
-                progress = if (settings.scrollMode) scrollProgress else autoProgress.value,
-                secondsLeft = ((1f - (if (settings.scrollMode) scrollProgress else autoProgress.value)) * autoMillis / 1000f).roundToInt(),
-                secondsPerScreen = (autoMillis / 1000f).roundToInt(),
+                state = autoState,
+                settings = settings,
+                pace = controller.pace?.wordsPerMinute ?: 220,
+                scrolling = settings.scrollMode,
+                chapterLeft = remember(current, controller.pace, autoSpeed) {
+                    controller.minutesLeft(current, autoSpeed)?.first?.let(::minutesShort)
+                },
                 paused = autoPaused,
+                asking = asking,
                 color = ink,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 4.dp),
+                modifier = Modifier.align(Alignment.CenterEnd),
                 toggle = { autoPaused = !autoPaused },
-                faster = { settings.autoTurn = settings.autoTurn / 1.15f },
-                slower = { settings.autoTurn = settings.autoTurn * 1.15f },
                 stop = { auto = false; autoPaused = false },
             )
         }
 
-        // What can be done with selected words.
-        val chosen = selection
-        if (chosen != null && !selecting) {
-            val context = androidx.compose.ui.platform.LocalContext.current
-            val words = remember(chosen) { chosen.chapter.selectedText(chosen.start, chosen.end) }
-            Surface(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 10.dp, start = 16.dp, end = 16.dp),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp
-            ) {
-                Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = {
-                        controller.addBookmarkAt(chosen.chapter.index, chosen.chapter.charsAt(chosen.start))
-                        selection = null
-                    }) { Text("В закладки") }
-                    TextButton(onClick = {
-                        val clip = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                            as android.content.ClipboardManager
-                        clip.setPrimaryClip(android.content.ClipData.newPlainText("Orbit", words))
-                        selection = null
-                    }) { Text("Копировать") }
-                    TextButton(onClick = {
-                        controller.search(words)
-                        selection = null
-                        panel = PanelTab.Search
-                    }) { Text("Найти") }
-                    TextButton(onClick = {
-                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
-                            .setType("text/plain")
-                            .putExtra(android.content.Intent.EXTRA_TEXT, words)
-                        context.startActivity(android.content.Intent.createChooser(send, null))
-                        selection = null
-                    }) { Text("Поделиться") }
-                    TextButton(onClick = { selection = null }) { Text("✕") }
-                }
-            }
+        // A few words about what a button has just done.
+        var said by remember { mutableStateOf<Pair<Int, String>?>(null) }
+        fun say(words: String) {
+            said = (said?.first ?: 0) + 1 to words
         }
 
-        // A position from another device or Moon+ was opened: the way back.
+        // What can be done with selected words.
+        Passing(selection.takeIf { !selecting }, Modifier.fillMaxSize()) { chosen ->
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val words = remember(chosen) { chosen.chapter.selectedText(chosen.start, chosen.end) }
+            val place = remember(chosen, leftPx, topPx, gutterPx) { placeOf(chosen, leftPx, topPx, gutterPx) }
+            // The bar is still seen for a moment while it goes: a second press must not do it again.
+            fun once(act: () -> Unit) = {
+                if (selection != null) {
+                    act()
+                    selection = null
+                }
+            }
+            WordBar(
+                Modifier.beside { if (chosen.page < 0) place.translate(0f, -scrolledBy.floatValue) else place },
+                mark = once { controller.addBookmarkAt(chosen.chapter.index, chosen.chapter.charsAt(chosen.start)) },
+                copy = once {
+                    val clip = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                    clip.setPrimaryClip(android.content.ClipData.newPlainText("Orbit", words))
+                    // Newer systems say it themselves.
+                    if (android.os.Build.VERSION.SDK_INT < 33) say("Скопировано")
+                },
+                find = once {
+                    controller.search(words)
+                    panel = PanelTab.Search
+                },
+                share = once {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, words)
+                    context.startActivity(android.content.Intent.createChooser(send, null))
+                },
+                close = once { },
+            )
+        }
+
+        // The book on the horizon: its chapters, and the place in it.
+        val chapters = rememberStripBook(controller.outline, controller.pace?.chapterWords)
+        LaunchedEffect(strip, chapters) {
+            val book = chapters ?: return@LaunchedEffect
+            strip.chapters = book.count
+            // What was not seen does not have to run.
+            var first = true
+            snapshotFlow { book.place(controller.chapterIndex, controller.chapterOffset) }.collect { place ->
+                strip.follow(place, atOnce = first || !strip.shown)
+                first = false
+            }
+        }
+        LaunchedEffect(strip, menu) { strip.show(menu) }
+
+        // A jump, a chosen chapter or a position from another device or Moon+: the way back. With the menu it stands on the horizon.
         val back = controller.before
         if (back != null) {
-            LaunchedEffect(back) {
+            LaunchedEffect(back, leaps) {
                 kotlinx.coroutines.delay(60_000)
                 controller.forgetBack()
             }
-            Surface(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottom + 8.dp, start = 16.dp, end = 16.dp),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.inverseSurface,
-                shadowElevation = 6.dp
-            ) {
-                Row(
-                    Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Позиция с другого устройства",
-                        Modifier.weight(1f, fill = false),
-                        color = MaterialTheme.colorScheme.inverseOnSurface,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2
-                    )
-                    TextButton(onClick = { controller.goBack() }) {
-                        Text("Вернуться", color = MaterialTheme.colorScheme.inversePrimary, maxLines = 1, softWrap = false)
-                    }
-                    TextButton(onClick = { controller.forgetBack() }) {
-                        Text("✕", color = MaterialTheme.colorScheme.inverseOnSurface)
-                    }
-                }
-            }
+        }
+        val foot = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp + cutout.calculateBottomPadding(), start = 12.dp, end = 12.dp)
+        Passing(back.takeIf { !menu && strip.bare }, foot) { left ->
+            BackPill(
+                chapters?.let { wayBackWords(it.share(it.place(left.chapter, left.offset)), controller.fraction()) } ?: "Вернуться",
+                if (left.chosen) null else "Место с другого устройства",
+                go = { controller.goBack() }, forget = { controller.forgetBack() },
+            )
         }
 
         // What the buttons of the reading menu do.
+        val configuration = androidx.compose.ui.platform.LocalConfiguration.current
         fun press(button: ToolButton) {
             when (button) {
                 ToolButton.DayNight -> {
@@ -827,111 +880,176 @@ fun ReaderScreen(
                 ToolButton.Search -> { panel = PanelTab.Search; menu = false }
                 ToolButton.Pictures -> { controller.loadImages(); panel = PanelTab.Pictures; menu = false }
                 ToolButton.Auto -> { auto = !auto; autoPaused = false; menu = false }
-                ToolButton.Look -> sheet = OptionsTab.Text
-                ToolButton.Themes -> sheet = OptionsTab.Theme
-                ToolButton.Control -> sheet = OptionsTab.Control
+                // The page is the living picture of its settings: nothing else stands on it meanwhile.
+                ToolButton.Look -> { sheet = OptionsTab.Text; menu = false }
+                ToolButton.Themes -> { sheet = OptionsTab.Theme; menu = false }
+                ToolButton.Control -> { sheet = OptionsTab.Control; menu = false }
                 ToolButton.Filter -> settings.nightFilter = !settings.nightFilter
                 ToolButton.Eink -> settings.eink = !settings.eink
                 ToolButton.Scroll -> settings.scrollMode = !settings.scrollMode
                 ToolButton.Rotation -> {
-                    locked = !locked
-                    activity?.requestedOrientation =
-                        if (locked) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
-                        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    toggleScreenLock(settings, configuration)
+                    say(screenLockText(settings.screenLock))
                 }
                 ToolButton.Sync -> cloud.syncNow(bookId)
             }
         }
         val tools = ToolState(
-            auto = auto, filter = settings.nightFilter, eink = settings.eink, scroll = settings.scrollMode,
-            rotationLocked = locked, syncing = cloud.syncing,
+            auto = auto, warm = settings.nightFilter, eink = settings.eink, scroll = settings.scrollMode, dark = look.dark,
+            lock = settings.screenLock, syncing = cloud.syncing, marks = controller.bookmarks.size, found = controller.searchHits?.size ?: 0,
         )
+        val count = {
+            // The page on the screen counts too: its time is written first.
+            controller.pause()
+            cloud.syncAuto(null)
+            counting = true
+            menu = false
+        }
+        val leap = { chapter: Int, offset: Int ->
+            // A question about a newer place may come up under the finger: until it is answered nobody goes anywhere.
+            if (controller.offered == null) {
+                controller.leap(chapter, offset)
+                leaps++
+            }
+            // The lamp must not run back before the text of the new place is laid out.
+            chapters?.let { strip.follow(it.place(controller.chapterIndex, controller.chapterOffset), atOnce = !strip.shown) }
+            Unit
+        }
+        // In a menu a switch has its name, and a tick while it is on; everything else says what it does.
+        fun lineOf(button: ToolButton, apart: Boolean): Line {
+            val switch = isSwitch(button)
+            val sign = toolSign(button, if (switch) ToolState() else tools)
+            return Line(toolSentence(button, tools), sign, on = switch && isOn(button, tools), apart = apart) { press(button) }
+        }
 
-        // The menu: shown by a tap in the middle of the page.
-        AnimatedVisibility(
-            menu,
-            Modifier.align(Alignment.TopCenter),
-            enter = if (settings.eink) EnterTransition.None else slideInVertically { -it } + fadeIn(),
-            exit = if (settings.eink) ExitTransition.None else slideOutVertically { -it } + fadeOut()
-        ) {
-            // Menus keep the colours of the app, whatever the page looks like.
+        // The menu: shown by a tap in the middle of the page. While it goes it is still seen, but not pressed.
+        var crest by remember { mutableFloatStateOf(0f) }
+        if (menu || !strip.bare) {
             val shown = settings.toolbar
-            val extra = ToolButton.entries.filter { it !in shown && it != ToolButton.Look && it != ToolButton.Themes && it != ToolButton.Control }
-            TopMenu(
-                controller, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurfaceVariant,
-                saved = saveStatus(cloud),
-                items = listOf(
-                    "Оформление текста" to { sheet = OptionsTab.Text },
-                    "Темы и яркость" to { sheet = OptionsTab.Theme },
-                    "Управление" to { sheet = OptionsTab.Control },
-                    "Прочие настройки" to { sheet = OptionsTab.Other },
-                    "Кнопки меню…" to { editingButtons = true },
-                    "Замена имён…" to { editingNames = true },
-                ) + extra.map { button -> menuLabel(button, tools) to { press(button) } },
-                onClose = onClose,
+            val covers = rememberCovered()
+            val sizes = rememberBarSizes(shown, tools)
+            val frame = rememberStripFrame(maxWidth.value, maxHeight.value, covers, sizes)
+            SideEffect { crest = maxHeight.value - frame.crest }
+            val roomy = maxWidth.value - covers.left - covers.right >= ROOMY
+            if (current != null) {
+                val scrolls = settings.scrollMode
+                val columns = remember(current, leftPx, topPx, gutterPx, screenWidth, scrolls) {
+                    columnsOf(current, leftPx, topPx, gutterPx, screenWidth, if (scrolls) ({ scrolledBy.floatValue }) else null)
+                }
+                PageVeil(strip, frame, covers.top + upperHigh(roomy, density.fontScale), ground, columns, scrolls)
+            }
+            if (current != null) ReadingStrip(
+                strip, menu, frame, ground, chapters,
+                flags = remember(controller.bookmarks, chapters) { flagsOf(controller.bookmarks, chapters) },
+                sparks = remember(controller.searchHits, chapters) { sparksOf(controller.searchHits, chapters) },
+                back = back?.let { chapters?.place(it.chapter, it.offset) },
+                left = remember(current, controller.pace, auto, autoSpeed, controller.chapterOffset) { controller.minutesLeft(current, if (auto) autoSpeed else null) },
+                speed = if (auto) autoSpeed else controller.pace?.wordsPerMinute ?: 0,
+                buttons = shown, sizes = sizes, tools = tools,
+                hands = StripHands(
+                    press = ::press,
+                    more = { at ->
+                        val others = ToolButton.entries.filter { it !in shown }
+                        // With all of them in the bar there is nothing more but their order.
+                        if (others.isEmpty()) editingButtons = true
+                        else asked = Asked(at, others.map { lineOf(it, false) } + Line("Настроить кнопки", Signs.PEN, apart = true) { editingButtons = true })
+                    },
+                    leap = leap,
+                    goBack = { controller.goBack() },
+                    step = { way ->
+                        controller.chapterStep(way)
+                        leaps++
+                    },
+                    contents = { press(ToolButton.Chapters) },
+                    statistics = count,
+                    sink = { menu = false },
+                ),
+            )
+            val outline = controller.outline
+            UpperLine(
+                strip, menu, covers, frame, ground, outline?.let { bookName(it.title, "", "").title }.orEmpty(), controller.sectionTitle(), kept(cloud),
+                marked = current?.let { controller.marksOn(it).isNotEmpty() } == true, lock = settings.screenLock,
+                hands = UpperHands(
+                    close = leave, contents = { press(ToolButton.Chapters) },
+                    exchange = {
+                        when {
+                            !cloud.signedIn -> say("Место сохранено на этом устройстве")
+                            cloud.refused -> say("Dropbox просит войти заново: откройте настройки")
+                            else -> {
+                                // On a phone the sign stands alone: only this tells what it means.
+                                if (!roomy) say(kept(cloud).words)
+                                cloud.syncNow(bookId)
+                            }
+                        }
+                    },
+                    mark = { controller.toggleBookmark() },
+                    lock = { press(ToolButton.Rotation) },
+                    more = { at ->
+                        val others = ToolButton.entries.filter { it !in shown && it != ToolButton.Look && it != ToolButton.Themes && it != ToolButton.Control }
+                        asked = Asked(at, listOf(
+                            Line("Статистика книги", Signs.STATS) { count() },
+                            Line("Оформление текста", ReaderSigns.LETTERS) { press(ToolButton.Look) },
+                            Line("Темы и яркость", Signs.COLOURS) { press(ToolButton.Themes) },
+                            Line("Управление", Signs.TOUCH) { press(ToolButton.Control) },
+                            Line("Прочие настройки", Signs.TUNE) { sheet = OptionsTab.Other; menu = false },
+                            Line("Кнопки меню", ReaderSigns.BAR) { editingButtons = true },
+                            Line("Замена имён", Signs.SWAP) { editingNames = true },
+                        ) + others.mapIndexed { at, button -> lineOf(button, at == 0) })
+                    },
+                ),
             )
         }
-        AnimatedVisibility(
-            menu && current != null,
-            Modifier.align(Alignment.BottomCenter),
-            enter = if (settings.eink) EnterTransition.None else slideInVertically { it } + fadeIn(),
-            exit = if (settings.eink) ExitTransition.None else slideOutVertically { it } + fadeOut()
-        ) {
-            BottomMenu(controller, MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurfaceVariant) {
-                ReaderToolbar(
-                    settings.toolbar, tools, MaterialTheme.colorScheme.onSurface,
-                    press = ::press,
-                    more = { editingButtons = true },
-                )
+        asked?.let { ReaderMenu(it.at, { asked = null }, it.lines) }
+
+        // Chapters, bookmarks, pictures, the search.
+        panel?.let { tab ->
+            BookPanel(
+                controller, tab,
+                close = { panel = null },
+                open = { chapter, offset ->
+                    leap(chapter, offset)
+                    panel = null
+                },
+                view = { picture -> viewing = picture }
+            )
+        }
+
+        // A newer position from another device: go there or stay, as in Moon+.
+        controller.offered?.let { saved ->
+            val (chapter, offset) = controller.offeredHere
+            Question("Новое место в книге", "Перейти", act = { controller.acceptOffered() }, close = { controller.declineOffered() }, no = "Остаться") {
+                if (chapters != null) TwoPlaces(chapters, chapters.place(chapter, offset), chapters.place(saved.chapter.toInt(), saved.offset.toInt()), Modifier.fillMaxWidth())
+                // A position taken from Moon+ is recorded as this device's own.
+                PlaceLine(if (saved.own) "В Moon+ Reader" else deviceName(saved.device), saved.percent, controller.sectionAt(saved.chapter.toInt(), saved.offset.toInt()), far = true)
+                Spacer(Modifier.height(12.dp))
+                PlaceLine("На этом устройстве", controller.offeredFrom ?: controller.fraction(), controller.sectionAt(chapter, offset), far = false)
             }
         }
 
-        // Side panel: chapters, bookmarks, pictures.
-        AnimatedVisibility(
-            panel != null,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { panel = null }
-            )
+        // The settings stand beside the page on a wide screen and below it on a phone: what is changed is seen at once.
+        sheet?.let { tab ->
+            val aside = maxWidth >= 700.dp
+            val half = maxHeight * 0.5f
+            CompositionLocalProvider(program) {
+                Drawer(if (aside) "Настройки чтения" else null, { sheet = null }, veil = false) {
+                    Box(if (aside) Modifier else Modifier.heightIn(max = half)) { ReaderOptionsTabs(settings, tab, cloud, library) }
+                }
+            }
         }
-        val panelWidth: Dp = if (maxWidth < 600.dp) maxWidth else (maxWidth * 0.85f).coerceAtMost(980.dp)
-        AnimatedVisibility(
-            panel != null,
-            Modifier.align(Alignment.CenterStart),
-            enter = slideInHorizontally { -it },
-            exit = slideOutHorizontally { -it }
-        ) {
-            var shown by remember { mutableStateOf(PanelTab.Chapters) }
-            panel?.let { shown = it }
-            Surface(
-                Modifier
-                    .width(panelWidth)
-                    .fillMaxHeight()
-                    // Taps inside the panel must not reach the scrim.
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {},
-                shadowElevation = 12.dp
-            ) {
-                Box(Modifier.systemBarsPadding().windowInsetsPadding(WindowInsets.displayCutout)) {
-                    BookPanel(
-                        controller, shown,
-                        close = { panel = null },
-                        open = { chapter, offset ->
-                            controller.goTo(chapter, offset)
-                            panel = null
-                        },
-                        view = { picture -> viewing = picture }
-                    )
+
+        if (counting) {
+            val back = {
+                counting = false
+                controller.resume()
+            }
+            val openAt = { _: String, chapter: Int ->
+                back()
+                controller.choose(chapter)
+            }
+            CompositionLocalProvider(program) {
+                // Between its words and before it is loaded a press would go through to the page.
+                Box(Modifier.fillMaxSize().deaf()) {
+                    BookStatsScreen(library, settings, bookId, cloud.shelfVersion, cloud.exchange, open = { back() }, openAt, changed = { cloud.syncSoon(bookId, 3_000) }, close = back)
                 }
             }
         }
@@ -943,7 +1061,7 @@ fun ReaderScreen(
                 pictures, picture,
                 close = { viewing = null },
                 goTo = { image ->
-                    controller.goTo(image.chapter.toInt(), image.offset.toInt())
+                    leap(image.chapter.toInt(), image.offset.toInt())
                     viewing = null
                     panel = null
                 }
@@ -951,15 +1069,8 @@ fun ReaderScreen(
         }
 
         // Darkening below the lowest brightness and the warm light lie over everything.
-        ScreenFilters(settings)
-        if (adjusting) {
-            BrightnessBadge(
-                settings.brightness,
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 56.dp)
-            )
-        }
+        Above { ScreenFilters(settings) }
+        Passing(settings.brightness.takeIf { adjusting }, Modifier.align(Alignment.CenterStart).padding(start = 56.dp)) { BrightnessBadge(it) }
         // Where the position went, for a moment, as in Moon+.
         val notice = cloud.notice
         var shownNotice by remember { mutableIntStateOf(notice?.first ?: 0) }
@@ -972,44 +1083,19 @@ fun ReaderScreen(
                 noticeText = null
             }
         }
-        noticeText?.let { text ->
-            ReaderNotice(
-                text,
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottom + 12.dp, start = 24.dp, end = 24.dp)
-            )
+        LaunchedEffect(said) {
+            val (_, text) = said ?: return@LaunchedEffect
+            noticeText = text
+            kotlinx.coroutines.delay(2000)
+            noticeText = null
         }
+        // Over the strip when it is there.
+        Passing(noticeText, Modifier.align(Alignment.BottomCenter).padding(bottom = if (menu) crest.dp + 62.dp else bottom + 12.dp, start = 24.dp, end = 24.dp)) { ReaderNotice(it) }
     }
 
-    sheet?.let { tab ->
-        ModalBottomSheet(
-            onDismissRequest = { sheet = null },
-            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            ReaderOptionsTabs(settings, tab, cloud)
-        }
-    }
-    if (editingButtons) ToolbarEditor(settings) { editingButtons = false }
-    if (editingNames) NamesDialog(settings) { editingNames = false }
-
-    // A newer position from another device: go there or stay, as in Moon+.
-    controller.offered?.let { saved ->
-        val place = controller.sectionAt(saved.chapter.toInt(), saved.offset.toInt())
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { controller.declineOffered() },
-            title = { Text("Новая позиция") },
-            text = {
-                Text(
-                    // A position taken from Moon+ is recorded as this device's own.
-                    "${if (saved.own) "В Moon+ Reader" else deviceName(saved.device)}: ${percentText(saved.percent)}" +
-                        (if (place.isNotBlank()) ", «$place»" else "") +
-                        ".\nНа этом устройстве: ${percentText(controller.offeredFrom ?: controller.fraction())}. Перейти на новую?"
-                )
-            },
-            confirmButton = { TextButton(onClick = { controller.acceptOffered() }) { Text("Да") } },
-            dismissButton = { TextButton(onClick = { controller.declineOffered() }) { Text("Нет") } }
-        )
+    CompositionLocalProvider(program) {
+        if (editingButtons) ToolbarEditor(settings) { editingButtons = false }
+        if (editingNames) NamesDialog(settings) { editingNames = false }
     }
 }
 
@@ -1020,157 +1106,3 @@ private fun deviceName(device: String): String = when {
     device.all { it.isDigit() } || device.isBlank() -> "В Moon+ Reader"
     else -> "На устройстве $device"
 }
-
-@Composable
-private fun FooterRow(modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, content = content)
-}
-
-@Composable
-private fun ClockPart(battery: Int?, clock: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (battery != null) {
-            BatteryBadge(battery, color)
-            Spacer(Modifier.width(5.dp))
-        }
-        Text(clock, color = color, fontSize = 12.sp, maxLines = 1)
-    }
-}
-
-@Composable
-private fun FooterText(parts: List<String>, color: Color) {
-    if (parts.isEmpty()) return
-    Text(
-        parts.joinToString(" "), color = color, fontSize = 12.sp, maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-    )
-}
-
-@Composable
-private fun TopMenu(
-    controller: ReaderController,
-    ink: Color,
-    muted: Color,
-    saved: String,
-    items: List<Pair<String, () -> Unit>>,
-    onClose: () -> Unit,
-) {
-    Surface(tonalElevation = 3.dp, shadowElevation = 6.dp) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .clickable(onClick = onClose)
-                    .padding(14.dp)
-            ) { BackArrow(ink) }
-            Column(Modifier.weight(1f)) {
-                val outline = controller.outline
-                Text(
-                    listOfNotNull(
-                        outline?.title,
-                        outline?.author?.takeIf { it.isNotBlank() }
-                    ).joinToString(" - "),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    listOf(controller.sectionTitle(), saved).filter { it.isNotBlank() }.joinToString("  ·  "),
-                    style = MaterialTheme.typography.bodySmall, color = muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-            }
-            val marked = controller.current?.let { controller.marksOn(it).isNotEmpty() } == true
-            Box(
-                Modifier
-                    .clickable { controller.toggleBookmark() }
-                    .padding(14.dp)
-            ) {
-                BookmarkGlyph(if (marked) MaterialTheme.colorScheme.primary else ink, filled = marked)
-            }
-            // Everything else, as the menu of three dots in Moon+.
-            var open by remember { mutableStateOf(false) }
-            Box {
-                Box(
-                    Modifier
-                        .clickable { open = true }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) { Text("⋮", color = ink, fontSize = 24.sp, lineHeight = 24.sp) }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    items.forEachIndexed { index, (label, action) ->
-                        if (index == 6) HorizontalDivider()
-                        DropdownMenuItem(text = { Text(label) }, onClick = { open = false; action() })
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Where the position is kept: on the device at once, in Dropbox as the last round said. */
-private fun saveStatus(cloud: Cloud): String =
-    if (!cloud.signedIn) "сохранено на устройстве"
-    else if (cloud.syncing) "сохранено · Dropbox: синхронизация…"
-    else "сохранено · Dropbox: " + (cloud.status?.replaceFirstChar { it.lowercase() } ?: "ещё не было")
-
-@Composable
-private fun BottomMenu(
-    controller: ReaderController,
-    ink: Color,
-    muted: Color,
-    toolbar: @Composable () -> Unit,
-) {
-    Surface(tonalElevation = 3.dp, shadowElevation = 6.dp) {
-        var dragged by remember { mutableStateOf<Float?>(null) }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .windowInsetsPadding(WindowInsets.displayCutout)
-        ) {
-            Row(
-                Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier
-                        .clickable { controller.chapterStep(-1) }
-                        .padding(12.dp)
-                ) { ChevronGlyph(muted, -1) }
-                Slider(
-                    value = dragged ?: controller.fraction(),
-                    onValueChange = { dragged = it },
-                    onValueChangeFinished = {
-                        dragged?.let { controller.goToFraction(it) }
-                        dragged = null
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    percentText(dragged ?: controller.fraction()),
-                    Modifier
-                        .padding(start = 12.dp)
-                        .width(58.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = ink,
-                    textAlign = TextAlign.End, maxLines = 1
-                )
-                Box(
-                    Modifier
-                        .clickable { controller.chapterStep(+1) }
-                        .padding(12.dp)
-                ) { ChevronGlyph(muted, +1) }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            toolbar()
-        }
-    }
-}
-
-/** One decimal, as the Windows app and the sync file show progress. */
-private fun percentText(fraction: Float): String =
-    String.format(Locale.forLanguageTag("ru"), "%.1f %%", fraction.coerceIn(0f, 1f) * 100f)

@@ -7,13 +7,12 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import dev.orbit.reader.data.ReaderTheme
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.Texture
+import dev.orbit.reader.look.LocalLook
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
@@ -33,12 +32,10 @@ fun pageLook(settings: Settings): PageLook {
     if (settings.eink) {
         return PageLook(Color.White, Color.Black, Color(0xFF333333), Texture.None, false)
     }
-    val colors = MaterialTheme.colorScheme
+    val light = LocalLook.current.goal
     return when (val theme = settings.readerTheme) {
-        ReaderTheme.App -> PageLook(
-            colors.background, colors.onBackground, colors.onSurfaceVariant, Texture.None,
-            colors.background.luminanceValue() < 0.5f
-        )
+        // The page of the program itself lies in the light of the open book.
+        ReaderTheme.App -> PageLook(light.page, light.print, light.quiet, Texture.None, light.dark)
         ReaderTheme.Custom -> {
             val paper = Color(settings.customPaper)
             val ink = Color(settings.customInk)
@@ -149,6 +146,7 @@ object Textures {
 /** Fonts of the text: the families of the system and the files the reader added. */
 object Fonts {
     val builtIn: List<Pair<String, String>> = listOf(
+        SPECTRAL to "Spectral",
         "serif" to "С засечками",
         "sans-serif" to "Без засечек",
         "sans-serif-light" to "Тонкий",
@@ -159,6 +157,12 @@ object Fonts {
     )
 
     private val cache = ConcurrentHashMap<String, Typeface>()
+
+    /** The font that comes with the app lies in its resources: fetched once at the start, then it is a font like the others. */
+    fun prepare(context: Context) {
+        dev.orbit.reader.look.Faces.page(context)?.let { cache[SPECTRAL] = it }
+    }
+    private const val SPECTRAL = "spectral"
 
     fun typeface(key: String): Typeface = cache.getOrPut(key) {
         if (key.startsWith("file:")) {
@@ -218,6 +222,3 @@ object Fonts {
             ?: added(context).firstOrNull { it.first == key }?.second
             ?: "С засечками"
 }
-
-/** The page colour as an ARGB int, for the paints of the canvas. */
-fun PageLook.paperArgb(): Int = paper.toArgb()

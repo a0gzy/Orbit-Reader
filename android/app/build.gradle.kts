@@ -18,8 +18,10 @@ val local = Properties().apply {
 
 // One version for every platform: the version of the Windows app in the
 // root Cargo.toml. versionCode grows with it: 0.3.0 is 300, 1.2.3 is 10203.
-val appVersion: String = Regex("""(?m)^version\s*=\s*"([^"]+)"""")
-    .find(File(workspace, "Cargo.toml").readText())?.groupValues?.get(1)
+// `-PtryVersion=0.6.1` gives another one to a build with which an update is tried.
+val appVersion: String = providers.gradleProperty("tryVersion").orNull
+    ?: Regex("""(?m)^version\s*=\s*"([^"]+)"""")
+        .find(File(workspace, "Cargo.toml").readText())?.groupValues?.get(1)
     ?: error("No version in Cargo.toml")
 val appVersionCode: Int = appVersion.split(".", "-").take(3)
     .map { it.toIntOrNull() ?: 0 }

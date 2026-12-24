@@ -1,562 +1,194 @@
 package dev.orbit.reader.library
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import dev.orbit.reader.core.BookCard
-import dev.orbit.reader.core.ShelfGroup
-import dev.orbit.reader.core.ShelfSection
-import dev.orbit.reader.core.ShelfSort
-import dev.orbit.reader.data.Settings
-import dev.orbit.reader.ui.SortGlyph
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlin.math.floor
-import kotlin.math.roundToInt
+import dev.orbit.reader.look.Layers
+import dev.orbit.reader.look.LightChoice
+import dev.orbit.reader.look.LocalLayers
+import dev.orbit.reader.look.LocalLook
+import dev.orbit.reader.look.LocalTints
 
-fun groupLabel(group: ShelfGroup): String = when (group) {
-    ShelfGroup.ALL -> "Все книги"
-    ShelfGroup.FAVORITES -> "Избранное"
-    ShelfGroup.SERIES -> "По серии"
-    ShelfGroup.AUTHOR -> "По автору"
-    ShelfGroup.TAG -> "По тегу"
-    ShelfGroup.RATING -> "Рейтинги"
-    ShelfGroup.FORMAT -> "По формату"
+// The main page: a night with one book as its light, and all others standing on the ground. The sky, the shelf and the bars are drawn by files of
+// their own; here they are put together, and here lies what goes between them: books that fly and light that leans.
+
+/** What stays of the library while other pages are open: it stands where it was left when somebody comes back. */
+@Stable
+class LibraryView(val sky: SkyState, val shelf: ShelfState) {
+    val flights = Flights()
+    internal var frame: Frame? = null
+    internal var density = Density(1f)
+
+    /** Where the cover of a book is seen now, in pixels of the window; null when it is not. `light`: the book of the sky. */
+    fun placeOf(id: String, light: String?): Rect? {
+        val frame = frame ?: return null
+        val grid = shelf.spread >= 1f
+        val box = (if (!grid && id == light) frame.cover else shelf.cover(id)) ?: return null
+        // A cover that is scrolled away has nothing to fly from.
+        if (grid && (box.y < frame.bar.bottom || box.y > (if (frame.tools.height > 0f) frame.tools.top else frame.height))) return null
+        return with(density) { Rect(box.left * density, box.top * density, box.right * density, box.bottom * density) }
+    }
+
+    /** The cover of a book as it was seen here last; null when it was not. */
+    fun pictureOf(id: String): ImageBitmap? = shelf.volume(id)?.cover?.asImageBitmap()
 }
 
-private fun sortLabel(sort: ShelfSort): String = when (sort) {
-    ShelfSort.RECENT -> "Список последних"
-    ShelfSort.TITLE -> "По названию книги"
-    ShelfSort.AUTHOR -> "По автору"
-    ShelfSort.ADDED -> "По времени добавления"
-    ShelfSort.PROGRESS -> "По прочитанному"
-}
-
-/** "2" for 2.0, "2.5" otherwise, as the core writes numbers in a series. */
-fun indexText(index: Float): String =
-    if (index == floor(index)) index.toInt().toString() else index.toString()
-
+/** For the pages of the app: made above all of them it survives the reader and the statistics. */
 @Composable
-fun LibraryScreen(
-    sections: List<ShelfSection>,
-    continueBook: BookCard?,
-    empty: Boolean,
-    settings: Settings,
-    query: String,
-    onQuery: (String) -> Unit,
-    status: String?,
-    busy: Boolean,
-    onOpen: (String) -> Unit,
-    onAdd: () -> Unit,
-    onInfo: (String) -> Unit,
-    onRemove: (BookCard) -> Unit,
-    onUpload: ((BookCard) -> Unit)?,
-) {
-    var sorting by remember { mutableStateOf(false) }
-    var searching by remember { mutableStateOf(query.isNotEmpty()) }
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(132.dp),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
-                    val actions: @Composable () -> Unit = {
-                        TextButton(onClick = {
-                            searching = !searching
-                            if (!searching) onQuery("")
-                        }) { Text(if (searching) "Закрыть" else "Поиск") }
-                        Box(
-                            Modifier
-                                .clip(CircleShape)
-                                .clickable { sorting = true }
-                                .padding(12.dp)
-                        ) { SortGlyph(MaterialTheme.colorScheme.onSurface) }
-                        Spacer(Modifier.width(8.dp))
-                        Button(onClick = onAdd, enabled = !busy) { Text(if (narrow) "Добавить" else "Добавить книгу") }
-                    }
-                    if (narrow) {
-                        // A phone: the title on its own line, the buttons under it.
-                        GroupMenu(settings)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) { actions() }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "ORBIT",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                GroupMenu(settings)
-                            }
-                            actions()
-                        }
-                    }
-                    if (searching) {
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            query, onQuery,
-                            Modifier.fillMaxWidth(),
-                            placeholder = { Text("Название, автор, серия или тег") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
-                        )
-                    }
-                }
-            }
-            if (status != null) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        status,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (continueBook != null && settings.shelfGroup == ShelfGroup.ALL && query.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    ContinueCard(continueBook) { onOpen(continueBook.id) }
-                }
-            }
-            if (empty) {
-                item(span = { GridItemSpan(maxLineSpan) }) { EmptyShelf(busy) }
-            } else if (sections.all { it.books.isEmpty() }) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        if (settings.shelfGroup == ShelfGroup.FAVORITES) {
-                            "В избранном пока ничего нет. Отметьте книгу в «Информации»."
-                        } else {
-                            "Ни одна книга не подходит. Измените поиск или фильтр."
-                        },
-                        Modifier.padding(vertical = 32.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            for (section in sections) {
-                if (section.title.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "section:" + section.title) {
-                        SectionHeader(section)
-                    }
-                }
-                items(section.books, key = { section.title + "/" + it.id }) { book ->
-                    BookTile(
-                        book,
-                        showIndex = settings.shelfGroup == ShelfGroup.SERIES,
-                        open = { onOpen(book.id) },
-                        info = { onInfo(book.id) },
-                        remove = { onRemove(book) },
-                        upload = onUpload?.let { send -> { send(book) } },
-                    )
-                }
-            }
+fun rememberLibraryView(): LibraryView {
+    val sky = rememberSkyState()
+    val shelf = rememberShelfState()
+    return remember(sky, shelf) { LibraryView(sky, shelf) }
+}
+
+/**
+ * The frame for the window as it is. The bars of the system count also while they are hidden: over a page they are, and the way back must not end in
+ * another frame than it began. The keyboard does not count: it comes and goes, and the shelf only makes way for it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun rememberFrame(width: Float, height: Float): Frame {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val insets = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+    fun dp(pixels: Int) = pixels / density.density
+    val edges = Edges(dp(insets.getLeft(density, direction)), dp(insets.getTop(density)), dp(insets.getRight(density, direction)), dp(insets.getBottom(density)))
+    return remember(width, height, edges, density.fontScale) { frameOf(width, height, edges, density.fontScale) }
+}
+
+/** `coming`: books on their way out of Dropbox. */
+@Composable
+fun LibraryScreen(state: LibraryState, view: LibraryView, hands: Hands, passage: Passage, coming: Set<String>) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val look = LocalLook.current
+    val tints = LocalTints.current
+    val focus = LocalFocusManager.current
+    val layers = LocalLayers.current
+    val scope = rememberCoroutineScope()
+    val settings = state.settings
+    val cloud = state.cloud
+    val open = state.sky?.book
+    val above = view.sky
+    val ground = view.shelf
+    val flights = view.flights
+    val frame = rememberFrame(maxWidth.value, maxHeight.value)
+    view.frame = frame
+    view.density = LocalDensity.current
+
+    fun goal(flight: Flight): Seat? = if (flight.rises) frame.inTheSky() else ground.seat(flight.book.id)
+
+    // The book that comes from the shelf flies; one from the outer orbit goes its way there by itself, and in the grid only the light changes.
+    fun lift(book: Book) {
+        val old = state.sky?.book
+        if (old?.id == book.id) return
+        val came = flights.where(book.id, ::goal) ?: ground.seat(book.id)
+        if (came != null && !look.still && ground.spread == 0f && above.brings != book.id) {
+            val home = old?.let { ground.seat(it.id) }
+            flights.go(scope, book, came, old, old?.let { flights.where(it.id, ::goal) } ?: frame.inTheSky(), home)
+        }
+        hands.lift(book)
+    }
+    val lifts by rememberUpdatedState(::lift)
+    val mine = remember(hands) {
+        hands.copy(
+            lift = {
+                focus.clearFocus()
+                // What was said about a book on the shelf is over when it leaves it.
+                layers.hush()
+                lifts(it)
+            },
+            read = { book, spot ->
+                focus.clearFocus()
+                layers.hush()
+                hands.read(book, spot)
+            },
+        )
+    }
+
+    // What the sky has to know of the shelf, and the other way round. Everything that changes is asked for out here: only then the effect runs again.
+    var menu by remember { mutableStateOf<Pair<Book, Rect>?>(null) }
+    val known = state.shelf.known
+    val adding = state.adding > 0
+    val follows = settings.light == LightChoice.Book
+    // A book in the air hangs and stands nowhere else, and neither does one that is on its way into the grid.
+    val spreads by remember(ground) { derivedStateOf { ground.spread > 0f } }
+    val aloft = flights.books.isNotEmpty() || passage.away && passage.book == open?.id || spreads
+    SideEffect {
+        above.gap = { ground.beam }
+        above.find = { id -> state.books[id] }
+        above.menu = { book, at -> menu = book to at }
+        above.known = known
+        above.adding = adding
+        above.coming = coming
+        above.follows = follows
+        above.coverShown = if (aloft) 0f else 1f
+    }
+    remember(ground, flights, passage, settings) {
+        ground.inTheAir = { id -> flights.carries(id) || passage.away && passage.book == id }
+        ground.tellOnce = { !settings.shelfTouched.also { settings.shelfTouched = true } }
+    }
+    // Over the tools: a book that comes out has its buttons right above them.
+    DisposableEffect(layers) {
+        layers.foot = 8.dp
+        onDispose { layers.foot = Layers.FOOT }
+    }
+    LaunchedEffect(above, ground) { snapshotFlow { ground.spread }.collect { above.risen = it } }
+    // The light leans towards the book that a hand carries up.
+    LaunchedEffect(look, tints, above, ground) {
+        snapshotFlow { ground.carried?.let { it.book to ground.near(it) } }.collect { carried ->
+            if (carried != null) {
+                if (above.follows) look.lean(leaned(look.goal, tints.of(carried.first.id).palette), carried.second)
+                // Let go up there it is the light now, and the colours go on from where they are.
+            } else if (flights.books.none { it.rises }) look.lean(null)
         }
     }
-    if (sorting) SortDialog(settings) { sorting = false }
-}
 
-/** The title of the shelf is the menu of groups, as "Все книги ▾" in Moon+. */
-@Composable
-private fun GroupMenu(settings: Settings) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { open = true }
-                .padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(groupLabel(settings.shelfGroup), style = MaterialTheme.typography.headlineMedium)
-            Text(" ▾", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            for (group in ShelfGroup.entries) {
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            groupLabel(group),
-                            fontWeight = if (group == settings.shelfGroup) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    },
-                    onClick = {
-                        settings.shelfGroup = group
-                        open = false
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SortDialog(settings: Settings, close: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = close,
-        confirmButton = { TextButton(onClick = close) { Text("Готово") } },
-        title = { Text("Полка") },
-        text = {
-            // One under the other: fits a phone as well as a tablet.
-            Column(
-                Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Column {
-                    Text("Сортировать", style = MaterialTheme.typography.titleSmall)
-                    for (sort in ShelfSort.entries) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { settings.shelfSort = sort },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(settings.shelfSort == sort, onClick = { settings.shelfSort = sort })
-                            Text(sortLabel(sort), style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    if (settings.shelfGroup == ShelfGroup.SERIES) {
-                        Text(
-                            "Внутри серии книги идут по номеру.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Column {
-                    Text("Фильтр", style = MaterialTheme.typography.titleSmall)
-                    for ((kind, label) in listOf(
-                        Settings.UNREAD to "Непрочитанные",
-                        Settings.READING to "Читаемые",
-                        Settings.FINISHED to "Прочитанные",
-                    )) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { settings.setShows(kind, !settings.shows(kind)) },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(settings.shows(kind), onCheckedChange = { settings.setShows(kind, it) })
-                            Text(label, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-            }
-        }
+    val why = unseenBecause(state.query, settings.shelfGroup, state.books.values.any { it.liked })
+    val name = shelfName(settings, state.onlyCloud)
+    // The goal can be changed on other pages, too.
+    val wanted = settings.dailyGoal
+    val today = remember(state.today, wanted) { state.today.copy(goal = wanted) }
+    SkyScene(frame, state.sky, today, mine, above)
+    Ground(frame, state.shelf, open?.id, mine, ground, coming = coming, name = name, why = why, minutesOf = state::minutesOf, showAll = state::showAll)
+    CoverGrid(frame, state.shelf, open?.id, mine, ground, settings.shelfGrid, coming = coming, name = name, why = why, showAll = state::showAll)
+    ToolsBar(frame, state.shelf, settings, ground, onlyCloud = state.onlyCloud, showCloud = { state.onlyCloud = it })
+    UpperBar(
+        frame, state.shelf, settings, mine, ground, state.query, { state.query = it },
+        exchange = exchangeOf(cloud.signedIn, cloud.syncing, cloud.refused, cloud.failed), status = cloud.status, busy = state.adding > 0,
+        onlyCloud = state.onlyCloud, showCloud = { state.onlyCloud = it },
     )
-}
-
-@Composable
-private fun SectionHeader(section: ShelfSection) {
-    Column(Modifier.padding(top = 8.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                section.title,
-                Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.titleLarge,
-                fontFamily = FontFamily.Serif,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "${section.books.size}",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
-
-@Composable
-private fun EmptyShelf(busy: Boolean) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 56.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            if (busy) "Добавляем книгу…" else "Здесь пока нет книг",
-            style = MaterialTheme.typography.titleMedium
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Нажмите «Добавить книгу» и выберите файл EPUB или FB2.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-private fun ContinueCard(book: BookCard, open: () -> Unit) {
-    Surface(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = open),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Cover(book, Modifier.width(72.dp), badge = false)
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "ПРОДОЛЖИТЬ ЧТЕНИЕ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    book.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontFamily = FontFamily.Serif,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    book.author,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-                Progress(book)
-            }
+    Canvas(Modifier.fillMaxSize()) {
+        for (flight in flights.books) {
+            val share = flights.share
+            drawVolume(ground.volume(flight.book.id) ?: continue, flight.at(share, goal(flight) ?: continue), look.now, flight.shadow(share))
         }
     }
-}
-
-@Composable
-private fun Progress(book: BookCard) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        LinearProgressIndicator(
-            progress = { book.percent.coerceIn(0f, 1f) },
-            modifier = Modifier
-                .weight(1f)
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp)),
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            drawStopIndicator = {},
-            gapSize = 0.dp,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            "${(book.percent * 100).roundToInt()} %",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun BookTile(
-    book: BookCard,
-    showIndex: Boolean,
-    open: () -> Unit,
-    info: () -> Unit,
-    remove: () -> Unit,
-    upload: (() -> Unit)?,
-) {
-    var menu by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .combinedClickable(onClick = open, onLongClick = { menu = true })
-    ) {
-        Box {
-            Cover(book, Modifier.fillMaxWidth(), badge = true)
-            // The "⋮" of Moon+ in the corner of the cover.
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(4.dp)
-                    .clip(CircleShape)
-                    .clickable { menu = true }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text("⋮", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-            DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Открыть") }, onClick = { menu = false; open() })
-                DropdownMenuItem(text = { Text("Информация") }, onClick = { menu = false; info() })
-                if (upload != null) {
-                    DropdownMenuItem(text = { Text("Сохранить в Dropbox") }, onClick = { menu = false; upload() })
-                }
-                DropdownMenuItem(text = { Text("Убрать с полки") }, onClick = { menu = false; remove() })
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            book.title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2, overflow = TextOverflow.Ellipsis
-        )
-        val series = book.series
-        val second = when {
-            series != null && showIndex -> book.seriesIndex?.let { "№ ${indexText(it)} · ${book.author}" } ?: book.author
-            series != null -> series + (book.seriesIndex?.let { " · ${indexText(it)}" } ?: "")
-            else -> book.author
-        }
-        Text(
-            second,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        if (book.rating > 0u || book.favorite) {
-            Text(
-                (if (book.favorite) "♥ " else "") + "★".repeat(book.rating.toInt()),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
-/** The cover of a book, or its title on a plain card when it has none. */
-@Composable
-private fun Cover(book: BookCard, modifier: Modifier = Modifier, badge: Boolean) {
-    val picture by produceState<Bitmap?>(null, book.coverPath) {
-        val path = book.coverPath
-        value = if (path == null) null else withContext(Dispatchers.IO) { thumbnail(path) }
-    }
-    Box(
-        modifier
-            .aspectRatio(2f / 3f)
-            .clip(RoundedCornerShape(6.dp))
-            .background(MaterialTheme.colorScheme.primaryContainer),
-        contentAlignment = Alignment.Center
-    ) {
-        val bitmap = picture
-        if (bitmap != null) {
-            Image(
-                bitmap.asImageBitmap(),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            Text(
-                book.title,
-                Modifier.padding(10.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Serif,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                textAlign = TextAlign.Center,
-                maxLines = 5, overflow = TextOverflow.Ellipsis
-            )
-        }
-        // Moon+ shows how much is read in a circle on the cover of opened books.
-        if (badge && (book.started || book.updatedAt > 0uL)) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.5f))
-                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    badgePercent(book.percent),
-                    color = Color.White,
-                    fontSize = if (book.percent >= 0.9995f) 10.sp else 12.sp,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-/** Whole percent; 100 only at the very end, as on the Windows shelf. */
-private fun badgePercent(fraction: Float): String {
-    val p = fraction.coerceIn(0f, 1f) * 100f
-    return if (p >= 99.95f) "100%" else "${floor(p).toInt().coerceAtMost(99)}%"
-}
-
-internal fun thumbnail(path: String): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    if (bounds.outWidth <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= 360) sample *= 2
-    return try {
-        BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-    } catch (_: OutOfMemoryError) {
-        null
-    }
+    CarriedBook(ground)
+    menu?.let { (book, at) -> BookMenu(state.books[book.id] ?: book, at, mine) { menu = null } }
 }

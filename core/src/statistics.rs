@@ -44,9 +44,25 @@ pub fn remaining_minutes(words: usize, speed: i32) -> Option<usize> {
     (speed > 0).then(|| words / speed as usize)
 }
 
+/// 1500 words a minute: beyond that pages are leafed through, not read.
+const MOST_WORDS_A_SECOND: f64 = 25.;
+
+/// How many of the words of a page count as read when it was open for so long.
+pub fn words_read(words: usize, seconds: f64) -> usize {
+    // A negative time or none at all gives 0.
+    words.min((seconds * MOST_WORDS_A_SECOND) as usize)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leafed_pages_are_not_read() {
+        assert_eq!(words_read(250, 60.), 250);
+        assert_eq!(words_read(250, 2.), 50);
+        assert_eq!((words_read(250, 0.), words_read(250, -1.), words_read(250, f64::NAN)), (0, 0, 0));
+    }
 
     #[test]
     fn threshold_is_strict_and_defaults_are_verified_constants() {
@@ -84,6 +100,14 @@ mod tests {
         assert_eq!(remaining_minutes(220, 0), None);
         assert_eq!(remaining_minutes(220, -1), None);
     }
+    #[test]
+    fn words_after_a_position_are_counted_by_characters() {
+        let text = "Раз два \u{fffc} три";
+        assert_eq!((words(text), words_after(text, 0)), (3, 3));
+        assert_eq!((words_after(text, 4), words_after(text, 5)), (2, 2));
+        assert_eq!((words_after(text, 8), words_after(text, 13), words_after(text, 99)), (1, 0, 0));
+    }
+
     #[test]
     fn repeated_device_reports_do_not_duplicate_book_statistics() {
         let phone = Counters {
@@ -138,4 +162,9 @@ pub type ByBook = BTreeMap<String, BTreeMap<String, Counters>>;
 /// characters, without the placeholders of illustrations.
 pub fn words(text: &str) -> usize {
     text.split_whitespace().filter(|s| *s != "\u{fffc}").count()
+}
+
+/// Words of a text from a character offset to its end.
+pub fn words_after(text: &str, offset: usize) -> usize {
+    text.char_indices().nth(offset).map_or(0, |(byte, _)| words(&text[byte..]))
 }

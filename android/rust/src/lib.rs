@@ -6,12 +6,14 @@
 //! the app converts at the edge (`CharOffsets` in the reader).
 use orbit_core::{
     books, catalog, cloud, dropbox,
-    statistics,
+    history::{self, History},
+    sample,
+    statistics::{self, ByBook, Counters},
     progress::Progress,
     shelf::{Entry, Shelf},
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -137,6 +139,10 @@ pub struct BookImage {
     pub offset: u32,
     pub path: String,
     pub alt: String,
+}
+
+fn place(mark: &Mark) -> (usize, usize) {
+    (mark.chapter as usize, mark.offset as usize)
 }
 
 /// A bookmark as the list of bookmarks shows it.
@@ -274,14 +280,102 @@ pub struct OrbitLibrary {
     words: Mutex<HashMap<String, (String, Vec<u32>)>>,
     /// Folder of the library; covers of books in Dropbox are kept under it.
     dir: std::path::PathBuf,
-    /// An open Dropbox session: who it is for, the session, when it was opened.
-    dropbox: Mutex<Option<(String, Arc<dropbox::Dropbox>, std::time::Instant)>>,
+    /// An open Dropbox session and who it is for. It renews its access itself.
+    dropbox: Mutex<Option<(String, Arc<dropbox::Dropbox>)>>,
 }
+
+/// From this share on a book counts as read: the last pages are often notes.
+const FINISHED: f32 = 0.995;
 
 impl OrbitLibrary {
     fn shelf(&self) -> MutexGuard<'_, Shelf> {
         // A panic in another call must not make the library unusable.
         self.shelf.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Words of every chapter of a book, counted once for each text of it.
+    fn chapter_words(&self, shelf: &Shelf, entry: &Entry) -> Vec<u32> {
+        let mut cache = self.words.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((revision, counts)) = cache.get(&entry.id) {
+            if *revision == entry.text_revision {
+                return counts.clone();
+            }
+        }
+        let counts: Vec<u32> = (0..entry.chapters.len())
+            .map(|index| shelf.chapter(&entry.id, index).map_or(0, |c| statistics::words(&c.text) as u32))
+            .collect();
+        cache.insert(entry.id.clone(), (entry.text_revision.clone(), counts.clone()));
+        counts
+    }
+}
+
+/// Everything read of a book, all devices together.
+fn sum(devices: &BTreeMap<String, Counters>) -> Counters {
+    let mut total = Counters::default();
+    for device in devices.values() {
+        total.add(*device);
+    }
+    total
+}
+
+/// Words per minute by the rule of Moon+: this book after ten minutes of
+/// reading, else all books (also those read only elsewhere), else 220.
+fn pace(totals: &ByBook, id: &str) -> i32 {
+    let book = totals.get(id).map(sum).unwrap_or_default();
+    let mut all = Counters::default();
+    for devices in totals.values() {
+        all.add(sum(devices));
+    }
+    statistics::reading_speed(book.seconds, book.words, all.seconds, all.words, false).words_per_minute
+}
+
+/// How a report shows a book, which need not be on this shelf.
+#[derive(Default)]
+struct Shown {
+    title: String,
+    author: String,
+    /// Empty when there is none.
+    series: String,
+    number: String,
+    cover_path: Option<String>,
+    percent: f32,
+    on_shelf: bool,
+}
+
+/// The number of a book in its series as the reports show it.
+fn number_text(index: Option<f32>) -> String {
+    index.map(catalog::index_text).unwrap_or_default()
+}
+
+fn shown(shelf: &Shelf, id: &str) -> Shown {
+    if let Ok(entry) = shelf.book(id) {
+        let card = card(shelf, entry);
+        return Shown {
+            title: card.title,
+            author: card.author,
+            series: card.series.unwrap_or_default(),
+            number: number_text(card.series_index),
+            cover_path: card.cover_path,
+            percent: card.percent,
+            on_shelf: !entry.hidden,
+        };
+    }
+    let record = shelf.last_record(id);
+    let edits = shelf.foreign_edits(id);
+    // Of a book that is not here only a series set by hand is known.
+    let series = edits.and_then(|e| e.series.clone()).unwrap_or_default();
+    Shown {
+        title: edits
+            .and_then(|e| e.title.clone())
+            .or_else(|| record.map(|p| p.title.clone()))
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| "Книга с другого устройства".into()),
+        author: edits.and_then(|e| e.author.clone()).unwrap_or_default(),
+        number: number_text(edits.and_then(|e| e.series_index).filter(|_| !series.is_empty())),
+        series,
+        cover_path: None,
+        percent: record.map_or(0., |p| p.percent),
+        on_shelf: false,
     }
 }
 
@@ -341,11 +435,15 @@ fn position(shelf: &Shelf, progress: &Progress) -> Position {
 #[uniffi::export]
 impl OrbitLibrary {
     /// Opens the library kept in `dir`, creating it on the first start.
+    /// `installation` is a mark of this installation of the app that no backup
+    /// carries to another device, or empty when there is none; `installed_at` is
+    /// the time of the first installation here in Unix seconds, 0 if unknown.
     #[uniffi::constructor]
-    pub fn open(dir: String) -> Outcome<Arc<Self>> {
+    pub fn open(dir: String, installation: String, installed_at: u64) -> Outcome<Arc<Self>> {
         Ok(Arc::new(Self {
             shelf: Mutex::new({
                 let mut shelf = Shelf::open(Path::new(&dir), "android")?;
+                shelf.settle(&installation, installed_at)?;
                 // Books added before series and tags were read get them once.
                 shelf.fill_meta();
                 shelf
@@ -454,15 +552,34 @@ impl OrbitLibrary {
         Ok(position(&shelf, &progress))
     }
 
+    /// Saves the page the reader is on, turned from `from`; None, and nothing
+    /// written, when a newer place came from another device in the meantime.
+    /// `sure` is false while the other devices are still being asked: the page
+    /// then gives way to anything read elsewhere since the place before it.
+    pub fn move_position(&self, id: String, from: Mark, to: Mark, sure: bool) -> Outcome<Option<Position>> {
+        let mut shelf = self.shelf();
+        let progress = shelf.move_position(&id, place(&from), place(&to), sure)?;
+        Ok(progress.map(|progress| position(&shelf, &progress)))
+    }
+
+    /// Nobody has read on elsewhere: the page saved without being sure is read
+    /// now. None when a newer place came from another device after all.
+    pub fn confirm_position(&self, id: String, at: Mark) -> Outcome<Option<Position>> {
+        let mut shelf = self.shelf();
+        let progress = shelf.confirm_position(&id, place(&at))?;
+        Ok(progress.map(|progress| position(&shelf, &progress)))
+    }
+
     /// Adds a bookmark at the position or removes the one that is there;
     /// returns whether the position is bookmarked now.
     pub fn toggle_bookmark(&self, id: String, chapter: u32, offset: u32) -> Outcome<bool> {
         Ok(self.shelf().toggle_bookmark(&id, chapter as usize, offset as usize)?)
     }
 
-    /// Adds reading time and words to the statistics of this device.
-    pub fn add_reading(&self, id: String, seconds: f64, words: u32) -> Outcome<()> {
-        Ok(self.shelf().add_reading(&id, seconds, words as usize)?)
+    /// Adds reading time and words to the statistics of this device. `hour` is
+    /// the local hour of the moment, yyyymmddhh.
+    pub fn add_reading(&self, id: String, seconds: f64, words: u32, hour: u32) -> Outcome<()> {
+        Ok(self.shelf().add_reading(&id, seconds, words as usize, hour)?)
     }
 
     /// Every illustration of the book in reading order: by chapter, then by
@@ -522,39 +639,9 @@ impl OrbitLibrary {
     pub fn reading_pace(&self, id: String) -> Outcome<ReadingPace> {
         let shelf = self.shelf();
         let entry = shelf.book(&id)?;
-        let chapter_words = {
-            let mut cache = self.words.lock().unwrap_or_else(|p| p.into_inner());
-            match cache.get(&id) {
-                Some((revision, counts)) if *revision == entry.text_revision => counts.clone(),
-                _ => {
-                    let counts = (0..entry.chapters.len())
-                        .map(|index| {
-                            shelf
-                                .chapter(&id, index)
-                                .map_or(0, |c| statistics::words(&c.text) as u32)
-                        })
-                        .collect::<Vec<_>>();
-                    cache.insert(id.clone(), (entry.text_revision.clone(), counts.clone()));
-                    counts
-                }
-            }
-        };
-        let sum = |counters: std::collections::BTreeMap<String, statistics::Counters>| {
-            let mut total = statistics::Counters::default();
-            for device in counters.into_values() {
-                total.add(device);
-            }
-            total
-        };
-        let book = sum(shelf.statistics(&id));
-        let mut all = statistics::Counters::default();
-        for other in shelf.books() {
-            all.add(sum(shelf.statistics(&other.id)));
-        }
-        let speed = statistics::reading_speed(book.seconds, book.words, all.seconds, all.words, false);
         Ok(ReadingPace {
-            words_per_minute: speed.words_per_minute,
-            chapter_words,
+            words_per_minute: pace(&shelf.all_statistics(), &id),
+            chapter_words: self.chapter_words(&shelf, entry),
         })
     }
 }
@@ -591,10 +678,7 @@ impl OrbitLibrary {
         let shelf = self.shelf();
         let entry = shelf.book(&id)?;
         let meta = entry.meta.clone().unwrap_or_default();
-        let mut stats = statistics::Counters::default();
-        for device in shelf.statistics(&id).into_values() {
-            stats.add(device);
-        }
+        let stats = sum(&shelf.statistics(&id));
         Ok(BookInfo {
             card: card(&shelf, entry),
             file_title: entry.title.clone(),
@@ -761,6 +845,19 @@ pub fn dropbox_begin_login(config: CloudConfig) -> Outcome<LoginStart> {
     })
 }
 
+/// What an error or a line of `SyncReport.log` contains when Dropbox no longer
+/// accepts the sign-in of this device: trying again later does not help.
+#[uniffi::export]
+pub fn dropbox_signed_out() -> String {
+    dropbox::SIGNED_OUT.to_owned()
+}
+
+/// The same for a Dropbox that cannot be reached: the next round may get through.
+#[uniffi::export]
+pub fn dropbox_offline() -> String {
+    dropbox::OFFLINE.to_owned()
+}
+
 /// Exchanges the code from the sign-in page for a refresh token.
 #[uniffi::export]
 pub fn dropbox_finish_login(config: CloudConfig, verifier: String, code: String) -> Outcome<String> {
@@ -768,15 +865,15 @@ pub fn dropbox_finish_login(config: CloudConfig, verifier: String, code: String)
 }
 
 impl OrbitLibrary {
-    /// A Dropbox session for the configuration and token, kept for an hour.
+    /// The Dropbox session for the configuration and token, opened once.
     fn session(&self, config: &CloudConfig, token: &str) -> Outcome<Arc<dropbox::Dropbox>> {
         let core = config.core();
         let who = books::digest(
             format!("{}\n{}\n{:?}\n{token}", core.app_key, core.root, core.test_server).as_bytes(),
         );
         let mut slot = self.dropbox.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((key, session, opened)) = slot.as_ref() {
-            if *key == who && opened.elapsed().as_secs() < 3600 {
+        if let Some((key, session)) = slot.as_ref() {
+            if *key == who {
                 return Ok(session.clone());
             }
         }
@@ -784,31 +881,17 @@ impl OrbitLibrary {
             return Err("Сначала войдите в Dropbox в настройках".to_string().into());
         }
         let session = Arc::new(dropbox::Dropbox::connect(&core, token)?);
-        *slot = Some((who, session.clone(), std::time::Instant::now()));
+        *slot = Some((who, session.clone()));
         Ok(session)
-    }
-
-    /// Forgets the session, e.g. after an error, so the next call signs in anew.
-    fn drop_session(&self) {
-        *self.dropbox.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 
     fn with_session<T>(
         &self,
         config: &CloudConfig,
         token: &str,
-        call: impl Fn(&dropbox::Dropbox) -> Result<T, String>,
+        call: impl FnOnce(&dropbox::Dropbox) -> Result<T, String>,
     ) -> Outcome<T> {
-        let session = self.session(config, token)?;
-        match call(&session) {
-            Ok(value) => Ok(value),
-            // An expired access token: one more try with a fresh session.
-            Err(error) if error.contains("HTTP 401") => {
-                self.drop_session();
-                Ok(call(&*self.session(config, token)?)?)
-            }
-            Err(error) => Err(error.into()),
-        }
+        Ok(call(&*self.session(config, token)?)?)
     }
 
     fn covers(&self) -> cloud::Covers {
@@ -821,7 +904,8 @@ impl OrbitLibrary {
     /// Book files in the Dropbox folder, with the book each one is on this shelf.
     pub fn remote_books(&self, config: CloudConfig, token: String) -> Outcome<Vec<RemoteBook>> {
         let files = self.with_session(&config, &token, cloud::remote_books)?;
-        let shelf = self.shelf();
+        let mut shelf = self.shelf();
+        cloud::follow_names(&mut shelf, &files)?;
         let by_hash = shelf.by_dropbox_hash();
         Ok(files
             .into_iter()
@@ -847,7 +931,7 @@ impl OrbitLibrary {
         let covers = self.covers();
         let file = book.file();
         Ok(self
-            .with_session(&config, &token, |client| Ok(covers.get(client, &file)))?
+            .with_session(&config, &token, |client| covers.fetch(client, &file))?
             .into())
     }
 
@@ -872,7 +956,7 @@ impl OrbitLibrary {
     /// Saves a file of the app in the Dropbox folder, replacing the old one.
     pub fn write_cloud_file(&self, config: CloudConfig, token: String, name: String, text: String) -> Outcome<()> {
         let bytes = text.into_bytes();
-        self.with_session(&config, &token, |client| client.write_app_file(&name, bytes.clone()))
+        self.with_session(&config, &token, |client| client.write_app_file(&name, bytes))
     }
 
     /// Saves the original file of a book in the Dropbox folder, so Moon+
@@ -906,55 +990,43 @@ impl OrbitLibrary {
         self.shelf().dirty()
     }
 
-    /// Reading time and words of every book on the shelf, all devices together.
-    pub fn reading_summary(&self) -> ReadingSummary {
+    /// Reading time and words of all books, all devices together: the books on
+    /// the shelf, and those taken off it or read only on another device.
+    #[uniffi::method(default(sample = false))]
+    pub fn reading_summary(&self, sample: bool) -> ReadingSummary {
         let shelf = self.shelf();
-        let mut total = statistics::Counters::default();
-        let mut books = Vec::new();
-        for entry in shelf.books() {
-            let mut counters = statistics::Counters::default();
-            let devices = shelf.statistics(&entry.id);
-            let device_count = devices.len() as u32;
-            for device in devices.into_values() {
-                counters.add(device);
-            }
-            total.add(counters);
-            let progress = shelf.progress(&entry.id);
-            let shown = card(&shelf, entry);
-            books.push(BookStats {
-                id: entry.id.clone(),
-                title: shown.title,
-                author: shown.author,
-                seconds: counters.seconds,
-                words: counters.words as u64,
-                percent: progress.map_or(0., |p| p.percent),
-                devices: device_count,
-            });
+        if sample {
+            let example = Example::new(shelf.device(), None);
+            return summary(&example.totals(), example.books.iter().map(|book| book.percent));
         }
-        books.sort_by(|a, b| b.seconds.partial_cmp(&a.seconds).unwrap_or(std::cmp::Ordering::Equal));
-        let speed = statistics::reading_speed(0., 0, total.seconds, total.words, false);
-        ReadingSummary {
-            seconds: total.seconds,
-            words: total.words as u64,
-            words_per_minute: speed.words_per_minute,
-            measured: speed.source != statistics::SpeedSource::Default,
-            finished: books.iter().filter(|b| b.percent >= 0.995).count() as u32,
-            started: books.iter().filter(|b| b.percent > 0.).count() as u32,
-            books,
-        }
+        let totals = shelf.all_statistics();
+        let read = totals.iter().filter(|(_, devices)| sum(devices) != Counters::default());
+        let mut books: BTreeSet<&str> = read.map(|(id, _)| id.as_str()).collect();
+        books.extend(shelf.books().into_iter().map(|entry| entry.id.as_str()));
+        summary(&totals, books.into_iter().map(|id| shown(&shelf, id).percent))
     }
 }
 
-#[derive(uniffi::Record)]
-pub struct BookStats {
-    pub id: String,
-    pub title: String,
-    pub author: String,
-    pub seconds: f64,
-    pub words: u64,
-    pub percent: f32,
-    /// On how many devices the book was read.
-    pub devices: u32,
+/// The counters of all books together; `shares` are what is read of each book.
+fn summary(totals: &ByBook, shares: impl Iterator<Item = f32>) -> ReadingSummary {
+    let mut total = Counters::default();
+    for devices in totals.values() {
+        total.add(sum(devices));
+    }
+    let speed = statistics::reading_speed(0., 0, total.seconds, total.words, false);
+    let (mut started, mut finished) = (0, 0);
+    for percent in shares {
+        started += u32::from(percent > 0.);
+        finished += u32::from(percent >= FINISHED);
+    }
+    ReadingSummary {
+        seconds: total.seconds,
+        words: total.words as u64,
+        words_per_minute: speed.words_per_minute,
+        measured: speed.source != statistics::SpeedSource::Default,
+        started,
+        finished,
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -964,10 +1036,520 @@ pub struct ReadingSummary {
     pub words_per_minute: i32,
     /// The speed is measured (more than ten minutes read), not the default.
     pub measured: bool,
+    /// Books begun and read to the end.
     pub started: u32,
     pub finished: u32,
+}
+
+/// The period a report covers.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq)]
+pub enum ReportSpan {
+    Day,
+    Week,
+    Month,
+    Year,
+    All,
+}
+
+impl From<ReportSpan> for history::Span {
+    fn from(span: ReportSpan) -> Self {
+        match span {
+            ReportSpan::Day => Self::Day,
+            ReportSpan::Week => Self::Week,
+            ReportSpan::Month => Self::Month,
+            ReportSpan::Year => Self::Year,
+            ReportSpan::All => Self::All,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct ReportQuery {
+    pub span: ReportSpan,
+    /// Any day inside the wanted period, yyyymmdd (ignored for `All`).
+    pub date: u32,
+    pub today: u32,
+    /// Only this book, or everything.
+    pub book_id: Option<String>,
+    /// Not the reading of this reader but the invented one of the example.
+    #[uniffi(default = false)]
+    pub sample: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct DayTotal {
+    /// yyyymmdd
+    pub date: u32,
+    pub seconds: f64,
+    pub words: u64,
+}
+
+impl From<history::Day> for DayTotal {
+    fn from(day: history::Day) -> Self {
+        Self {
+            date: day.date,
+            seconds: day.read.seconds,
+            words: day.read.words as u64,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct ReportBar {
+    /// Day: hour 0..=23. Week, Month: yyyymmdd. Year, All: yyyymm.
+    pub key: u32,
+    pub seconds: f64,
+    pub words: u64,
+    /// Seconds by device, in the order of `ReadingReport.devices`.
+    pub devices: Vec<f64>,
+    /// Seconds and words by book, in the order of `ReadingReport.books`.
+    pub books: Vec<f64>,
+    pub book_words: Vec<u64>,
+}
+
+#[derive(uniffi::Record)]
+pub struct ReportDevice {
+    pub device: String,
+    /// Whether it is this device.
+    pub own: bool,
+    pub seconds: f64,
+    pub words: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct ReportBook {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    /// Empty when there is none, like the number in it ("2", "2.5").
+    pub series: String,
+    pub number: String,
+    /// Absolute path of the cover; `sample:<name>` for the drawn one of a book of
+    /// the example.
+    pub cover_path: Option<String>,
+    pub seconds: f64,
+    pub words: u64,
+    pub percent: f32,
+    /// False for a book read elsewhere or taken off this shelf; its title then
+    /// comes from the position record.
+    pub on_shelf: bool,
+}
+
+/// Reading within one period.
+#[derive(uniffi::Record)]
+pub struct ReadingReport {
+    /// First and last day of the period, yyyymmdd (`All`: the first day with
+    /// reading .. today).
+    pub from: u32,
+    pub to: u32,
+    /// Always complete and dense: 24 hours, 7 days, all days of the month, 12
+    /// months; `All`: every month from the first reading to today.
+    pub bars: Vec<ReportBar>,
+    pub seconds: f64,
+    pub words: u64,
+    /// Words / minutes, 0 when less than a minute was read.
+    pub words_per_minute: i32,
+    /// The same length of time just before; for a period that is still going
+    /// on, only its same elapsed part. 0 for `All`.
+    pub previous_seconds: f64,
+    pub previous_words: u64,
+    /// Something was read before the period.
+    pub has_earlier: bool,
+    /// The period ended before today, so there is a later one to go to.
+    pub has_later: bool,
+    /// Days with at least a minute of reading.
+    pub active_days: u32,
+    /// Days of the period that have passed, today included.
+    pub days: u32,
+    pub best_day: Option<DayTotal>,
+    /// Seconds by hour of the day (24).
+    pub hours: Vec<f64>,
+    /// Seconds by weekday and hour (7 * 24, Monday first).
+    pub week_hours: Vec<f64>,
     /// The most read first.
-    pub books: Vec<BookStats>,
+    pub books: Vec<ReportBook>,
+    pub devices: Vec<ReportDevice>,
+    /// Counted before reading had dates; only for `All`, and included in its
+    /// totals (not in the bars).
+    pub undated_seconds: f64,
+    pub undated_words: u64,
+    /// Every day from `from` to the last one that has passed, dense.
+    pub by_day: Vec<DayTotal>,
+}
+
+/// Days in a row with reading.
+#[derive(uniffi::Record)]
+pub struct ReadingStreak {
+    /// Up to today; a today still without reading does not break the row that
+    /// ended yesterday.
+    pub current: u32,
+    pub best: u32,
+    pub today_seconds: f64,
+    pub today_words: u64,
+    /// The last 53 weeks, dense, from a Monday to today.
+    pub days: Vec<DayTotal>,
+}
+
+/// Everything about the reading of one book.
+#[derive(uniffi::Record)]
+pub struct BookReport {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    /// Both empty when there is none.
+    pub series: String,
+    pub number: String,
+    pub cover_path: Option<String>,
+    pub on_shelf: bool,
+    pub percent: f32,
+    pub seconds: f64,
+    pub words: u64,
+    /// Measured on this book, 0 when less than a minute was read.
+    pub words_per_minute: i32,
+    /// First and last day with reading, None when nothing has a date yet.
+    pub first_day: Option<u32>,
+    pub last_day: Option<u32>,
+    pub active_days: u32,
+    /// Words of the whole book and after the current position; 0 when the text
+    /// is not on this device.
+    pub total_words: u64,
+    pub words_left: u64,
+    /// At the speed of `reading_pace`; None when unknown or finished.
+    pub minutes_left: Option<u32>,
+    /// The day the book ends at the pace of the last 14 days; None when
+    /// unknown, finished, or over 5 years away.
+    pub finish_date: Option<u32>,
+    /// Every day from `first_day` to `last_day`, dense.
+    pub days: Vec<DayTotal>,
+    pub best_day: Option<DayTotal>,
+    /// Seconds by hour of the day (24).
+    pub hours: Vec<f64>,
+    pub devices: Vec<ReportDevice>,
+    pub undated_seconds: f64,
+    pub undated_words: u64,
+}
+
+/// A chapter as the map of a book shows it.
+#[derive(uniffi::Record)]
+pub struct MapChapter {
+    pub title: String,
+    pub words: u32,
+    pub bookmarks: u32,
+}
+
+/// The chapters of a book with the place of the reader.
+#[derive(uniffi::Record)]
+pub struct BookMap {
+    pub chapters: Vec<MapChapter>,
+    /// The chapter the reader is in, and the part of it that is read, 0 to 1.
+    pub chapter: u32,
+    pub within: f32,
+    /// The speed of `reading_pace`.
+    pub words_per_minute: i32,
+}
+
+/// The invented shelf of the example and its reading, made anew for every call:
+/// nothing of it is kept.
+struct Example {
+    books: Vec<sample::Book>,
+    history: History,
+}
+
+impl Example {
+    /// Today is shown as it looks in the evening: at breakfast the page of the day
+    /// would have nothing to show.
+    const HOUR: u32 = 22;
+
+    /// The reading up to this day; None when only the totals are wanted, which are
+    /// the same on every day. The first of its three devices is this one.
+    fn new(device: &str, today: Option<u32>) -> Self {
+        let books = sample::library();
+        let plans: Vec<sample::Plan> = books.iter().map(sample::Book::plan).collect();
+        let devices = [device, "android-example", "desktop-example"];
+        let history = sample::reading(&plans, devices, today.unwrap_or(20261201), Self::HOUR);
+        Self { books, history }
+    }
+
+    fn book(&self, id: &str) -> Option<&sample::Book> {
+        self.books.iter().find(|book| book.id == id)
+    }
+
+    /// Counters by book and device. Not for the reports: they take what the hours
+    /// do not explain for reading without a date.
+    fn totals(&self) -> ByBook {
+        let of_device = |hours: &BTreeMap<history::Hour, history::Slot>| {
+            hours.values().fold(Counters::default(), |mut total, slot| {
+                total.add(Counters { seconds: slot.0, words: slot.1 });
+                total
+            })
+        };
+        self.history
+            .iter()
+            .map(|(id, devices)| (id.clone(), devices.iter().map(|(name, hours)| (name.clone(), of_device(hours))).collect()))
+            .collect()
+    }
+
+    fn shown(&self, id: &str) -> Shown {
+        self.book(id).map_or_else(Shown::default, |book| Shown {
+            title: book.title.into(),
+            author: book.author.into(),
+            series: book.series.into(),
+            number: book.number.into(),
+            cover_path: Some(format!("sample:{}", book.cover)),
+            percent: book.percent,
+            on_shelf: true,
+        })
+    }
+
+    fn map(&self, id: &str) -> Option<BookMap> {
+        let book = self.book(id)?;
+        let (chapter, within) = book.place();
+        let chapters = book.chapters.iter().enumerate().map(|(index, chapter)| MapChapter {
+            // As most files name their chapters.
+            title: format!("Глава {}. {}", index + 1, chapter.title),
+            words: chapter.words as u32,
+            bookmarks: chapter.marks as u32,
+        });
+        Some(BookMap {
+            chapters: chapters.collect(),
+            chapter: chapter as u32,
+            within,
+            words_per_minute: pace(&self.totals(), id),
+        })
+    }
+}
+
+/// `own`: the identifier of this device.
+fn report_devices(own: &str, devices: Vec<history::Share>) -> Vec<ReportDevice> {
+    devices
+        .into_iter()
+        .map(|share| ReportDevice {
+            own: share.id == own,
+            device: share.id,
+            seconds: share.read.seconds,
+            words: share.read.words as u64,
+        })
+        .collect()
+}
+
+/// The report of the core with what it does not know: how the books are called and
+/// which device is this one.
+fn with_titles(report: history::Report, own: &str, shown: impl Fn(&str) -> Shown) -> ReadingReport {
+    ReadingReport {
+        from: report.from,
+        to: report.to,
+        bars: report
+            .bars
+            .into_iter()
+            .map(|bar| ReportBar {
+                key: bar.key,
+                seconds: bar.read.seconds,
+                words: bar.read.words as u64,
+                devices: bar.devices,
+                books: bar.books.iter().map(|read| read.seconds).collect(),
+                book_words: bar.books.iter().map(|read| read.words as u64).collect(),
+            })
+            .collect(),
+        seconds: report.total.seconds,
+        words: report.total.words as u64,
+        words_per_minute: history::words_per_minute(report.total),
+        previous_seconds: report.previous.seconds,
+        previous_words: report.previous.words as u64,
+        has_earlier: report.has_earlier,
+        has_later: report.has_later,
+        active_days: report.active_days,
+        days: report.days,
+        best_day: report.best_day.map(Into::into),
+        hours: report.hours,
+        week_hours: report.week_hours,
+        books: report
+            .books
+            .into_iter()
+            .map(|share| {
+                let shown = shown(&share.id);
+                ReportBook {
+                    id: share.id,
+                    title: shown.title,
+                    author: shown.author,
+                    series: shown.series,
+                    number: shown.number,
+                    cover_path: shown.cover_path,
+                    seconds: share.read.seconds,
+                    words: share.read.words as u64,
+                    percent: shown.percent,
+                    on_shelf: shown.on_shelf,
+                }
+            })
+            .collect(),
+        devices: report_devices(own, report.devices),
+        undated_seconds: report.undated.seconds,
+        undated_words: report.undated.words as u64,
+        by_day: report.by_day.into_iter().map(Into::into).collect(),
+    }
+}
+
+/// What is still to be read of a book.
+struct Left {
+    /// Words of the whole book and after the place of the reader.
+    total: u64,
+    words: u64,
+    /// The speed of `reading_pace`.
+    words_per_minute: i32,
+}
+
+fn about_book(id: String, today: u32, read: history::BookDays, own: &str, shown: Shown, left: Left) -> BookReport {
+    let minutes_left = (left.words > 0 && shown.percent < FINISHED)
+        .then(|| statistics::remaining_minutes(left.words as usize, left.words_per_minute))
+        .flatten()
+        .map(|minutes| minutes as u32);
+    BookReport {
+        title: shown.title,
+        author: shown.author,
+        series: shown.series,
+        number: shown.number,
+        cover_path: shown.cover_path,
+        on_shelf: shown.on_shelf,
+        percent: shown.percent,
+        seconds: read.total.seconds,
+        words: read.total.words as u64,
+        words_per_minute: history::words_per_minute(read.total),
+        first_day: read.days.first().map(|day| day.date),
+        last_day: read.days.last().map(|day| day.date),
+        active_days: read.active_days,
+        total_words: left.total,
+        words_left: left.words,
+        finish_date: minutes_left.and_then(|minutes| history::finish_date(&read.days, minutes, today)),
+        minutes_left,
+        days: read.days.into_iter().map(Into::into).collect(),
+        best_day: read.best_day.map(Into::into),
+        hours: read.hours,
+        devices: report_devices(own, read.devices),
+        undated_seconds: read.undated.seconds,
+        undated_words: read.undated.words as u64,
+        id,
+    }
+}
+
+/// The statistics. With `sample` they are those of the example, an invented shelf
+/// with a year of reading, whatever is in the library.
+#[uniffi::export]
+impl OrbitLibrary {
+    /// Reading within a day, week, month, year or all time.
+    pub fn reading_report(&self, query: ReportQuery) -> ReadingReport {
+        let shelf = self.shelf();
+        let ask = history::Query {
+            span: query.span.into(),
+            date: query.date,
+            today: query.today,
+            book: query.book_id.as_deref(),
+        };
+        if query.sample {
+            let example = Example::new(shelf.device(), Some(query.today));
+            let report = history::report(&example.history, &ByBook::new(), ask);
+            return with_titles(report, shelf.device(), |id| example.shown(id));
+        }
+        let report = history::report(shelf.history(), &shelf.all_statistics(), ask);
+        with_titles(report, shelf.device(), |id| shown(&shelf, id))
+    }
+
+    /// Days in a row with reading, and every day of the last year.
+    #[uniffi::method(default(sample = false))]
+    pub fn reading_streak(&self, today: u32, sample: bool) -> ReadingStreak {
+        let shelf = self.shelf();
+        let streak = if sample {
+            history::streak(&Example::new(shelf.device(), Some(today)).history, today)
+        } else {
+            history::streak(shelf.history(), today)
+        };
+        ReadingStreak {
+            current: streak.current,
+            best: streak.best,
+            today_seconds: streak.today.seconds,
+            today_words: streak.today.words as u64,
+            days: streak.days.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// When and how fast a book was read, and when it will end. Works for every
+    /// book this device has heard of, on the shelf or not.
+    #[uniffi::method(default(sample = false))]
+    pub fn book_report(&self, id: String, today: u32, sample: bool) -> Outcome<BookReport> {
+        let shelf = self.shelf();
+        if sample {
+            let example = Example::new(shelf.device(), Some(today));
+            let book = example.book(&id).ok_or_else(|| "Неизвестная книга".to_string())?;
+            let left = Left {
+                total: book.words() as u64,
+                words: (book.words() - book.words_read()) as u64,
+                words_per_minute: pace(&example.totals(), &id),
+            };
+            let read = history::book_days(&example.history, &ByBook::new(), &id, today);
+            return Ok(about_book(id, today, read, shelf.device(), example.shown(book.id), left));
+        }
+        let totals = shelf.all_statistics();
+        let entry = shelf.book(&id);
+        let heard_of = totals.contains_key(&id) || shelf.history().contains_key(&id) || shelf.last_record(&id).is_some();
+        let entry = match entry {
+            Ok(entry) => Some(entry),
+            Err(_) if heard_of => None,
+            Err(error) => return Err(error.into()),
+        };
+        let (total, words) = match entry {
+            None => (0, 0),
+            Some(entry) => {
+                let words = self.chapter_words(&shelf, entry);
+                let total: u64 = words.iter().map(|count| u64::from(*count)).sum();
+                let left = match shelf.progress(&id) {
+                    None => total,
+                    Some(place) => {
+                        let here = shelf
+                            .chapter(&id, place.chapter)
+                            .map_or(0, |c| statistics::words_after(&c.text, place.offset));
+                        here as u64 + words.iter().skip(place.chapter + 1).map(|count| u64::from(*count)).sum::<u64>()
+                    }
+                };
+                (total, left)
+            }
+        };
+        let left = Left { total, words, words_per_minute: pace(&totals, &id) };
+        let read = history::book_days(shelf.history(), &totals, &id, today);
+        let shown = shown(&shelf, &id);
+        Ok(about_book(id, today, read, shelf.device(), shown, left))
+    }
+
+    /// The chapters of a book with the place of the reader; None when its text is
+    /// not on this device.
+    #[uniffi::method(default(sample = false))]
+    pub fn book_map(&self, id: String, sample: bool) -> Option<BookMap> {
+        let shelf = self.shelf();
+        if sample {
+            return Example::new(shelf.device(), None).map(&id);
+        }
+        let entry = shelf.book(&id).ok()?;
+        let progress = shelf.progress(&id);
+        let (chapter, offset) = progress.map_or((0, 0), |place| (place.chapter, place.offset));
+        let mut bookmarks = vec![0; entry.chapters.len()];
+        for (chapter, _) in progress.into_iter().flat_map(|place| &place.bookmarks) {
+            // A mark from another device may lie behind the end of this text.
+            if let Some(count) = bookmarks.get_mut(*chapter) {
+                *count += 1;
+            }
+        }
+        let length = entry.chapters.get(chapter).map_or(0, |chapter| chapter.length);
+        let words = self.chapter_words(&shelf, entry);
+        Some(BookMap {
+            chapters: entry
+                .chapters
+                .iter()
+                .zip(words)
+                .zip(bookmarks)
+                .map(|((chapter, words), bookmarks)| MapChapter { title: chapter.title.clone(), words, bookmarks })
+                .collect(),
+            chapter: chapter as u32,
+            within: (offset as f32 / length.max(1) as f32).min(1.),
+            words_per_minute: pace(&shelf.all_statistics(), &id),
+        })
+    }
 }
 
 /// One place where the searched words were found.
@@ -1046,8 +1628,7 @@ fn section_title(entry: &Entry, chapter: usize, offset: usize) -> String {
     entry
         .toc
         .iter()
-        .filter(|t| t.chapter < chapter || (t.chapter == chapter && t.offset <= offset))
-        .last()
+        .rfind(|t| t.chapter < chapter || (t.chapter == chapter && t.offset <= offset))
         .map(|t| t.title.clone())
         .or_else(|| entry.chapters.get(chapter).map(|c| c.title.clone()))
         .unwrap_or_default()
@@ -1098,8 +1679,8 @@ mod tests {
 
     #[test]
     fn the_library_works_through_the_interface() {
-        let dir = format!("target/test-fixtures/ffi-{:x}", rand_suffix());
-        let library = OrbitLibrary::open(dir.clone()).unwrap();
+        let dir = folder("library");
+        let library = OrbitLibrary::open(dir.clone(), "mark".into(), 0).unwrap();
         assert!(library.books().is_empty());
         let card = library.add_book("sample.epub".into(), sample_book()).unwrap();
         assert_eq!((card.title.as_str(), card.chapters, card.started), ("Golden EPUB", 4, false));
@@ -1163,14 +1744,14 @@ mod tests {
         let first = &hits[0];
         let marked: String = first.snippet.chars().skip(first.mark_start as usize).take(first.mark_length as usize).collect();
         assert_eq!(marked.to_lowercase(), "глава");
-        library.add_reading(card.id.clone(), 700., 1400).unwrap();
-        let summary = library.reading_summary();
-        assert_eq!((summary.words, summary.books.len(), summary.words_per_minute, summary.measured), (1400, 1, 120, true));
+        library.add_reading(card.id.clone(), 700., 1400, 2026122220).unwrap();
+        let summary = library.reading_summary(false);
+        assert_eq!((summary.words, summary.started, summary.words_per_minute, summary.measured), (1400, 1, 120, true));
         let info = library.book_info(card.id.clone()).unwrap();
         assert_eq!((info.file_title.as_str(), info.card.rating), ("Golden EPUB", 4));
 
         // A restart of the app sees the same state.
-        let library = OrbitLibrary::open(dir).unwrap();
+        let library = OrbitLibrary::open(dir, "mark".into(), 0).unwrap();
         assert_eq!(library.last_book(), Some(card.id.clone()));
         let reopened = library.open_book(card.id.clone()).unwrap();
         assert_eq!((reopened.chapter, reopened.offset, reopened.bookmarks.len()), (1, 40, 1));
@@ -1180,11 +1761,211 @@ mod tests {
         assert!(library.books().is_empty());
     }
 
-    fn rand_suffix() -> u128 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+    #[test]
+    fn reports_count_books_that_are_not_on_the_shelf() {
+        const TODAY: u32 = 20261222;
+        let library = OrbitLibrary::open(folder("reports"), "mark".into(), 0).unwrap();
+        let id = library.add_book("sample.epub".into(), sample_book()).unwrap().id;
+        library.set_position(id.clone(), 1, 40).unwrap();
+        library.add_reading(id.clone(), 660., 1320, 2026122220).unwrap();
+        let edit = |series: &str, series_index: &str| BookEdit {
+            title: String::new(),
+            author: String::new(),
+            series: series.into(),
+            series_index: series_index.into(),
+            tags: String::new(),
+            favorite: false,
+            category: String::new(),
+            rating: 0,
+        };
+        library.edit_book(id.clone(), edit("Цикл", "2,5")).unwrap();
+
+        // Another device: this book, one it has a position for, and one of
+        // which only the counters are known.
+        let mut remote = library.shelf().snapshot();
+        let series = |name: &str| catalog::Edits { series: Some(name.into()), series_index: Some(3.), updated_at: 5, ..Default::default() };
+        remote.edits = [("far".to_string(), series("Дальний цикл")), ("dark".to_string(), series(""))].into();
+        remote.progress[0].book_id = "far".into();
+        remote.progress[0].title = "Далёкая книга".into();
+        remote.progress[0].percent = 0.4;
+        remote.statistics.clear();
+        remote.history.clear();
+        for (book, seconds, hour) in [(id.as_str(), 60., 2026122110), ("far", 1200., 2026121510), ("dark", 30., 2026122109)] {
+            remote.statistics.entry(book.into()).or_default().insert("pc".into(), Counters { seconds: seconds + 100., words: 200 });
+            history::add(&mut remote.history, book, "pc", hour, seconds, 100);
+        }
+        library.shelf().merge(remote).unwrap();
+
+        let query = |span, book_id| ReportQuery { span, date: TODAY, today: TODAY, book_id, sample: false };
+        let week = library.reading_report(query(ReportSpan::Week, None));
+        assert_eq!((week.seconds, week.words, week.previous_seconds), (750., 1520, 1200.));
+        assert_eq!((week.bars.len(), week.bars[1].devices.as_slice()), (7, [660., 0.].as_slice()));
+        // Books in the order of the list: this one, then the one of the other device.
+        assert_eq!((week.bars[0].books.as_slice(), week.bars[0].book_words.as_slice()), ([60., 30.].as_slice(), [100, 100].as_slice()));
+        assert_eq!((week.bars[1].books.as_slice(), week.bars[1].book_words.as_slice()), ([660., 0.].as_slice(), [1320, 0].as_slice()));
+        let days: Vec<_> = week.by_day.iter().map(|day| (day.date, day.seconds, day.words)).collect();
+        assert_eq!(days, [(20261221, 90., 200), (TODAY, 660., 1320)]);
+        assert_eq!((week.books[0].series.as_str(), week.books[0].number.as_str()), ("Цикл", "2.5"));
+        assert_eq!((week.devices[0].own, week.devices[1].device.as_str()), (true, "pc"));
+        assert_eq!(week.books[1].title, "Книга с другого устройства");
+        let all = library.reading_report(query(ReportSpan::All, None));
+        assert_eq!((all.seconds, all.undated_seconds, all.books.len()), (2250., 300., 3));
+        let far = &all.books[0];
+        assert_eq!((far.title.as_str(), far.author.as_str(), far.on_shelf, far.percent), ("Далёкая книга", "", false, 0.4));
+        // Only what was set by hand is known of its series; a number needs one.
+        assert_eq!((far.series.as_str(), far.number.as_str()), ("Дальний цикл", "3"));
+        let dark = all.books.iter().find(|book| book.id == "dark").unwrap();
+        assert_eq!((dark.series.as_str(), dark.number.as_str()), ("", ""));
+        let one = library.reading_report(query(ReportSpan::Week, Some("dark".into())));
+        assert_eq!((one.seconds, one.words_per_minute, one.books.len()), (30., 0, 1));
+
+        // The summary and the average speed count the same books.
+        let summary = library.reading_summary(false);
+        assert_eq!((summary.seconds, summary.started, summary.finished), (2250., 2, 0));
+        let streak = library.reading_streak(TODAY, false);
+        assert_eq!((streak.current, streak.best, streak.today_seconds, streak.days.len()), (2, 2, 660., 366));
+
+        let book = library.book_report(id.clone(), TODAY, false).unwrap();
+        let words = library.reading_pace(id.clone()).unwrap().chapter_words;
+        let text = library.chapter(id.clone(), 1).unwrap().text;
+        let after: String = text.chars().skip(40).collect();
+        assert_eq!(book.total_words, words.iter().map(|w| u64::from(*w)).sum::<u64>());
+        assert_eq!(book.words_left, statistics::words(&after) as u64 + u64::from(words[2]) + u64::from(words[3]));
+        assert_eq!((book.first_day, book.last_day, book.days.len()), (Some(20261221), Some(TODAY), 2));
+        assert_eq!((book.seconds, book.undated_seconds, book.devices.len()), (820., 100., 2));
+        assert!(book.on_shelf && book.minutes_left.is_some() && book.finish_date >= Some(TODAY));
+        assert_eq!((book.series.as_str(), book.number.as_str()), ("Цикл", "2.5"));
+        let far = library.book_report("far".into(), TODAY, false).unwrap();
+        assert_eq!((far.total_words, far.minutes_left, far.finish_date, far.on_shelf), (0, None, None, false));
+        assert!(library.book_report("nobody".into(), TODAY, false).is_err());
+
+        // Taken off the shelf, then deleted: the reading stays counted.
+        library.hide_book(id.clone()).unwrap();
+        let hidden = library.book_report(id.clone(), TODAY, false).unwrap();
+        assert!(!hidden.on_shelf && hidden.total_words > 0 && hidden.title == "Golden EPUB");
+        library.remove_book(id.clone()).unwrap();
+        assert_eq!(library.reading_summary(false).seconds, 2250.);
+        let removed = library.book_report(id, TODAY, false).unwrap();
+        assert_eq!((removed.title.as_str(), removed.seconds, removed.total_words), ("Golden EPUB", 820., 0));
+        // The last page has no time left.
+        let id = library.add_book("sample.epub".into(), sample_book()).unwrap().id;
+        library.set_position(id.clone(), 99, 1_000_000).unwrap();
+        let done = library.book_report(id, TODAY, false).unwrap();
+        assert_eq!((done.words_left, done.minutes_left, done.finish_date), (0, None, None));
+    }
+
+    #[test]
+    fn the_map_of_a_book_has_its_chapters_and_the_place() {
+        let library = OrbitLibrary::open(folder("map"), "mark".into(), 0).unwrap();
+        let id = library.add_book("sample.epub".into(), sample_book()).unwrap().id;
+        let map = || library.book_map(id.clone(), false).unwrap();
+        assert_eq!((map().chapter, map().within, map().words_per_minute), (0, 0., 220));
+        let outline = library.outline(id.clone()).unwrap();
+        let half = outline.chapters[1].length / 2;
+        library.set_position(id.clone(), 1, half).unwrap();
+        for (chapter, offset) in [(1, 40), (1, 60), (3, 0)] {
+            library.toggle_bookmark(id.clone(), chapter, offset).unwrap();
+        }
+        library.add_reading(id.clone(), 700., 1400, 2026122220).unwrap();
+        let there = map();
+        assert_eq!((there.chapter, there.words_per_minute), (1, 120));
+        assert!((there.within - 0.5).abs() < 0.02, "{}", there.within);
+        assert_eq!(there.chapters.iter().map(|chapter| chapter.bookmarks).collect::<Vec<_>>(), [0, 2, 0, 1]);
+        let words = library.reading_pace(id.clone()).unwrap().chapter_words;
+        assert_eq!(there.chapters.iter().map(|chapter| chapter.words).collect::<Vec<_>>(), words);
+        assert!(there.chapters.iter().zip(&outline.chapters).all(|(one, other)| one.title == other.title));
+        library.set_position(id.clone(), 99, 1_000_000).unwrap();
+        assert_eq!((map().chapter, map().within), (3, 1.));
+        // Taken off the shelf the text is still here, deleted it is not.
+        library.hide_book(id.clone()).unwrap();
+        assert_eq!(map().chapters.len(), 4);
+        library.remove_book(id.clone()).unwrap();
+        assert!(library.book_map(id.clone(), false).is_none() && library.book_map("nobody".into(), false).is_none());
+    }
+
+    #[test]
+    fn the_example_needs_no_book_on_the_shelf() {
+        const TODAY: u32 = 20261223;
+        let library = OrbitLibrary::open(folder("example"), "mark".into(), 0).unwrap();
+        let ask = |span, book_id: Option<&str>| {
+            let query = ReportQuery { span, date: TODAY, today: TODAY, book_id: book_id.map(str::to_owned), sample: true };
+            library.reading_report(query)
+        };
+        let same = |one: f64, other: f64| (one - other).abs() < 1e-3;
+        let all = ask(ReportSpan::All, None);
+        let summary = library.reading_summary(true);
+        assert_eq!((summary.started, summary.finished, summary.measured), (8, 5, true));
+        assert!(same(all.seconds, summary.seconds) && all.words == summary.words);
+        assert_eq!((all.books.len(), all.undated_seconds, all.undated_words), (8, 0., 0));
+        // This device is one of three.
+        let own: Vec<_> = all.devices.iter().filter(|device| device.own).map(|device| device.device.clone()).collect();
+        assert_eq!((all.devices.len(), own), (3, vec![library.device()]));
+
+        for book in &all.books {
+            let report = library.book_report(book.id.clone(), TODAY, true).unwrap();
+            assert!(same(report.seconds, book.seconds) && report.words == book.words && report.percent == book.percent);
+            assert_eq!((&report.title, &report.series, &report.number), (&book.title, &book.series, &book.number));
+            assert_eq!(report.cover_path, Some(format!("sample:{}", book.id)));
+            // The pages of a book agree with each other and with its map.
+            assert_eq!(report.words + report.words_left, report.total_words);
+            assert_eq!(report.minutes_left.is_none(), book.percent == 1.);
+            let map = library.book_map(book.id.clone(), true).unwrap();
+            let words = |chapters: &[MapChapter]| chapters.iter().map(|chapter| u64::from(chapter.words)).sum::<u64>();
+            assert_eq!(words(&map.chapters), report.total_words);
+            let (before, now) = (words(&map.chapters[..map.chapter as usize]), &map.chapters[map.chapter as usize]);
+            assert!((before as f32 + map.within * now.words as f32 - book.words as f32).abs() < 1., "{}", book.title);
+            assert!((map.words_per_minute - report.words_per_minute).abs() <= 1, "{}", book.title);
+        }
+        let mayak = library.book_report("mayak".into(), TODAY, true).unwrap();
+        assert_eq!((mayak.series.as_str(), mayak.number.as_str(), mayak.on_shelf), ("Хроники побережья", "1", true));
+        assert!(mayak.finish_date > Some(TODAY), "the book read now has a day it will end");
+        let map = library.book_map("mayak".into(), true).unwrap();
+        assert_eq!((map.chapter, map.chapters[11].title.as_str()), (11, "Глава 12. Сто двенадцать ступеней"));
+        let sol = library.book_report("sol".into(), TODAY, true).unwrap();
+        assert_eq!((sol.seconds, sol.first_day, sol.finish_date, sol.words_left), (0., None, None, sol.total_words));
+
+        // The days fit the row and the day of today, which is seen in the evening.
+        let streak = library.reading_streak(TODAY, true);
+        assert!((9..=14).contains(&streak.current) && (25..=40).contains(&streak.best));
+        let day = ask(ReportSpan::Day, None);
+        assert!(day.seconds > 1_200. && same(day.seconds, streak.today_seconds) && day.by_day.len() == 1);
+        assert_eq!(ask(ReportSpan::Month, Some("mayak")).books.len(), 1);
+        assert!(library.book_report("nobody".into(), TODAY, true).is_err() && library.book_map("nobody".into(), true).is_none());
+
+        // Nothing of it is kept or sent.
+        assert!(library.books().is_empty() && !library.sync_pending());
+        assert_eq!((library.reading_summary(false).seconds, library.reading_streak(TODAY, false).best), (0., 0));
+        assert!(library.shelf().snapshot().history.is_empty());
+    }
+
+    /// `cargo test --release -p orbit-ffi -- --ignored --nocapture quick`
+    #[test]
+    #[ignore = "measures time; run it in release"]
+    fn the_map_of_a_long_book_is_quick() {
+        let library = OrbitLibrary::open(folder("long"), "mark".into(), 0).unwrap();
+        let text = "Утром шторм ушёл на восток, оставив после себя чистое небо. ".repeat(130);
+        let chapters: String = (1..=260).map(|n| format!("<section><title><p>Глава {n}</p></title><p>{text}</p></section>")).collect();
+        let book = format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\"><description><title-info>\
+             <book-title>Долгая книга</book-title></title-info></description><body>{chapters}</body></FictionBook>"
+        );
+        let id = library.add_book("long.fb2".into(), book.into_bytes()).unwrap().id;
+        library.set_position(id.clone(), 130, 40).unwrap();
+        for what in ["first", "second"] {
+            let start = std::time::Instant::now();
+            let map = library.book_map(id.clone(), false).unwrap();
+            let words: u32 = map.chapters.iter().map(|chapter| chapter.words).sum();
+            println!("{what} map of {} chapters, {words} words: {:?}", map.chapters.len(), start.elapsed());
+        }
+        let start = std::time::Instant::now();
+        library.book_report("mayak".into(), 20261223, true).unwrap();
+        println!("a page of the example: {:?}", start.elapsed());
+    }
+
+    /// A new folder. The name keeps apart tests that start at the same tick of the clock.
+    fn folder(name: &str) -> String {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        format!("target/test-fixtures/ffi-{name}-{:x}", now.as_nanos())
     }
 }
 

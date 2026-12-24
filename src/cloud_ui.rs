@@ -60,6 +60,8 @@ impl App {
             .store
             .moon_links
             .iter()
+            // Links of older versions do not know when their file was written: looked at once more.
+            .filter(|(_, link)| link.modified > 0)
             .map(|(id, link)| (id.clone(), link.revision.clone()))
             .collect();
         for (id, (revision, _)) in &self.moon_unreadable {
@@ -89,7 +91,7 @@ impl App {
                 return None;
             }
             expected = Some(revision.clone());
-        } else if link.map_or(here == (0, 0), |link| (link.chapter, link.offset) == here) {
+        } else if link.map_or(here == (0, 0), |link| link.holds(here.0, here.1)) {
             return None;
         }
         if target.is_none()
@@ -140,7 +142,7 @@ impl App {
             .store
             .moon_links
             .get(&book.id)
-            .is_some_and(|link| (link.chapter, link.offset) == here)
+            .is_some_and(|link| link.holds(here.0, here.1))
         {
             return Some(MOON_IN_SYNC);
         }
@@ -569,19 +571,23 @@ impl App {
                 Some(link) if !found.decisive => link.spacing,
                 _ => found.spacing,
             };
-            let own = incoming
-                .position
-                .as_ref()
-                .is_some_and(|position| position.device == self.store.device);
+            let writer = incoming.writer();
+            let own = writer == self.store.device;
+            let by_orbit = own || moon::by_orbit(writer);
             let local = self
                 .store
                 .progress
                 .get(&id)
                 .filter(|p| p.text_revision.as_ref() == self.text_revisions.get(&id));
-            let decision = if own {
-                moon::Incoming::Keep
-            } else {
+            let read_at = local.map_or(0, |p| p.read_at());
+            let decision = if !by_orbit {
                 moon::incoming(&found, incoming.modified, local, link)
+            } else if read_at == 0 {
+                // The progress file does not know the book: this is better than its beginning.
+                moon::Incoming::Adopt
+            } else {
+                // The progress file has told more about it already.
+                moon::Incoming::Keep
             };
             // The link holds what the .po file means here; a tablet echo of our
             // own position is pinned to the local page so it is not sent back.
@@ -589,16 +595,32 @@ impl App {
                 (moon::Incoming::Record, Some(local)) => (local.chapter, local.offset),
                 _ => (found.chapter, found.offset),
             };
-            self.store.moon_links.insert(
-                id.clone(),
-                moon::Link {
-                    revision: incoming.revision.clone(),
-                    chapter,
-                    offset,
-                    spacing,
-                },
-            );
+            let mut link = moon::Link {
+                revision: incoming.revision.clone(),
+                chapter,
+                offset,
+                spacing,
+                modified: incoming.modified,
+                by_orbit,
+                agreed: Some(0),
+                writer: writer.to_owned(),
+            };
             if decision != moon::Incoming::Adopt {
+                if local.is_some_and(|p| link.holds(p.chapter, p.offset)) {
+                    // Opened there again in Moon+ Reader: that is later than what a third
+                    // device read in between. Or version 0.4.0 took the place over here and
+                    // noted the hour of that: the file knows better when it was read.
+                    let progress = self.progress(i);
+                    if !by_orbit && (incoming.modified > progress.updated_at || (!progress.timed && incoming.modified > 0)) {
+                        (progress.updated_at, progress.timed) = (incoming.modified, true);
+                    } else if by_orbit && !progress.timed && !own && (1..progress.updated_at).contains(&incoming.modified) {
+                        // The same, taken over from another Orbit device: read there before
+                        // the file was written.
+                        progress.updated_at = incoming.modified;
+                    }
+                    link.agreed = Some(progress.updated_at);
+                }
+                self.store.moon_links.insert(id, link);
                 continue;
             }
             self.moon_refused = None;
@@ -610,6 +632,12 @@ impl App {
             progress.chapter = found.chapter;
             progress.offset = found.offset;
             self.touch(i);
+            // It was read when the tablet says, not now. What another Orbit device wrote
+            // for Moon+ Reader is only a hint until the progress file tells more.
+            let stamp = if by_orbit { 0 } else { incoming.modified.max(read_at + 1) };
+            self.progress(i).updated_at = stamp;
+            link.agreed = Some(stamp);
+            self.store.moon_links.insert(id.clone(), link);
             if self.selected == Some(i) {
                 // "Back" returns to the page this computer was on.
                 self.history = before.into_iter().filter(|old| *old != (0, 0)).collect();

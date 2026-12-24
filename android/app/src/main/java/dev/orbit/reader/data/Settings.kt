@@ -3,10 +3,14 @@ package dev.orbit.reader.data
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.orbit.reader.core.ShelfGroup
 import dev.orbit.reader.core.ShelfSort
+import dev.orbit.reader.look.LightChoice
+import dev.orbit.reader.look.Theme
+import kotlin.math.roundToInt
 
 enum class ThemeMode { System, Light, Dark }
 
@@ -17,9 +21,9 @@ class Settings(context: Context) {
     private val reloads = ArrayList<() -> Unit>()
 
     private var storedFont by mutableFloatStateOf(prefs.getFloat(FONT, DEFAULT_FONT))
-    private var storedTheme by mutableStateOf(
-        ThemeMode.entries.getOrElse(prefs.getInt(THEME, 0)) { ThemeMode.System }
-    )
+    private var storedTheme by mutableStateOf(storedMode())
+    /** Dark unless something else was chosen: the program is a night with one book as its light. */
+    private fun storedMode() = ThemeMode.entries.getOrElse(prefs.getInt(THEME, ThemeMode.Dark.ordinal)) { ThemeMode.Dark }
     private var storedSpread by mutableStateOf(prefs.getBoolean(SPREAD, true))
     private var storedJustify by mutableStateOf(prefs.getBoolean(JUSTIFY, true))
 
@@ -37,6 +41,34 @@ class Settings(context: Context) {
             storedTheme = value
             prefs.edit().putInt(THEME, value.ordinal).apply()
         }
+
+    /** The colour of the light: that of the open book, or one that stays the same. */
+    var light: LightChoice
+        get() = LightChoice.entries.firstOrNull { it.key == lightWords.value } ?: LightChoice.Book
+        set(value) = lightWords.set(value.key)
+
+    /** Pure black under everything at night, for screens where black costs no battery. */
+    var blackGround: Boolean
+        get() = blackFlag.value
+        set(value) = blackFlag.set(value)
+
+    /** All of these at once, as the look of the program asks for them. */
+    val look: Theme get() = Theme(theme, light, blackGround, eink)
+
+    /** The colours of the book that gave the light last: the first frame of the next start has them already. */
+    var lampPalette: Int
+        get() = lampNumber.value
+        set(value) = lampNumber.set(value)
+
+    /** The book that hangs in the sky of the library when it is not the one that was read last; empty: that one. */
+    var skyBook: String
+        get() = skyWords.value
+        set(value) = skyWords.set(value)
+
+    /** The shelf shows covers side by side instead of spines. */
+    var shelfGrid: Boolean
+        get() = gridFlag.value
+        set(value) = gridFlag.set(value)
 
     /** Two pages side by side when the screen is wide enough. */
     var spread: Boolean
@@ -106,6 +138,15 @@ class Settings(context: Context) {
         }
     }
 
+    private inner class Whole(private val key: String, private val default: Int, private val range: IntRange) {
+        var value by mutableIntStateOf(prefs.getInt(key, default).coerceIn(range))
+        init { reloads += { value = prefs.getInt(key, default).coerceIn(range) } }
+        fun set(number: Int) {
+            value = number.coerceIn(range)
+            prefs.edit().putInt(key, value).apply()
+        }
+    }
+
     private inner class Flag(private val key: String, private val default: Boolean) {
         var value by mutableStateOf(prefs.getBoolean(key, default))
         init { reloads += { value = prefs.getBoolean(key, default) } }
@@ -124,11 +165,24 @@ class Settings(context: Context) {
         }
     }
 
+    private val lightWords = Words("light", LightChoice.Book.key)
+    private val blackFlag = Flag("black_ground", false)
+    private val lampNumber = Whole(LAMP, 6, 0..13)
+    private val skyWords = Words(SKY, "")
+    private val gridFlag = Flag("shelf_grid", false)
+    private val bookLineFlag = Flag("book_line", true)
     private val turnChoice = Choice("turn_style", TurnStyle.entries, TurnStyle.Curl)
     private val leftChoice = Choice("tap_left", TapAction.entries, TapAction.Back)
     private val rightChoice = Choice("tap_right", TapAction.entries, TapAction.Forward)
     private val speedNumber = Amount("turn_speed", 1f, 0.4f..2.5f)
     private val autoNumber = Amount("auto_turn", 1f, 0.3f..3f)
+    private val autoSpeedNumber = Whole("auto_wpm", 0, 0..MAX_AUTO_SPEED)
+    private val endByPaceFlag = Flag("auto_end_by_pace", true)
+    private val endPauseNumber = Whole("auto_end_seconds", 5, 0..60)
+    private val rotationChoice = Choice(ROTATION, ScreenLock.entries, ScreenLock.Free)
+    private val goalNumber = Whole("daily_goal", 30, 0..600)
+    private val touchedFlag = Flag(STATS_TOUCHED, false)
+    private val pulledFlag = Flag(SHELF_TOUCHED, false)
     private val spacingNumber = Amount("line_spacing", 1.45f, 1.1f..2.2f)
     private val marginNumber = Amount("margins", 1f, 0.3f..2.5f)
     private val gutterNumber = Amount("gutter", 1f, 0.2f..3f)
@@ -196,12 +250,64 @@ class Settings(context: Context) {
         }
 
     /**
-     * Time an automatic page turn waits, against the reading speed: 1 waits
-     * exactly as long as reading the words on the screen takes.
+     * Speed of automatic turning and scrolling in words per minute, for a
+     * reader whose measured speed is `pace`. Until a speed is chosen it follows
+     * the measured one (with the multiplier older versions had instead).
      */
-    var autoTurn: Float
-        get() = autoNumber.value
-        set(value) = autoNumber.set(value)
+    fun autoSpeed(pace: Int): Int =
+        (if (autoFollowsPace) (pace.coerceAtLeast(MIN_AUTO_SPEED) / autoNumber.value).roundToInt() else autoSpeedNumber.value)
+            .coerceIn(MIN_AUTO_SPEED, MAX_AUTO_SPEED)
+
+    /** Turns the multiplier of older versions into words per minute, once the speed is known. */
+    fun adoptOldAutoTurn(pace: Int) {
+        if (autoFollowsPace && autoNumber.value != 1f) chooseAutoSpeed((autoSpeed(pace) / 10f).roundToInt() * 10)
+    }
+
+    /** Whether automatic reading goes at the measured speed of the reader. */
+    val autoFollowsPace: Boolean get() = autoSpeedNumber.value == 0
+
+    /** Chooses the speed in words per minute; null goes back to the measured one. */
+    fun chooseAutoSpeed(wordsPerMinute: Int?) {
+        autoNumber.set(1f)
+        autoSpeedNumber.set(wordsPerMinute?.coerceIn(MIN_AUTO_SPEED, MAX_AUTO_SPEED) ?: 0)
+    }
+
+    /**
+     * At the end of a chapter automatic scrolling waits as long as reading the
+     * rest of the screen takes; off, it waits `autoEndSeconds`.
+     */
+    var autoEndByPace: Boolean
+        get() = endByPaceFlag.value
+        set(value) = endByPaceFlag.set(value)
+
+    var autoEndSeconds: Int
+        get() = endPauseNumber.value
+        set(value) = endPauseNumber.set(value)
+
+    /** The screen stays upright or sideways however the device is held. */
+    var screenLock: ScreenLock
+        get() = rotationChoice.value
+        set(value) = rotationChoice.set(value)
+
+    /** Minutes of reading a day the reader aims at; 0 without a goal. */
+    var dailyGoal: Int
+        get() = goalNumber.value
+        set(value) = goalNumber.set(value)
+
+    /** The thin line at the foot of the page: the whole book, with a point where one is. */
+    var bookLine: Boolean
+        get() = bookLineFlag.value
+        set(value) = bookLineFlag.set(value)
+
+    /** A chart of the statistics was moved by a finger once: nobody has to be told any more that it can be. */
+    var statsTouched: Boolean
+        get() = touchedFlag.value
+        set(value) = touchedFlag.set(value)
+
+    /** The same for the shelf: a book was taken out of it once. */
+    var shelfTouched: Boolean
+        get() = pulledFlag.value
+        set(value) = pulledFlag.set(value)
 
     /** Colours of the page. Choosing one also remembers it as the day or the night theme. */
     var readerTheme: ReaderTheme
@@ -324,7 +430,7 @@ class Settings(context: Context) {
     /** Values kept apart from the rest: re-read by hand after an import. */
     private fun reloadOwn() {
         storedFont = prefs.getFloat(FONT, DEFAULT_FONT).coerceIn(MIN_FONT, MAX_FONT)
-        storedTheme = ThemeMode.entries.getOrElse(prefs.getInt(THEME, 0)) { ThemeMode.System }
+        storedTheme = storedMode()
         storedSpread = prefs.getBoolean(SPREAD, true)
         storedJustify = prefs.getBoolean(JUSTIFY, true)
         storedGroup = ShelfGroup.entries.getOrElse(prefs.getInt(GROUP, 0)) { ShelfGroup.ALL }
@@ -344,6 +450,7 @@ class Settings(context: Context) {
     fun exportJson(device: String): String {
         val values = org.json.JSONObject()
         for ((key, value) in prefs.all.toSortedMap()) {
+            if (key in OWN) continue
             val item = org.json.JSONObject()
             when (value) {
                 is Boolean -> item.put("b", value)
@@ -383,6 +490,7 @@ class Settings(context: Context) {
     fun applyExport(exported: Exported, fontExists: (String) -> Boolean) {
         val edit = prefs.edit()
         for (key in exported.values.keys()) {
+            if (key in OWN) continue
             val item = exported.values.optJSONObject(key) ?: continue
             when {
                 item.has("b") -> edit.putBoolean(key, item.getBoolean("b"))
@@ -407,6 +515,9 @@ class Settings(context: Context) {
         const val MAX_FONT = 34f
         const val DEFAULT_FONT = 19f
         const val MIN_BRIGHTNESS = -0.6f
+        /** Limits of automatic reading, in words per minute. */
+        const val MIN_AUTO_SPEED = 60
+        const val MAX_AUTO_SPEED = 1000
         const val EXPORT_FORMAT = "orbit-reader-settings"
         /** Name of the settings file in the Dropbox folder. */
         const val CLOUD_FILE = "orbit-settings-v1.json"
@@ -414,6 +525,13 @@ class Settings(context: Context) {
             ToolButton.DayNight, ToolButton.Chapters, ToolButton.Bookmarks, ToolButton.Search,
             ToolButton.Auto, ToolButton.Look,
         )
+        private const val ROTATION = "screen_lock"
+        private const val STATS_TOUCHED = "stats_touched"
+        private const val SHELF_TOUCHED = "shelf_touched"
+        private const val LAMP = "lamp_palette"
+        private const val SKY = "sky_book"
+        /** Settings of this very device: neither exported nor imported. The last one is a leaving of 0.5.0, books take their colours from the covers now. */
+        private val OWN = setOf(ROTATION, STATS_TOUCHED, SHELF_TOUCHED, LAMP, SKY, "book_hues")
         private const val FONT = "font_size"
         private const val THEME = "theme"
         private const val SPREAD = "spread"
@@ -427,12 +545,10 @@ class Settings(context: Context) {
     }
 }
 
-enum class TurnStyle(val label: String) {
-    Curl("Изгиб страницы (как в Google)"),
-    Slide("Сдвиг"),
-    Fade("Проявление"),
-    None("Без анимации"),
-}
+enum class TurnStyle { Curl, Slide, Fade, None }
+
+/** Whether the screen turns with the device or stays as it is. */
+enum class ScreenLock { Free, Portrait, Landscape }
 
 enum class TapAction(val label: String) {
     Back("Назад"),
@@ -486,8 +602,8 @@ enum class ToolButton(val label: String) {
     Bookmarks("Закладки"),
     Search("Поиск"),
     Pictures("Картинки"),
-    Auto("Автолистание"),
-    Look("Оформление"),
+    Auto("Авточтение"),
+    Look("Текст"),
     Themes("Темы"),
     Control("Управление"),
     Filter("Тёплый свет"),

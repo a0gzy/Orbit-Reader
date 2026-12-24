@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,9 +27,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import dev.orbit.reader.look.sayLetters
 import kotlinx.coroutines.delay
 import java.util.Date
 
@@ -84,20 +85,10 @@ fun BatteryBadge(level: Int, color: Color) {
             drawRoundRect(
                 color, Offset(stroke / 2 + nub, stroke / 2),
                 Size(size.width - stroke - nub, size.height - stroke),
-                CornerRadius(2.dp.toPx()), style = Stroke(stroke)
+                CornerRadius(3.dp.toPx()), style = Stroke(stroke)
             )
             drawRect(color, Offset(0f, size.height * 0.3f), Size(nub, size.height * 0.4f))
         }
-        Text(
-            "$level", Modifier.padding(start = 2.dp), color = color, fontSize = 8.sp,
-            lineHeight = 8.sp, maxLines = 1
-        )
+        BasicText("$level", Modifier.padding(start = 2.dp), sayLetters(8.5f, FontWeight.Bold, 9f).copy(color = color), maxLines = 1, softWrap = false)
     }
-}
-
-/** "15 ч. 23 мин." or "4 мин."; less than a minute is "< 1 мин.". */
-fun minutesText(minutes: Int): String = when {
-    minutes <= 0 -> "< 1 мин."
-    minutes >= 60 -> "${minutes / 60} ч. ${minutes % 60} мин."
-    else -> "$minutes мин."
 }

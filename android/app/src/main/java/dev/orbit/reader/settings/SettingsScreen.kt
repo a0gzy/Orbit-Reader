@@ -1,248 +1,374 @@
 package dev.orbit.reader.settings
 
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import dev.orbit.reader.BuildConfig
 import dev.orbit.reader.core.OrbitLibrary
-import dev.orbit.reader.core.dropboxBeginLogin
-import dev.orbit.reader.core.dropboxFinishLogin
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Settings
-import dev.orbit.reader.data.ThemeMode
-import dev.orbit.reader.ui.BackArrow
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
+import dev.orbit.reader.data.Updates
+import dev.orbit.reader.library.Bow
+import dev.orbit.reader.look.LightChoice
+import dev.orbit.reader.look.LocalLook
+import dev.orbit.reader.look.Out
+import dev.orbit.reader.look.RoundButton
+import dev.orbit.reader.look.Signs
+import dev.orbit.reader.look.Weighty
+import dev.orbit.reader.look.Words
+import dev.orbit.reader.look.between
+import dev.orbit.reader.look.fittingTitle
+import dev.orbit.reader.look.rememberHalo
+import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.look.sky
+import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.reader.Fonts
 
-@Composable
-fun SettingsScreen(library: OrbitLibrary, settings: Settings, cloud: Cloud, close: () -> Unit) {
-    BackHandler(onBack = close)
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.clickable(onClick = close).padding(12.dp)) {
-                    BackArrow(MaterialTheme.colorScheme.onBackground)
-                }
-                Text("Настройки", style = MaterialTheme.typography.headlineMedium)
-            }
-            Column(
-                Modifier
-                    .widthIn(max = 760.dp)
-                    .padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Section("Dropbox")
-                DropboxSettings(cloud)
-                Section("Перенос настроек")
-                SettingsTransfer(settings, cloud)
-                Section("Чтение")
-                ReaderOptions(settings)
-                Section("О приложении")
-                UpdateSettings(settings, (androidx.compose.ui.platform.LocalContext.current.applicationContext as dev.orbit.reader.OrbitApp).updates)
-                Text(
-                    "Orbit Reader ${BuildConfig.VERSION_NAME} · устройство ${library.device()}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(24.dp))
-            }
-        }
-    }
+/** The room a part has. */
+@Immutable
+internal class Place(
+    val room: Room, /** Margin of words and controls at both sides. */ val side: Dp, /** What the system covers at the foot. */ val foot: Dp,
+    /** The air above the part, and its height with it. */ val top: Dp, val high: Dp, /** The whole window: that is the screen of the reader. */ val screen: DpSize,
+    /** Where the part begins in the window, and how wide it is with its margins. */ val left: Dp, val wide: Dp,
+    /** The edge of the ground over the foot of the part, in dp of the window; on a phone every part has a ground of its own at its end. */ val land: Bow? = null,
+) {
+    /** The part stands beside the list. */
+    val beside: Boolean get() = room == Room.Wide
+    /** Between its margins. */
+    val inner: Dp get() = wide - side * 2
+    /** So much of the foot lies under the ground or under the system. */
+    val sunk: Dp get() = if (land == null) foot else screen.height - land.top.dp
+    /** There is room for controls and a page side by side. */
+    val lying: Boolean get() = beside && wide >= 640.dp
 }
 
+/**
+ * All settings: what a reader wants, not what the code has. On a wide screen the list of the parts stays at the left and the open one is at
+ * its right; on a phone one follows the other. `start` opens a part at once, where something else leads to it. `lift` hangs another book into
+ * the sky of the library, so that its cover gives the light; without it the books on the horizon stay away.
+ */
 @Composable
-private fun Section(title: String) {
-    Column {
-        Spacer(Modifier.height(10.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(6.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
-
-@Composable
-private fun DropboxSettings(cloud: Cloud) {
+fun SettingsScreen(
+    library: OrbitLibrary, settings: Settings, cloud: Cloud, updates: Updates, start: SettingsPart? = null, lift: ((String) -> Unit)? = null, close: () -> Unit,
+) {
+    val look = LocalLook.current
+    val direction = LocalLayoutDirection.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var appKey by rememberSaveable { mutableStateOf(cloud.appKey) }
-    var root by rememberSaveable { mutableStateOf(cloud.root) }
-    var test by rememberSaveable { mutableStateOf(cloud.testServer) }
-    var verifier by rememberSaveable { mutableStateOf<String?>(null) }
-    var code by rememberSaveable { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    val font = remember(settings.font) { Fonts.label(context, settings.font) }
+    var part by rememberSaveable { mutableStateOf(start) }
+    // Where somebody was last, there the lamp stays.
+    var last by rememberSaveable { mutableStateOf(start ?: SettingsPart.Look) }
+    val opened = rememberOpened(library, cloud.shelfVersion)
+    val kept = rememberSaveableStateHolder()
+    val days = remember { Fortnight() }
+    val scroll = rememberScrollState()
+    val edges = WindowInsets.safeDrawing.exclude(WindowInsets.ime).asPaddingValues()
+    fun open(to: SettingsPart) {
+        last = to
+        part = to
+    }
 
-    if (cloud.signedIn) {
-        Text("Подключено · папка ${cloud.root}", style = MaterialTheme.typography.bodyLarge)
-        cloud.status?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    BoxWithConstraints(Modifier.fillMaxSize().sky()) {
+        val whole = DpSize(maxWidth, maxHeight)
+        val room = roomOf(maxWidth.value, maxHeight.value)
+        val beside = room == Room.Wide
+        val shown = if (beside) part ?: last else part
+        val flight = remember { Flight(last, open = part != null && !beside) }
+        val foot = edges.calculateBottomPadding()
+        val top = edges.calculateTopPadding().let { if (beside) it + airOf((whole.height - foot - it).value).dp else it }
+        val left = edges.calculateStartPadding(direction)
+        val right = edges.calculateEndPadding(direction)
+        val bar = if (beside) 78.dp else if (room == Room.Low) 50.dp else 60.dp
+        val letters = LocalDensity.current.fontScale
+        // Larger letters need a wider list, but the part beside it more so.
+        val list = when {
+            !beside -> whole.width - right
+            whole.width >= 1000.dp -> (whole.width * 0.275f).coerceIn(318.dp, 352.dp) * (1f + (letters - 1f).coerceIn(0f, 0.4f) * 0.25f) + left
+            else -> whole.width * 0.4f
         }
-        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(onClick = { cloud.syncNow() }, enabled = !cloud.syncing) { Text("Синхронизировать сейчас") }
-            if (cloud.syncing) CircularProgressIndicator(Modifier.width(24.dp).height(24.dp))
-            OutlinedButton(onClick = { cloud.signOut() }) { Text("Выйти") }
+        val side = if (whole.width >= 1200.dp) 30.dp else if (whole.width >= 1000.dp) 26.dp else 21.dp
+        val land = remember(whole, beside, foot) { if (beside) landOf(whole.width.value, (whole.height - foot).value, landHigh(room, whole.height.value)) else null }
+        val orbit = remember(whole, room, top, foot, left, list, letters) {
+            val end = if (land != null) land.y((left + 80.dp).value) - 6f else (whole.height - foot).value - if (room == Room.Phone) landHigh(room, whole.height.value) + 13f else 0f
+            orbitOf(room, SettingsPart.entries.size, left.value, list.value, (top + bar).value, end, letters)
         }
-        Toggle(
-            "Синхронизировать сами",
-            "Страница сохраняется на устройстве при каждом листании; в Dropbox — при открытии и закрытии книги, когда приложение сворачивается или гаснет экран, и при возвращении",
-            cloud.autoSync
-        ) { cloud.setAuto(it) }
-        Toggle(
-            "Синхронизация с Moon+ Reader",
-            "Позиция книги обменивается с Moon+ через его файлы .po в папке ${cloud.root}. " +
-                "Выключите, если Moon+ больше не используете",
-            cloud.moonSync
-        ) { cloud.setMoon(it) }
-        Text(
-            "Позиции, закладки, статистика, серии и теги идут через orbit-progress-v1.json — так же, как у Orbit на компьютере.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (cloud.log.isNotEmpty()) {
-            Text("Журнал", style = MaterialTheme.typography.titleSmall)
-            for (line in cloud.log.take(12)) {
-                Text("· $line", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        BackHandler { if (beside || part == null) close() else part = null }
+
+        LaunchedEffect(shown, beside) {
+            if (beside) {
+                flight.depth.snapTo(0f)
+                return@LaunchedEffect
+            }
+            if (shown != null) {
+                flight.rising = shown
+                flight.lamp.snapTo(shown.ordinal.toFloat())
+            }
+            val to = if (shown == null) 0f else 1f
+            if (look.still) flight.depth.snapTo(to) else flight.depth.animateTo(to, tween(FLY_MILLIS, easing = Weighty))
+        }
+
+        // The light of the lamp in the air: beside the open planet, and with it when it rises.
+        val halo = rememberHalo()
+        val beam = remember { Path() }
+        val above = Offset((left + 72.dp).value, (top + bar / 2).value)
+        fun DrawScope.lamp(): Offset {
+            val (x, y) = orbit.spot(flight.lamp.value)
+            val depth = flight.depth.value
+            val home = Offset(x.dp.toPx(), y.dp.toPx() - scroll.value)
+            return Offset(between(home.x, above.x.dp.toPx(), depth), between(home.y, above.y.dp.toPx(), depth))
+        }
+        Spacer(Modifier.fillMaxSize().drawBehind {
+            val c = look.now
+            drawOrbit(orbit, scroll.value.toFloat(), c, 1f - flight.depth.value, flight.lamp.value)
+            if (c.eink || !c.dark) return@drawBehind
+            val at = lamp()
+            with(halo) { draw(at, 20.dp.toPx(), if (beside) 370.dp.toPx() else 300.dp.toPx(), c.glow.copy(alpha = 0.72f)) }
+            if (beside) drawBeam(at, (list + 250.dp).toPx(), beam, c)
+        })
+
+        val planets: @Composable (SettingsPart?) -> Unit = { chosen ->
+            Column(Modifier.width(list).fillMaxHeight()) {
+                // Beside a part both headings stand on one line.
+                Row(Modifier.padding(top = top, start = left + if (beside) 20.dp else 6.dp).height(bar), verticalAlignment = Alignment.CenterVertically) {
+                    RoundButton(Signs.BACK, "Назад", action = close)
+                    Words("Настройки", titleLetters(if (room == Room.Low) 23f else 27f), Modifier.padding(start = 6.dp).semantics { heading() }, maxLines = 1)
+                }
+                // Under the list the edge of the ground is lower than in the middle of the window.
+                val sunk = if (land == null) 0.dp else whole.height - land.y((left + 80.dp).value).dp
+                Column(Modifier.fillMaxSize().then(if (land == null) Modifier else Modifier.sinking(scroll, sunk)).verticalScroll(scroll).heightIn(min = whole.height - top - bar)) {
+                    Spacer(Modifier.height((orbit.top.dp - top - bar).coerceAtLeast(0.dp)))
+                    PlanetList(orbit, flight, scroll, chosen, { told(it, if (list < 360.dp) fontTold(font) else font, settings, cloud, updates) }, ::open)
+                    when {
+                        land != null -> Spacer(Modifier.height(sunk + 6.dp))
+                        room == Room.Low -> Spacer(Modifier.height(foot + 12.dp))
+                        else -> {
+                            Spacer(Modifier.weight(1f))
+                            LandEnd(whole.width, 20.dp + left, foot, AT_ONCE)
+                        }
+                    }
+                }
             }
         }
-        return
-    }
+        @Composable
+        fun Content(part: SettingsPart, place: Place) = kept.SaveableStateProvider(part) { PartContent(part, library, settings, cloud, updates, opened, days, place, lift, ::open) }
 
-    Text(
-        "Книги из Dropbox, общая позиция с компьютером и с Moon+ Reader. Вход — один раз: " +
-            "откроется страница Dropbox, разрешите доступ и вставьте сюда код со страницы.",
-        style = MaterialTheme.typography.bodyMedium
-    )
-    OutlinedTextField(
-        root, { root = it }, Modifier.fillMaxWidth(),
-        label = { Text("Папка книг в Dropbox") }, singleLine = true
-    )
-    OutlinedTextField(
-        appKey, { appKey = it }, Modifier.fillMaxWidth(),
-        label = { Text("App Key") }, singleLine = true,
-        supportingText = { Text("Ключ своего приложения Dropbox; уже подставлен тот же, что на компьютере") }
-    )
-    if (BuildConfig.DEBUG) {
-        OutlinedTextField(
-            test, { test = it }, Modifier.fillMaxWidth(),
-            label = { Text("Тестовый сервер (только для проверки)") }, singleLine = true,
-            supportingText = { Text("Пусто — настоящий Dropbox. Например http://127.0.0.1:8787") }
-        )
-    }
-    val pending = verifier
-    if (pending == null) {
-        Button(
-            onClick = {
-                cloud.configure(appKey, root, test)
-                error = null
-                scope.launch {
-                    val start = withContext(Dispatchers.IO) { runCatching { dropboxBeginLogin(cloud.config()) } }
-                    start.onSuccess {
-                        verifier = it.verifier
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.url)))
-                        } catch (failure: Exception) {
-                            error = "Не открылся браузер: ${failure.message}"
-                        }
-                    }.onFailure { error = it.message ?: it.toString() }
-                }
-            },
-            enabled = appKey.isNotBlank()
-        ) { Text("Войти в Dropbox") }
-    } else {
-        OutlinedTextField(
-            code, { code = it }, Modifier.fillMaxWidth(),
-            label = { Text("Код со страницы Dropbox") }, singleLine = true
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = {
-                val clip = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clip.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()?.let { code = it }
-            }) { Text("Вставить") }
-            Button(
-                onClick = {
-                    busy = true
-                    error = null
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching { dropboxFinishLogin(cloud.config(), pending, code.trim()) }
-                        }
-                        busy = false
-                        result.onSuccess { token ->
-                            cloud.signedIn(token)
-                            verifier = null
-                            code = ""
-                            cloud.syncNow()
-                        }.onFailure { error = it.message ?: it.toString() }
+        if (beside) {
+            Row(Modifier.fillMaxSize()) {
+                planets(shown)
+                AnimatedContent(
+                    shown!!, Modifier.weight(1f).fillMaxHeight(), transitionSpec = { if (look.still) atOnce() else past(targetState.ordinal > initialState.ordinal) }, label = "part",
+                ) { one ->
+                    Box(Modifier.fillMaxSize().padding(end = right)) {
+                        Content(one, Place(room, side, foot, top + 5.dp, whole.height, whole, list, whole.width - list - right, land))
                     }
-                },
-                enabled = code.isNotBlank() && !busy
-            ) { Text("Готово") }
-            TextButton(onClick = { verifier = null; code = "" }) { Text("Отмена") }
-            if (busy) CircularProgressIndicator(Modifier.width(24.dp).height(24.dp))
+                }
+            }
+            // The ground lies over everything: what is longer than the sky sinks behind it.
+            Land(land!!, AT_ONCE, list + side, foot, Modifier.fillMaxSize()) { lamp() }
+            // The days of the goal stand in the page, their names lie on the ground.
+            val named = shown == SettingsPart.Goal && opened.hasDays
+            val seen by animateFloatAsState(if (named) 1f else 0f, if (look.still) snap() else tween(if (named) 420 else 110, if (named) 160 else 0), label = "names")
+            if (opened.hasDays) DayNames(Opened.DAYS, opened.today.dayOfWeek.value - 1, days, land, list + side, whole.width - list - right - side * 2) { seen }
+        } else AnimatedContent(
+            shown, Modifier.fillMaxSize(), transitionSpec = { if (look.still) atOnce() else deeper(targetState != null) }, label = "part",
+        ) { one ->
+            if (one == null) planets(null) else Column(Modifier.fillMaxSize().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(top = top, start = left + 6.dp, end = right + 12.dp).height(bar), verticalAlignment = Alignment.CenterVertically) {
+                    RoundButton(Signs.BACK, "Ко всем настройкам") { part = null }
+                    Spacer(Modifier.width(36.dp + 16.dp))
+                    BoxWithConstraints(Modifier.weight(1f)) {
+                        val (title, _) = fittingTitle(one.label, maxWidth, if (room == Room.Low) LOW_BARS else BARS) { titleLetters(it, FontWeight.Normal) }
+                        Words(one.label, title, Modifier.semantics { heading() }, maxLines = 1) { this.title }
+                    }
+                }
+                Content(one, Place(room, 20.dp + maxOf(left, right), foot, 8.dp, whole.height - top - bar, whole, 0.dp, whole.width))
+            }
         }
+
+        // The planet that rises to the bar of its part, or stands in it.
+        if (!beside) Spacer(Modifier.fillMaxSize().drawBehind {
+            val one = flight.rising ?: return@drawBehind
+            val depth = flight.depth.value
+            if (depth <= 0f) return@drawBehind
+            val at = lamp()
+            drawPlanet(one, at, 1f, look.now, at.y, between(PLANET, PLANET_ABOVE, depth))
+        })
     }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
 }
+
+/** The name of a part in the bar of a phone: as large as it fits. */
+private val BARS = listOf(25f to 1, 23f to 1, 21f to 1, 19f to 1, 17f to 1, 15f to 1)
+private val LOW_BARS = listOf(23f to 1, 21f to 1, 19f to 1, 17f to 1)
+
+/** A planet on its way from the list to the bar of its part. */
+private const val FLY_MILLIS = 460
+
+private fun atOnce(): ContentTransform = EnterTransition.None togetherWith ExitTransition.None
+
+/** Another part beside the list: it comes from where the lamp goes. */
+private fun past(down: Boolean) = ContentTransform(
+    fadeIn(tween(260, 70, Out)) + slideInVertically(tween(330, 70, Out)) { (if (down) 1 else -1) * it / 22 }, fadeOut(tween(110)), sizeTransform = SizeTransform(clip = false),
+)
+
+/** Into a part and back on a phone. */
+private fun deeper(into: Boolean) = ContentTransform(
+    fadeIn(tween(260, 90, Out)) + slideInHorizontally(tween(340, 60, Out)) { (if (into) 1 else -1) * it / 9 },
+    fadeOut(tween(150)) + slideOutHorizontally(tween(240, easing = Out)) { (if (into) -1 else 1) * it / 14 }, sizeTransform = SizeTransform(clip = false),
+)
+
+/** How a part is set now, in one line. */
+internal fun told(part: SettingsPart, font: String, settings: Settings, cloud: Cloud, updates: Updates): String = when (part) {
+    SettingsPart.Look -> lookTold(settings.look)
+    SettingsPart.Page -> pageTold(font, settings.fontSize, settings.margins)
+    SettingsPart.Control -> controlTold(settings.scrollMode, settings.effectiveTurn)
+    SettingsPart.Auto -> autoTold(settings.autoFollowsPace, settings.autoSpeed(0))
+    SettingsPart.Dropbox -> cloudTold(cloud.signedIn, cloud.refused, cloud.syncing, cloud.status)
+    SettingsPart.Goal -> goalTold(settings.dailyGoal)
+    SettingsPart.Move -> moveTold(updates.latest?.version, settings.checkUpdates)
+    SettingsPart.About -> "Orbit Reader ${updates.version}"
+}
+
+/** The heading of a part beside the list, as on the PC: its name large in the light, and one quiet sentence. */
+@Composable
+internal fun Head(part: SettingsPart, wide: Dp, modifier: Modifier = Modifier, about: String = part.about) {
+    // Such large letters need not grow as much as small ones do.
+    val density = LocalDensity.current
+    val more = density.fontScale.coerceAtMost(LARGER)
+    val (letters, _) = fittingTitle(part.label, wide, HEADS) { titleLetters(with(density) { (it * more).dp.toSp().value }, FontWeight.Light) }
+    // A line of the serif has half of its size as air above and below: that much sky is not to be given away.
+    val high = with(density) { letters.fontSize.toDp() } * 1.2f
+    Column(modifier) {
+        Box(Modifier.height(high).wrapContentHeight(unbounded = true)) { Words(part.label, letters, Modifier.semantics { heading() }, maxLines = 1) { title } }
+        Words(about, sayLetters(15f, FontWeight.Medium), Modifier.padding(start = 2.dp, top = 3.dp)) { quiet }
+    }
+}
+
+/** So high is a heading with its sentence and the air under it, where it is as large as it can be. */
+internal fun headHigh(letters: Float): Dp = (55.2f * minOf(letters, LARGER) + 3f + 20f * letters + 22f).dp
+
+private const val LARGER = 1.12f
+private val HEADS = listOf(46f to 1, 42f to 1, 38f to 1, 34f to 1, 30f to 1, 26f to 1, 22f to 1)
 
 @Composable
-private fun Toggle(title: String, hint: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun PartContent(
+    part: SettingsPart, library: OrbitLibrary, settings: Settings, cloud: Cloud, updates: Updates, opened: Opened, days: Fortnight, place: Place,
+    lift: ((String) -> Unit)?, open: (SettingsPart) -> Unit,
+) {
+    if (part == SettingsPart.Page) return PagePart(settings, opened, place)
+    val scroll = rememberScrollState()
+    // Shorter than the window it still reaches down to the ground: what belongs to the horizon stands there.
+    val window = if (place.land == null) Modifier else Modifier.imePadding().sinking(scroll, place.sunk)
+    Column(Modifier.fillMaxSize().then(window).verticalScroll(scroll).heightIn(min = place.high)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = place.side).padding(top = place.top)) {
+            if (place.beside) Head(part, place.inner, Modifier.padding(bottom = 22.dp), aboutTold(part, settings.eink))
+            when (part) {
+                SettingsPart.Look -> LookPart(settings, opened, others = lift != null)
+                SettingsPart.Control -> ControlPart(settings, opened.sample, place.screen)
+                SettingsPart.Auto -> AutoPart(settings, opened, place)
+                SettingsPart.Dropbox -> CloudPart(cloud, library)
+                SettingsPart.Goal -> GoalPart(settings, opened, place, days) { scroll.maxValue == 0 }
+                SettingsPart.Move -> MovePart(settings, cloud, updates) { open(SettingsPart.Dropbox) }
+                SettingsPart.About -> AboutPart(library, updates)
+                SettingsPart.Page -> {}
+            }
         }
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = change)
+        End(part, settings, opened, days, place, lift)
     }
 }
+
+/**
+ * The end of a part: the ground on a phone, room for it beside the list. On the horizon stand, under the lights, some books that wait to give
+ * theirs, and under the goal the days of the last two weeks.
+ */
+@Composable
+private fun ColumnScope.End(part: SettingsPart, settings: Settings, opened: Opened, days: Fortnight, place: Place, lift: ((String) -> Unit)?) {
+    val from = place.left + place.side
+    val high = skylineHigh(place)
+    val waits = part == SettingsPart.Look && lift != null && !settings.eink
+    // As long as nobody knows the days their place is kept: the horizon must not jump when they come.
+    val counts = part == SettingsPart.Goal && opened.mayHaveDays
+    val stands: (@Composable (Bow) -> Unit)? = when {
+        waits -> ({ bow -> Waiting(opened.books, opened.lit(settings.skyBook)?.id, bow, from, place.side, place.inner, settings.light == LightChoice.Book, lift!!) })
+        counts -> ({ bow ->
+            val read = opened.days
+            if (read == null) Spacer(Modifier.height(high + bow.rise.dp)) else Skyline(read, settings.dailyGoal, days, bow, from, place.side, place.inner, high)
+        })
+        else -> null
+    }
+    Spacer(Modifier.height(LAST_AIR))
+    Spacer(Modifier.weight(1f))
+    when {
+        place.land != null -> if (stands == null) Spacer(Modifier.height(place.sunk)) else {
+            stands(place.land)
+            Spacer(Modifier.height(place.screen.height - place.land.low.dp))
+        }
+        place.room == Room.Low -> Spacer(Modifier.height(place.foot + 4.dp))
+        else -> LandEnd(
+            // Under the days there are their names already.
+            place.wide, place.side, place.foot, AT_ONCE.takeIf { part in AT_ONCE_PARTS && !counts }, if (waits) WAITING.dp else if (counts) high else 0.dp,
+            under = if (counts && opened.days != null) ({ bow -> DayNames(Opened.DAYS, opened.today.dayOfWeek.value - 1, days, bow, from, place.inner) }) else null,
+        ) { bow -> stands?.invoke(bow) }
+    }
+}
+
+/** Where a press is all there is to do. */
+private val AT_ONCE_PARTS = listOf(SettingsPart.Look, SettingsPart.Control, SettingsPart.Auto, SettingsPart.Goal)

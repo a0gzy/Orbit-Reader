@@ -9,7 +9,7 @@ mod sync;
 mod turn;
 use books::Book;
 // Book parsing, progress and the Moon+ bridge are shared with the Android app.
-use orbit_core::{books, catalog, moon, statistics};
+use orbit_core::{books, catalog, history, marks, moon, statistics};
 pub use orbit_core::{Progress, Snapshot};
 use eframe::egui::{self, Color32, RichText, Vec2};
 use serde::{Deserialize, Serialize};
@@ -74,6 +74,12 @@ struct Store {
     reading_seconds: BTreeMap<String, f64>,
     reading_words: BTreeMap<String, usize>,
     peer_statistics: statistics::ByBook,
+    /// Hours of reading of every device, this one included.
+    #[serde(deserialize_with = "history::lenient")]
+    reading_history: history::History,
+    /// Bookmarks of every device, with the time each was set or taken away.
+    #[serde(deserialize_with = "marks::lenient")]
+    reading_marks: marks::Marks,
     #[serde(default)]
     moon_links: BTreeMap<String, moon::Link>,
     dropbox_names: BTreeMap<String, String>,
@@ -124,6 +130,8 @@ impl Default for Store {
             reading_seconds: BTreeMap::new(),
             reading_words: BTreeMap::new(),
             peer_statistics: BTreeMap::new(),
+            reading_history: BTreeMap::new(),
+            reading_marks: BTreeMap::new(),
             moon_links: BTreeMap::new(),
             dropbox_names: BTreeMap::new(),
             generation: 0,
@@ -145,6 +153,10 @@ struct ReadingState {
     reading_seconds: BTreeMap<String, f64>,
     reading_words: BTreeMap<String, usize>,
     peer_statistics: statistics::ByBook,
+    #[serde(default, deserialize_with = "history::lenient")]
+    reading_history: history::History,
+    #[serde(default, deserialize_with = "marks::lenient")]
+    reading_marks: marks::Marks,
     conflict_archive: Vec<Progress>,
     #[serde(default)]
     moon_links: BTreeMap<String, moon::Link>,
@@ -163,6 +175,8 @@ impl ReadingState {
             device: store.device.clone(), generation: store.generation,
             progress: store.progress.clone(), reading_seconds: store.reading_seconds.clone(),
             reading_words: store.reading_words.clone(), peer_statistics: store.peer_statistics.clone(),
+            reading_history: store.reading_history.clone(),
+            reading_marks: store.reading_marks.clone(),
             conflict_archive: store.conflict_archive.clone(),
             moon_links: store.moon_links.clone(),
             last_book: store.last_book.clone(), dirty: store.dirty,
@@ -177,6 +191,8 @@ impl ReadingState {
             store.reading_seconds = self.reading_seconds;
             store.reading_words = self.reading_words;
             store.peer_statistics = self.peer_statistics;
+            store.reading_history = self.reading_history;
+            store.reading_marks = self.reading_marks;
             store.conflict_archive = self.conflict_archive;
             store.moon_links = self.moon_links;
             store.last_book = self.last_book;
@@ -290,6 +306,11 @@ struct App {
     update_checking: bool,
     idle: Instant,
     last_stats_save: Instant,
+    /// Reading time under a tenth of a second, not counted yet: frames are
+    /// shorter than the precision of the history.
+    reading_rest: f64,
+    /// Reading time since the last page was turned, and the book it belongs to.
+    page_time: (usize, f64),
     refresh: Option<(Book, String)>,
     text_revisions: BTreeMap<String, String>,
     chapter_offsets: BTreeMap<String, Vec<usize>>,
@@ -473,6 +494,8 @@ impl App {
             update_checking: false,
             idle: Instant::now(),
             last_stats_save: Instant::now(),
+            reading_rest: 0.,
+            page_time: (0, 0.),
             refresh: None,
             text_revisions,
             chapter_offsets: BTreeMap::new(),
@@ -643,6 +666,8 @@ impl App {
             &self.store.reading_seconds,
             &self.store.reading_words,
             &self.store.peer_statistics,
+            &self.store.reading_history,
+            &self.store.reading_marks,
         );
         // Edits made before they were timestamped stay on this computer.
         snapshot.edits = self
@@ -699,12 +724,27 @@ impl App {
                 chapter: 0,
                 offset: 0,
                 percent: 0.,
-                updated_at: now(),
+                // Merely opening a book is not reading it: whatever another device
+                // knows about it is newer. The first page turned sets the time.
+                updated_at: 0,
                 device,
                 bookmarks: vec![],
                 moon_raw: None,
                 text_revision: Some(revision),
+                timed: true,
             })
+    }
+    /// Sets a bookmark, or takes it away. It tells its own time and is no reading: a
+    /// place that was read elsewhere since must not lose to it.
+    fn mark(&mut self, i: usize, place: marks::Place, on: bool) {
+        let record = self.progress(i).clone();
+        let known = &mut self.store.reading_marks;
+        // Listed here before bookmarks had times of their own.
+        marks::learn(known, &record.book_id, record.text(), &record.bookmarks);
+        marks::set(known, &record.book_id, record.text(), place, on, now());
+        let list = marks::list(known, &record.book_id, record.text());
+        self.progress(i).bookmarks = list;
+        self.changed();
     }
     fn touch(&mut self, i: usize) {
         let device = self.store.device.clone();
@@ -717,10 +757,17 @@ impl App {
         let percent = (before + p.offset) as f32 / total.max(1) as f32;
         let p = self.store.progress.get_mut(&id).unwrap();
         p.percent = percent.clamp(0., 1.);
-        p.updated_at = now();
+        // Later than the place it replaces, also when that comes from a device
+        // whose clock runs ahead: an equal time would not win there.
+        p.updated_at = now().max(p.updated_at + 1);
+        p.timed = true;
         p.device = device;
         p.moon_raw = None;
         p.text_revision = self.text_revisions.get(&id).cloned();
+        self.changed();
+    }
+    /// There is something to send to the other devices.
+    fn changed(&mut self) {
         self.store.dirty = true;
         self.sync_epoch = self.sync_epoch.wrapping_add(1);
         self.schedule_dropbox(Duration::from_millis(1400));
@@ -775,8 +822,8 @@ impl App {
         }
         self.text_revisions.insert(id, revision);
         if moved {
+            // Begun anew with the new text; a place another device has in it is better.
             self.progress(i);
-            self.touch(i);
         }
         self.log(format!("Книга обновлена: {title}"));
     }
@@ -877,6 +924,8 @@ impl App {
             seconds: &mut self.store.reading_seconds,
             words: &mut self.store.reading_words,
             peers: &mut self.store.peer_statistics,
+            history: &mut self.store.reading_history,
+            marks: &mut self.store.reading_marks,
             archive: &mut self.store.conflict_archive,
         }
         .merge(&self.text_revisions, snap);
@@ -1007,21 +1056,19 @@ impl App {
                         .then(|| books::digest(&serde_json::to_vec(&data.regular).unwrap()));
                     self.dropbox_revision = data.metadata_error.map_or(Ok(data.dropbox_revision), Err);
                     self.moon_readable = data.moon_error.is_none();
-                    self.apply_moon(data.moon);
-                    // The .po file is the position of record for books Moon+ Reader shares.
-                    // Only while the exchange with Moon+ is on.
-                    let native_books: BTreeSet<_> = if self.store.settings.dropbox.moon {
-                        self.store.moon_links.keys().cloned().collect()
-                    } else {
-                        BTreeSet::new()
-                    };
                     for snap in data.regular {
                         self.merge(snap)
                     }
                     if let Some(mut snap) = data.dropbox {
-                        snap.progress.retain(|p| !native_books.contains(&p.book_id));
+                        // The rule of the Android app: the progress file moves a book,
+                        // unless Moon+ Reader itself was read later.
+                        if self.store.settings.dropbox.moon {
+                            let told = moon::Link::told(&data.moon);
+                            moon::Link::sift(&mut snap.progress, &told, &self.store.moon_links, &self.store.progress);
+                        }
                         self.merge(snap);
                     }
+                    self.apply_moon(data.moon);
                     if let Some(error) = data.moon_error {
                         self.cloud_log(vec![format!("Moon+ Reader · {error}")]);
                     }
@@ -1042,20 +1089,36 @@ impl App {
                     }
                     if let Some(written) = published.moon.take() {
                         match written.result {
-                            Ok(revision) => {
+                            // Not a book Moon+ Reader knows: asked again from another page,
+                            // and until then the progress file alone decides about it.
+                            Ok(moon::Offered::Nobody) => {
+                                self.store.moon_links.remove(&written.book_id);
+                                self.moon_refused = Some((written.book_id, written.chapter, written.offset));
+                            }
+                            Ok(moon::Offered::Saved { revision, modified }) => {
                                 self.moon_refused = None;
                                 self.store.moon_links.insert(written.book_id, moon::Link {
                                     revision,
                                     chapter: written.chapter,
                                     offset: written.offset,
                                     spacing: written.spacing,
+                                    modified,
+                                    by_orbit: true,
+                                    agreed: Some(written.read_at),
+                                    writer: self.store.device.clone(),
                                 });
                                 published.log.push("Позиция отправлена в Moon+ Reader".into());
                             }
-                            Err(e) => {
+                            Ok(moon::Offered::Refused(e)) => {
                                 // Retried after the next page turn or a manual sync, not in a loop.
                                 self.moon_refused = Some((written.book_id, written.chapter, written.offset));
                                 self.schedule_dropbox(Duration::from_secs(20));
+                                published.log.push(format!("Moon+ Reader · {e}"));
+                            }
+                            // It passes: the same page is offered again, or Moon+ Reader
+                            // would open an older one and send that back here.
+                            Err(e) => {
+                                self.schedule_dropbox(Duration::from_secs(60));
                                 published.log.push(format!("Moon+ Reader · {e}"));
                             }
                         }
@@ -1728,20 +1791,13 @@ impl App {
                 }
             }
             if add_bookmark {
-                let mark = (ch, start);
-                let p = self.progress(i);
-                if !p.bookmarks.contains(&mark) {
-                    p.bookmarks.push(mark);
-                }
-                self.touch(i);
+                self.mark(i, (ch, start), true);
                 self.show_toast("Закладка добавлена");
             }
             if let Some(n) = drop_bookmark {
-                let p = self.progress(i);
-                if n < p.bookmarks.len() {
-                    p.bookmarks.remove(n);
+                if let Some(place) = self.progress(i).bookmarks.get(n).copied() {
+                    self.mark(i, place, false);
                 }
-                self.touch(i);
             }
         }
         if let Some((c, o)) = jump {
@@ -2024,8 +2080,14 @@ impl App {
                 }
                 let consumed: String = self.store.books[i].chapters[ch].text.chars().skip(start).take(consumed_end - start).collect();
                 let words = consumed.split_whitespace().filter(|s| *s != "\u{fffc}").count();
-                let total = self.store.reading_words.entry(self.store.books[i].id.clone()).or_default();
+                // Pages leafed through are not read; Android counts the same way.
+                let seconds = if self.page_time.0 == i { self.page_time.1 } else { 0. };
+                let words = statistics::words_read(words, seconds);
+                self.page_time = (i, 0.);
+                let id = &self.store.books[i].id;
+                let total = self.store.reading_words.entry(id.clone()).or_default();
                 *total = total.saturating_add(words);
+                history::add(&mut self.store.reading_history, id, &self.store.device, local_hour(), 0., words);
             } else {
                 self.history.pop();
             }
@@ -2738,11 +2800,20 @@ impl eframe::App for App {
             && self.idle.elapsed().as_secs() < 600
         {
             if let Some(i) = self.selected {
-                *self
-                    .store
-                    .reading_seconds
-                    .entry(self.store.books[i].id.clone())
-                    .or_default() += elapsed;
+                self.reading_rest += elapsed;
+                if self.page_time.0 != i {
+                    self.page_time = (i, 0.);
+                }
+                self.page_time.1 += elapsed;
+                // Whole tenths go to the totals and to the hour alike, so that
+                // the two always agree.
+                let seconds = (self.reading_rest * 10.).floor() / 10.;
+                if seconds > 0. {
+                    self.reading_rest -= seconds;
+                    let id = &self.store.books[i].id;
+                    *self.store.reading_seconds.entry(id.clone()).or_default() += seconds;
+                    history::add(&mut self.store.reading_history, id, &self.store.device, local_hour(), seconds, 0);
+                }
                 if self.last_stats_save.elapsed().as_secs() >= 15 {
                     self.store.dirty = true;
                     self.sync_epoch = self.sync_epoch.wrapping_add(1);
@@ -2959,6 +3030,11 @@ fn local_offset() -> i64 {
     {
         0
     }
+}
+
+/// The hour on the clock of this computer, for the history of reading.
+fn local_hour() -> history::Hour {
+    history::hour_at(now() as i64 + local_offset())
 }
 
 /// `1795701402 · text` from the journal as `26.11 14:03 · text`.
@@ -3220,15 +3296,33 @@ mod tests {
             bookmarks: vec![(2, 123)],
             moon_raw: None,
             text_revision: Some("test-revision".into()),
+            timed: true,
         };
         let s = Snapshot {
             version: 1,
             progress: vec![p.clone()],
             statistics: Default::default(),
             edits: Default::default(),
+            history: Default::default(),
+            marks: Default::default(),
         };
         let r: Snapshot = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(r.progress[0], p);
+    }
+    #[test]
+    fn hours_of_reading_are_kept_and_older_files_open_without_them() {
+        assert!(history::is_hour(local_hour()));
+        let mut store = Store::default();
+        history::add(&mut store.reading_history, "x", &store.device, 2026122220, 12.3, 40);
+        let mut saved = serde_json::to_value(ReadingState::capture(&store)).unwrap();
+        let mut opened = Store { device: store.device.clone(), ..Store::default() };
+        serde_json::from_value::<ReadingState>(saved.clone()).unwrap().restore(&mut opened);
+        assert_eq!(opened.reading_history, store.reading_history);
+        saved.as_object_mut().unwrap().remove("reading_history");
+        assert!(serde_json::from_value::<ReadingState>(saved).unwrap().reading_history.is_empty());
+        let whole: Store = serde_json::from_value(serde_json::to_value(&store).unwrap()).unwrap();
+        assert_eq!(whole.reading_history, store.reading_history);
+        assert!(serde_json::from_str::<Store>("{}").unwrap().reading_history.is_empty());
     }
     #[test]
     fn sample_has_text() {
@@ -3249,6 +3343,8 @@ mod tests {
             progress: vec![],
             statistics: Default::default(),
             edits: Default::default(),
+            history: Default::default(),
+            marks: Default::default(),
         };
         assert!(sync::push(&settings, &snap)
             .iter()
@@ -3331,6 +3427,8 @@ mod tests {
                     progress: vec![],
             statistics: Default::default(),
             edits: Default::default(),
+            history: Default::default(),
+            marks: Default::default(),
                 },
             );
             assert_eq!(result[0].starts_with("OK:"), success);

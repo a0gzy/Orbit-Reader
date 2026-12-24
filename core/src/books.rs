@@ -391,6 +391,21 @@ pub(crate) fn epub_cover_href<'a>(d: &'a roxmltree::Document) -> Option<&'a str>
         .and_then(|n| n.attribute("href"))
 }
 
+/// The first picture of the first chapter of an EPUB, by its name in the archive: what the
+/// parser takes for the cover of a book that names none.
+pub(crate) fn epub_first_picture<R: Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>, d: &roxmltree::Document, root: &str,
+) -> Option<String> {
+    let id = d.descendants().find(|n| n.has_tag_name("itemref"))?.attribute("idref")?;
+    let href = d.descendants().find(|n| n.has_tag_name("item") && n.attribute("id") == Some(id))?.attribute("href")?;
+    let path = resolve(root, href);
+    let raw = entry(archive, &path).ok()?;
+    let text = xml_text(&raw);
+    let chapter = xml(&text).ok()?;
+    let picture = chapter.descendants().find(|n| matches!(n.tag_name().name(), "img" | "image"))?;
+    Some(resolve(&path, image_href(picture)?))
+}
+
 /// Title and author of an EPUB package, if it names them.
 pub(crate) fn epub_names(d: &roxmltree::Document) -> (Option<String>, Option<String>) {
     let find = |tag: &str| {
@@ -865,6 +880,19 @@ pub fn relocate(old: &str, offset: usize, new: &str) -> usize {
     if offset == 0 {
         return 0;
     }
+    let find = |loosely| find_again(old, offset, new, loosely);
+    find(false).or_else(|| find(true)).unwrap_or_else(|| share(old, offset, new))
+}
+
+/// The place that is as far into the new text as the old one was into the old text.
+pub(crate) fn share(old: &str, offset: usize, new: &str) -> usize {
+    let length = new.chars().count();
+    (offset * length / old.chars().count().max(1)).min(length)
+}
+
+/// Where the words that stand in `old` at `offset` are in `new`; None when they are not there.
+/// `loosely` the first of them are enough, near the place where they are expected.
+pub(crate) fn find_again(old: &str, offset: usize, new: &str, loosely: bool) -> Option<usize> {
     let needle: Vec<char> = old
         .chars()
         .skip(offset)
@@ -876,29 +904,38 @@ pub fn relocate(old: &str, offset: usize, new: &str) -> usize {
         .enumerate()
         .filter(|(_, c)| c.is_alphanumeric())
         .collect();
-    let new_len = new.chars().count();
-    let guess = offset * new_len / old.chars().count().max(1);
+    let guess = share(old, offset, new);
     if needle.len() < 6 || hay.len() < needle.len() {
-        return guess.min(new_len);
+        return None;
     }
-    let found = (0..=hay.len() - needle.len())
-        .filter(|&i| {
-            hay[i..i + needle.len()]
-                .iter()
-                .map(|(_, c)| c)
-                .eq(needle.iter())
-        })
-        .min_by_key(|&i| hay[i].0.abs_diff(guess));
-    let Some(found) = found else {
-        return guess.min(new_len);
+    let nearest = |needle: &[char]| {
+        (0..=hay.len() - needle.len())
+            .filter(|&i| hay[i..i + needle.len()].iter().map(|(_, c)| c).eq(needle.iter()))
+            .min_by_key(|&i| hay[i].0.abs_diff(guess))
     };
-    // Keep an opening dash or quote together with its word.
+    // Something may be different right behind the place. Not from anywhere: a few words are
+    // found more than once.
+    let around = 3000.max(hay.len() / 50);
+    let first_words = |length: usize| {
+        let short = needle.get(..length)?;
+        nearest(short).filter(|&i| hay[i].0.abs_diff(guess) <= around)
+    };
+    let found = if loosely { first_words(14).or_else(|| first_words(8))? } else { nearest(&needle)? };
     let chars: Vec<char> = new.chars().collect();
     let mut at = hay[found].0;
+    // The signs the place began with come along, whatever spaces are between: a dash, a picture.
+    let signs: Vec<char> = old.chars().skip(offset).take_while(|c| !c.is_alphanumeric()).filter(|c| !c.is_whitespace()).collect();
+    for sign in signs.iter().rev() {
+        match chars[..at].iter().rposition(|c| !c.is_whitespace()) {
+            Some(before) if chars[before] == *sign => at = before,
+            _ => break,
+        }
+    }
+    // Keep an opening dash or quote together with its word.
     while at > 0 && !chars[at - 1].is_whitespace() && !chars[at - 1].is_alphanumeric() {
         at -= 1;
     }
-    at
+    Some(at)
 }
 
 #[doc(hidden)]
@@ -1002,6 +1039,34 @@ ZXI=</binary><binary id="pic.png" content-type="image/png">cGlj</binary></Fictio
             }
         }
         assert!(wrong.is_empty(), "extracted text changed:\n{}", wrong.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod relocate_tests {
+    use super::relocate;
+
+    /// What stands at the place that is found, without spaces and signs.
+    fn found(old: &str, words: &str, new: &str) -> String {
+        let offset = old[..old.find(words).unwrap()].chars().count();
+        new.chars().skip(relocate(old, offset, new)).take(12).collect()
+    }
+
+    #[test]
+    fn a_place_follows_its_words_into_another_text() {
+        let old = "Глава первая\n\nОна открыла окно. Утро было тихим.\n\n— Кто там? — спросил он и подождал ответа.";
+        // Other spaces and signs, and a new beginning.
+        let new = format!("Предисловие, которого не было.\n\n{}", old.replace("\n\n", "\n").replace(' ', "  "));
+        assert_eq!(found(old, "— Кто там", &new), "—  Кто  там?");
+        assert_eq!(relocate(old, 0, &new), 0);
+        // A note was put right behind the first words: they alone have to do.
+        let noted = old.replace("Кто там?", "Кто там[12]?");
+        assert_eq!(found(&noted, "Утро было", old), "Утро было ти");
+        let noted = old.replace("Утро было тихим", "Утро было[7] тихим");
+        assert_eq!(found(&noted, "Утро было", old), "Утро было ти");
+        // Nothing of it is left: the same share of the text.
+        let share = relocate(old, old.chars().count() / 2, &"совсем другое ".repeat(20));
+        assert!((130..=150).contains(&share), "{share}");
     }
 }
 

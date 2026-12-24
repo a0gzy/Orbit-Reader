@@ -73,6 +73,7 @@ import dev.orbit.reader.core.BookImage
 import dev.orbit.reader.core.BookmarkInfo
 import dev.orbit.reader.core.Outline
 import dev.orbit.reader.core.SearchHit
+import dev.orbit.reader.core.TocItem
 import dev.orbit.reader.look.Drawer
 import dev.orbit.reader.look.Field
 import dev.orbit.reader.look.LocalLook
@@ -193,21 +194,35 @@ private val passage get() = titleLetters(17f).copy(lineBreak = LineBreak.Simple)
 // ---- Chapters
 
 /** A line of the contents. */
-internal class Entry(val chapter: Int, val offset: Int, val name: ChapterName, val share: Float)
+internal class Entry(
+    val chapter: Int, val offset: Int, val name: ChapterName, val share: Float,
+    /** How deep it lies under the highest line. */
+    val deep: Int = 0,
+    /** The name of a part: the lines after it lie in it. */
+    val over: Boolean = false,
+    /** It is one of the chapters, and not the name of a part or what stands before the first of them. */
+    val counted: Boolean = !over,
+)
 
 /** The contents of a book; one without a table of contents still has chapters. */
 internal fun contentsOf(outline: Outline): List<Entry> {
-    val places = if (outline.toc.isNotEmpty()) outline.toc.map { Triple(it.title, it.chapter.toInt(), it.offset.toInt()) }
-    else outline.chapters.mapIndexed { index, chapter -> Triple(chapter.title, index, 0) }
-    val names = chapterNames(places.map { it.first })
+    val places = outline.toc.ifEmpty { outline.chapters.mapIndexed { index, chapter -> TocItem(chapter.title, index.toUInt(), 0u, number = index.toUInt() + 1u) } }
+    // A part is no chapter: it is not counted among them.
+    val names = chapterNames(places.map { it.title }, places.map { it.number.toInt() })
+    val highest = places.minOfOrNull { it.level.toInt() } ?: 0
     val length = outline.length.toLong().coerceAtLeast(1)
-    return places.mapIndexed { at, (_, chapter, offset) ->
-        Entry(chapter, offset, names[at], (((outline.chapters.getOrNull(chapter)?.start?.toLong() ?: 0L) + offset).toDouble() / length).toFloat())
+    return places.mapIndexed { at, item ->
+        val share = ((outline.chapters.getOrNull(item.chapter.toInt())?.start?.toLong() ?: 0L) + item.offset.toLong()).toDouble() / length
+        Entry(item.chapter.toInt(), item.offset.toInt(), names[at], share.toFloat(), item.level.toInt() - highest, item.over, item.number > 0u)
     }
 }
 
 /** The line of the contents a place belongs to; -1 before the first of them. */
 internal fun lineAt(entries: List<Entry>, chapter: Int, offset: Int): Int = entries.indexOfLast { it.chapter < chapter || (it.chapter == chapter && it.offset <= offset) }
+
+/** "9 из 34": how many of the chapters in the list were begun. Names of parts are none; and a plain text is one chapter to the core, a book of FB2 has one for every note. */
+internal fun countedTo(entries: List<Entry>, here: Int): String =
+    "${entries.take(here + 1).count { it.counted }.coerceAtLeast(1)} из ${entries.count { it.counted }}"
 
 /** For comparing words: small letters, and "ё" is "е". */
 internal fun folded(text: String): String = text.trim().lowercase().replace('ё', 'е')
@@ -242,7 +257,13 @@ private fun ColumnScope.Contents(controller: ReaderController, reversed: Boolean
         val list = remember { LazyListState(at.coerceAtLeast(0), if (at > 0) third else 0) }
         LaunchedEffect(reversed, typed) { if (typed.isBlank() && at > 0) list.scrollToItem(at, third) else list.scrollToItem(0) }
         LazyColumn(Modifier.fillMaxSize().softEnds(list), state = list, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-            items(shown, key = { it.index }) { (index, entry) -> EntryLine(entry, figures, index == here, index < here, index in flagged) { open(entry.chapter, entry.offset) } }
+            // Among a few that were looked for, and from the end of the book on, each stands for itself.
+            val whole = shown.size == entries.size && !reversed
+            items(shown, key = { it.index }) { (index, entry) ->
+                val go = { open(entry.chapter, entry.offset) }
+                if (entry.over && whole && index != here) PartLine(entry, index in flagged, go)
+                else EntryLine(entry, figures, index == here, index < here, index in flagged, if (whole) deeper(entry) else 0.dp, go)
+            }
         }
     }
     Foot {
@@ -250,22 +271,37 @@ private fun ColumnScope.Contents(controller: ReaderController, reversed: Boolean
             typed, { typed = it }, hint = "Номер или название", sign = Signs.SEARCH, round = 25f,
             options = KeyboardOptions(imeAction = ImeAction.Go), actions = KeyboardActions(onGo = { shown.firstOrNull()?.value?.let { open(it.chapter, it.offset) } }),
             after = {
-                if (typed.isEmpty()) Words("${chapter + 1} из ${outline.chapters.size}", sayLetters(14f), Modifier.padding(horizontal = 14.dp), maxLines = 1, softWrap = false) { quiet }
+                if (typed.isEmpty()) Words(countedTo(entries, here), sayLetters(14f), Modifier.padding(horizontal = 14.dp), maxLines = 1, softWrap = false) { quiet }
                 else SignButton(Signs.CROSS, "Все главы", action = { typed = "" }) { quiet }
             },
         )
     }
 }
 
+/** So far to the right begin the lines that lie in others; below the third of them nobody sees a difference any more. */
+private fun deeper(entry: Entry): Dp = 14.dp * entry.deep.coerceAtMost(3)
+
+/** The name of a part over the chapters that lie in it. */
+@Composable
+private fun PartLine(entry: Entry, flagged: Boolean, open: () -> Unit) = Row(
+    Modifier
+        .fillMaxWidth().heightIn(min = TOUCH).clip(LINE).clickable(role = Role.Button, onClick = open)
+        .padding(start = 12.dp + deeper(entry), end = 12.dp, top = 14.dp, bottom = 5.dp),
+    verticalAlignment = Alignment.Bottom
+) {
+    Words(entry.name.name, titleLetters(15.5f), Modifier.weight(1f), maxLines = 2) { quiet }
+    if (flagged) Sign(Signs.FLAG, Modifier.padding(start = 10.dp), size = 15.dp, filled = true) { quiet }
+}
+
 /** `figures`: so many has the longest number of the list. `passed`: it was read, or left out. */
 @Composable
-private fun EntryLine(entry: Entry, figures: Int, on: Boolean, passed: Boolean, flagged: Boolean, open: () -> Unit) = Row(
+private fun EntryLine(entry: Entry, figures: Int, on: Boolean, passed: Boolean, flagged: Boolean, deep: Dp, open: () -> Unit) = Row(
     Modifier
         .fillMaxWidth().heightIn(min = TOUCH)
         .then(if (on) Modifier.ground(LINE) { if (eink) page else well } else Modifier)
         .clip(LINE).clickable(role = Role.Button, onClick = open)
         .semantics { selected = on }
-        .padding(horizontal = 12.dp, vertical = 7.dp),
+        .padding(start = 12.dp + deep, end = 12.dp, top = 7.dp, bottom = 7.dp),
     verticalAlignment = Alignment.CenterVertically
 ) {
     val (number, name) = entry.name
@@ -396,7 +432,7 @@ internal sealed interface FoundLine {
 /** The found places under the names of their chapters. */
 internal fun foundLines(hits: List<SearchHit>): List<FoundLine> = buildList {
     hits.forEachIndexed { index, hit ->
-        if (index == 0 || hits[index - 1].chapter != hit.chapter) add(FoundLine.Of(hit.section))
+        if (index == 0 || hits[index - 1].section != hit.section) add(FoundLine.Of(hit.section))
         add(FoundLine.Place(index, hit))
     }
 }

@@ -6,6 +6,7 @@ import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.library.CloudBooks
 import dev.orbit.reader.library.LibraryState
+import dev.orbit.reader.library.Renewal
 import dev.orbit.reader.look.Tints
 import dev.orbit.reader.reader.Fonts
 import java.io.File
@@ -43,7 +44,7 @@ class OrbitApp : Application() {
 
     /** What the pages of the app share; it outlives them, see [LibraryState]. */
     val program: Result<Program> by lazy {
-        library.map { Program(LibraryState(it, settings, cloud, tints, CloudBooks(this, it, cloud)), settings, cloud, updates, tints, MainScope()) }
+        library.map { Program(LibraryState(it, settings, cloud, tints, CloudBooks(this, it, cloud)), settings, cloud, updates, tints, Renewal(this, it, BuildConfig.VERSION_NAME), MainScope()) }
     }
 
     override fun onCreate() {

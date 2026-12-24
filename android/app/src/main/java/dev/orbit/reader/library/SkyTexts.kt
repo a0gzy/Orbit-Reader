@@ -1,6 +1,7 @@
 package dev.orbit.reader.library
 
 import androidx.compose.runtime.Immutable
+import dev.orbit.reader.data.kindOf
 import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.duration
 import dev.orbit.reader.stats.plural
@@ -23,7 +24,7 @@ internal fun span(minutes: Int): String = duration(minutes * 60.0)
 /** `spot`: the lamp was taken there. Without a `path` its chapters are still being read. */
 internal fun toldOf(book: Book, path: OrbitPath?, spot: Spot?): Told {
     if (!book.here) {
-        val file = book.file?.let { Fact(size(it.size.toLong()), it.name.substringAfterLast('.', "").uppercase()) }
+        val file = book.file?.let { Fact(size(it.size.toLong()), kindOf(it.name)) }
         return Told("Лежит в${NBSP}Dropbox", listOfNotNull(file))
     }
     if (book.way == Way.Reading && path == null) return Told("")

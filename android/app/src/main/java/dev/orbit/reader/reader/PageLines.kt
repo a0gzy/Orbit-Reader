@@ -59,7 +59,7 @@ internal fun leftOf(minutes: Int): String = when {
 
 /** What is told about the chapter, from the longest way to say it to the shortest. Numbers stand between asterisks. */
 internal fun chapterTold(left: Int?, page: Int?, pages: Int): List<String> {
-    val where = page?.let { "*$it* из$NBSP$pages" }
+    val where = page?.let { "*$it*/$pages" }
     val time = left?.let { "*${leftOf(it)}*" }
     return listOf(
         listOfNotNull(time?.let { "$it до${NBSP}конца главы" }, where).joinToString(", "),
@@ -70,7 +70,7 @@ internal fun chapterTold(left: Int?, page: Int?, pages: Int): List<String> {
 }
 
 internal fun bookTold(left: Int?, page: Int? = null, pages: Int = 0): List<String> {
-    val where = page?.let { "*$it* из$NBSP$pages" }
+    val where = page?.let { "*$it*/$pages" }
     val time = left?.let { "*${leftOf(it)}*" }
     return listOf(
         listOfNotNull(time?.let { "$it до${NBSP}конца книги" }, where).joinToString(", "),

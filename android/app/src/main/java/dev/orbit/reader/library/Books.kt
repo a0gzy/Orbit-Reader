@@ -5,6 +5,7 @@ import dev.orbit.reader.core.BookCard
 import dev.orbit.reader.core.BookMap
 import dev.orbit.reader.core.RemoteBook
 import dev.orbit.reader.core.RemotePeek
+import dev.orbit.reader.data.titleOf
 import dev.orbit.reader.look.BookFace
 import dev.orbit.reader.stats.DONE
 import dev.orbit.reader.stats.NBSP
@@ -56,7 +57,7 @@ fun bookOf(card: BookCard): Book = Book(
 
 /** One that lies only in Dropbox; as long as nobody has looked into the file its name has to do. */
 fun bookOf(file: RemoteBook, peek: RemotePeek?): Book = Book(
-    "cloud:" + file.name, peek?.title ?: file.name.substringBeforeLast('.'), peek?.author.orEmpty(), peek?.series.orEmpty(),
+    "cloud:" + file.name, peek?.title ?: titleOf(file.name), peek?.author.orEmpty(), peek?.series.orEmpty(),
     peek?.seriesIndex?.let { short(it.toDouble()) }.orEmpty(), peek?.coverPath, Way.Cloud, 0f, 0, false, 0, null, file,
 )
 

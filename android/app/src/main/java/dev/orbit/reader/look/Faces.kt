@@ -24,4 +24,7 @@ internal object Faces {
 
     /** Spectral for the page of a book, which is not drawn by Compose. */
     fun page(context: Context): Typeface? = runCatching { ResourcesCompat.getFont(context, R.font.spectral_regular) }.getOrNull()
+
+    /** And its italics: Android would only slant the letters. */
+    fun italic(context: Context): Typeface? = runCatching { ResourcesCompat.getFont(context, R.font.spectral_italic) }.getOrNull()
 }

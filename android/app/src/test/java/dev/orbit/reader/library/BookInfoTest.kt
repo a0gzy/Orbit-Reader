@@ -94,8 +94,20 @@ class BookInfoTest {
         assertEquals("EPUB, 12,3${NBSP}МБ", all["Файл"])
         assertEquals("mayak.epub", all["Имя файла"])
         assertEquals("2 декабря 2026 г.", all["Добавлена"])
+        assertEquals(null, all["Повреждено"])
+        assertEquals("2${NBSP}главы из${NBSP}36", knownOf(info.copy(card = card.copy(missing = 2u)), "").first { it.about == "Повреждено" }.value)
         val new = knownOf(info.copy(card = card.copy(started = false, percent = 0f, chapters = 0u), filename = "", readingSeconds = 20.0, wordsRead = 0uL), "")
         assertEquals(listOf("Файл"), new.map { it.about })
+    }
+
+    @Test
+    fun tellsOfChaptersThatCannotBeRead() {
+        assertEquals(null, damageOf(card))
+        assertEquals("1${NBSP}глава из${NBSP}35 не${NBSP}читается", damageOf(card.copy(missing = 1u)))
+        assertEquals("3${NBSP}главы из${NBSP}37 не${NBSP}читаются", damageOf(card.copy(missing = 3u)))
+        // Chapters that are cut into many files, and a file more than chapters: the cover.
+        assertEquals("6${NBSP}частей из${NBSP}126 не${NBSP}читаются", damageOf(card.copy(missing = 6u, chapters = 30u, files = 120u)))
+        assertEquals("1${NBSP}глава из${NBSP}36 не${NBSP}читается", damageOf(card.copy(missing = 1u, files = 35u)))
     }
 
     @Test

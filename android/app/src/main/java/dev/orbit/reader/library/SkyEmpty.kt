@@ -64,6 +64,6 @@ internal fun SkyEmpty(frame: Frame, letters: SkyLetters, state: SkyState, add: (
         val name = rememberNamed("Здесь пока нет${NBSP}книг", letters.wide, letters.names, ::nameLetters)
         Words(name.text, name.style, Modifier.width(letters.wide.dp).trimmed(name.extra).semantics { heading() }, align, name.lines) { title }
         Spacer(Modifier.height((letters.gaps[1] + 4f).dp))
-        Words("Подойдут файлы EPUB, FB2 и${NBSP}TXT", sayLetters(letters.origin + 1f), Modifier.fillMaxWidth(), align, 2) { quiet }
+        Words("Подойдут EPUB, FB2 и${NBSP}TXT, можно в${NBSP}архиве ZIP", sayLetters(letters.origin + 1f), Modifier.fillMaxWidth(), align, 2) { quiet }
     }
 }

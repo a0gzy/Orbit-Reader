@@ -11,12 +11,18 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.CharacterStyle
+import android.text.style.MetricAffectingSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.ReplacementSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
 import android.util.LruCache
 import dev.orbit.reader.core.ChapterContent
 import dev.orbit.reader.core.ImageRef
+import dev.orbit.reader.core.TextLink
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -52,11 +58,73 @@ private class GapSpan(private val factor: Float) : android.text.style.LineHeight
     }
 }
 
-/** Openings of chapter headings that are not in the table of contents. */
-private val HEADING = Regex(
-    "^(глава|часть|книга|том|пролог|эпилог|интерлюдия|послесловие|предисловие|chapter|part|prologue|epilogue|interlude)\\b.*",
-    RegexOption.IGNORE_CASE
-)
+/**
+ * Letters of `scale` of the size around them, so far over the line in parts of that size: signs of footnotes, powers, small capitals. They never reach
+ * higher or lower than the large ones, so the lines stand no further apart for them.
+ */
+private class SmallSpan(private val scale: Float, private val over: Float = 0f) : MetricAffectingSpan() {
+    override fun updateDrawState(paint: TextPaint) = updateMeasureState(paint)
+    override fun updateMeasureState(paint: TextPaint) {
+        val room = (if (over > 0) -paint.ascent() else paint.descent()) * (1 - scale)
+        val lift = min(paint.textSize * abs(over), room)
+        paint.baselineShift -= (if (over > 0) lift else -lift).roundToInt()
+        paint.textSize *= scale
+    }
+
+    companion object {
+        /** The measures of the PC. */
+        fun raised() = SmallSpan(0.66f, 0.34f)
+        fun lowered() = SmallSpan(0.66f, -0.13f)
+        fun capitals() = SmallSpan(0.8f)
+    }
+}
+
+/** Italics that lie in a file of their own; in a heading they are bold like the rest of it. */
+private class ItalicSpan(private val face: Typeface) : MetricAffectingSpan() {
+    override fun updateDrawState(paint: TextPaint) = updateMeasureState(paint)
+    override fun updateMeasureState(paint: TextPaint) {
+        val bold = paint.isFakeBoldText || paint.typeface?.isBold == true
+        paint.typeface = if (bold) Typeface.create(face, Typeface.BOLD_ITALIC) else face
+    }
+}
+
+/**
+ * Signs that nobody shall see: they stay in the text, for places are counted in it. To Android they are letters like the others, so no line ends
+ * beside them. They are not of no size at all: it divides by that when it sets a line to both margins.
+ */
+private class NothingSpan : MetricAffectingSpan() {
+    override fun updateDrawState(paint: TextPaint) {
+        updateMeasureState(paint)
+        paint.color = 0
+    }
+    override fun updateMeasureState(paint: TextPaint) {
+        paint.textSize = 0.1f
+    }
+}
+
+/** The same with a blank in them, which would grow with the others of its line. */
+private class HiddenSpan : ReplacementSpan() {
+    override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+        if (fm != null) paint.getFontMetricsInt(fm)
+        return 0
+    }
+
+    override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {}
+}
+
+/** The colour of the signs of footnotes. The light of the page may change, and the text is not laid out anew for that. */
+private class SignColour {
+    var colour = 0
+}
+
+private class SignSpan(private val of: SignColour) : CharacterStyle() {
+    override fun updateDrawState(paint: TextPaint) {
+        if (of.colour != 0) paint.color = of.colour
+    }
+}
+
+/** The sign of a footnote under a finger, and where it stands: in the pixels of its page, or of its chapter when that is scrolled. */
+class Pressed(val chapter: Int, val link: TextLink, val place: RectF)
 
 /** Decoded illustrations, shared by all pages and limited by memory. */
 object Pictures {
@@ -176,6 +244,7 @@ class ChapterPages private constructor(
     val style: PageStyle,
     private val layout: StaticLayout,
     private val map: TextMap,
+    private val signs: SignColour,
     /** First line of every page, ascending; the first page starts at line 0. */
     private val breaks: IntArray,
     /**
@@ -183,6 +252,8 @@ class ChapterPages private constructor(
      * -1 when the chapter is paged from its start.
      */
     val anchorPage: Int,
+    /** The text begins with a heading. */
+    val headed: Boolean,
 ) {
     val pageCount: Int get() = breaks.size
 
@@ -231,6 +302,78 @@ class ChapterPages private constructor(
         return countWords(text, from, to)
     }
 
+    // ---- Where letters stand --------------------------------------------------
+    // Android widens the blanks of a line that is set to both margins only while it draws. Asked where a letter stands, or which one stands
+    // somewhere, it answers as if nothing had been widened: here that is added.
+
+    private fun grows(at: Int): Boolean {
+        val c = layout.text[at]
+        // One that nobody sees keeps its width.
+        return (c == ' ' || c == NBSP && NBSP_GROWS) && (layout.text as Spanned).getSpans(at, at + 1, HiddenSpan::class.java).isEmpty()
+    }
+
+    /** So much wider every blank of a line is drawn, or narrower; 0 for a line that ends before the margin. */
+    private fun wider(line: Int): Float {
+        if (!style.justify || layout.getParagraphDirection(line) != Layout.DIR_LEFT_TO_RIGHT) return 0f
+        val text = layout.text
+        val whole = layout.getLineEnd(line)
+        // The last line of a paragraph stays as it is.
+        if (whole >= text.length || text[whole - 1] == '\n') return 0f
+        val end = layout.getLineVisibleEnd(line)
+        val blanks = (layout.getLineStart(line) until end).count { text[it] == ' ' && grows(it) }
+        if (blanks == 0) return 0f
+        val right = if (end < whole) layout.getPrimaryHorizontal(end) else {
+            // Where a word is broken a hyphen is drawn that nobody has measured: by a sign for it in the text, or by Android itself.
+            val hyphen = text[end - 1] == '­' || text[end - 1].isLetter() && text[end].isLetter()
+            val last = if (text[end - 1] == '­') 0f else layout.paint.measureText(text, end - 1, end)
+            layout.getPrimaryHorizontal(end - 1) + last + if (hyphen) layout.paint.measureText("-") else 0f
+        }
+        return (style.pageWidth - right) / blanks
+    }
+
+    /** Where the letter `at` of a line begins as it is drawn. */
+    private fun xOf(line: Int, at: Int): Float {
+        val plain = layout.getPrimaryHorizontal(at)
+        val more = wider(line)
+        return if (more == 0f) plain else plain + more * (layout.getLineStart(line) until at).count(::grows)
+    }
+
+    /** The letter that is drawn at `x` of a line. */
+    private fun letterAt(line: Int, x: Float): Int {
+        val more = wider(line)
+        val end = layout.getLineEnd(line)
+        var passed = 0
+        if (more != 0f) for (at in layout.getLineStart(line) until end - 1) if (grows(at)) {
+            val left = layout.getPrimaryHorizontal(at) + more * passed
+            if (x < left) break
+            passed++
+            val right = layout.getPrimaryHorizontal(at + 1) + more * passed
+            if (x < right) return if (x - left < right - x) at else at + 1
+        }
+        return layout.getOffsetForHorizontal(line, x - more * passed)
+    }
+
+    /** What lies under the letters `start..end`, in the pixels of the chapter. */
+    private fun under(start: Int, end: Int): android.graphics.Path {
+        val path = android.graphics.Path()
+        val first = layout.getLineForOffset(start)
+        val last = layout.getLineForOffset(end)
+        val back = (first..last).any { layout.getParagraphDirection(it) != Layout.DIR_LEFT_TO_RIGHT } || (start until end).any(layout::isRtlCharAt)
+        if (back) return path.also { layout.getSelectionPath(start, end, it) }
+        for (line in first..last) {
+            // Its height is left to Android: not every version counts the air between the lines to it.
+            val high = RectF()
+            android.graphics.Path().also { layout.getSelectionPath(layout.getLineStart(line), layout.getLineStart(line) + 1, it) }.computeBounds(high, true)
+            // An empty line has no letter: there Android tells of the next line as well.
+            if (high.height() <= 0f) high.set(0f, layout.getLineTop(line).toFloat(), 0f, layout.getLineBottom(line).toFloat())
+            high.bottom = min(high.bottom, layout.getLineBottom(line).toFloat())
+            val left = if (line == first) xOf(line, start) else 0f
+            val right = if (line == last) xOf(line, end) else style.pageWidth.toFloat()
+            if (right > left) path.addRect(left, high.top, right, high.bottom, android.graphics.Path.Direction.CW)
+        }
+        return path
+    }
+
     // ---- Selection ----------------------------------------------------------
 
     /** Index in the displayed text under a point of a page, or null outside the text. */
@@ -241,7 +384,62 @@ class ChapterPages private constructor(
         val top = layout.getLineTop(first)
         val line = layout.getLineForVertical((top + y).toInt())
         if (line < first || line >= end) return null
-        return layout.getOffsetForHorizontal(line, x.coerceIn(0f, style.pageWidth.toFloat()))
+        return letterAt(line, x.coerceIn(0f, style.pageWidth.toFloat()))
+    }
+
+    // ---- Footnotes -----------------------------------------------------------
+
+    /**
+     * The sign of a footnote under a point of a page, or beside it: it is smaller than a finger. Other links, as the lines of a printed table of
+     * contents, are words like all others: nobody sees that they lead away, and a press on them turns the page.
+     */
+    fun signAt(page: Int, x: Float, y: Float): Pressed? {
+        if (page !in 0 until pageCount || content.links.isEmpty()) return null
+        val first = breaks[page]
+        val top = layout.getLineTop(first)
+        val lines = first until if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount
+        return signAmong(lines, x, y + top)?.apply { place.offset(0f, -top.toFloat()) }
+    }
+
+    /** The same for a point of the whole chapter. */
+    fun signAtAbsolute(x: Float, y: Float): Pressed? =
+        if (content.links.isEmpty() || y < 0 || y > height) null else signAmong(0 until layout.lineCount, x, y)
+
+    private fun signAmong(lines: IntRange, x: Float, y: Float): Pressed? {
+        val near = REACH * style.density
+        // No sign further away than this can be meant.
+        val from = layout.getLineForVertical((y - near).toInt()).coerceAtLeast(lines.first)
+        val to = layout.getLineForVertical((y + near).toInt()).coerceAtMost(lines.last)
+        if (from > to) return null
+        val first = map.toChars(layout.getLineStart(from))
+        val last = map.toChars(layout.getLineEnd(to))
+        var best: Pressed? = null
+        var least = Float.MAX_VALUE
+        for (link in content.links) {
+            // They are in the order of the text.
+            if (link.from.toInt() >= last) break
+            if (!link.note || link.to.toInt() <= first) continue
+            val start = map.toDisplay(link.from.toInt())
+            val end = map.toDisplay(link.to.toInt())
+            if (end <= start) continue
+            for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
+                val place = letters(line, start, end)
+                if (x < place.left - near || x > place.right + near || y < place.top - near / 2 || y > place.bottom + near / 2) continue
+                val away = abs(x - place.centerX()) + abs(y - place.centerY())
+                if (away < least) {
+                    least = away
+                    best = Pressed(index, link, place)
+                }
+            }
+        }
+        return best
+    }
+
+    /** Where the letters `from..to` stand on a line, in the pixels of the chapter. */
+    private fun letters(line: Int, from: Int, to: Int): RectF {
+        val left = if (layout.getLineStart(line) >= from) layout.getLineLeft(line) else xOf(line, from)
+        val right = if (layout.getLineEnd(line) <= to) layout.getLineRight(line) else xOf(line, to)
+        return RectF(min(left, right), layout.getLineTop(line).toFloat(), maxOf(left, right), layout.getLineBottom(line).toFloat())
     }
 
     /** The picture at a displayed index, if the index is (next to) one. */
@@ -255,6 +453,9 @@ class ChapterPages private constructor(
         }
         return null
     }
+
+    /** Whether there is a word or a sign at a displayed index, and not only the air between two paragraphs. */
+    fun hasWord(display: Int): Boolean = wordAt(display).let { (start, end) -> map.display.substring(start, end).isNotBlank() }
 
     /** The word around a displayed index: start and end, in the displayed text. */
     fun wordAt(display: Int): Pair<Int, Int> {
@@ -282,11 +483,7 @@ class ChapterPages private constructor(
     /** Highlight of a selection on one page, in the coordinates of that page. */
     fun selectionPath(page: Int, start: Int, end: Int): android.graphics.Path? {
         if (page !in 0 until pageCount || start >= end) return null
-        val first = breaks[page]
-        val path = android.graphics.Path()
-        layout.getSelectionPath(start, end, path)
-        path.offset(0f, -layout.getLineTop(first).toFloat())
-        return path
+        return under(start, end).apply { offset(0f, -layout.getLineTop(breaks[page]).toFloat()) }
     }
 
     // ---- Continuous scrolling: the chapter as one tall column ---------------
@@ -295,8 +492,9 @@ class ChapterPages private constructor(
     val height: Int get() = layout.height
 
     /** Draws the part of the chapter from `top` to `bottom` (chapter pixels) at the canvas origin. */
-    fun drawSpan(canvas: Canvas, top: Float, bottom: Float, color: Int) {
+    fun drawSpan(canvas: Canvas, top: Float, bottom: Float, color: Int, sign: Int = color) {
         layout.paint.color = color
+        signs.colour = sign
         canvas.save()
         canvas.clipRect(0f, 0f, style.pageWidth.toFloat(), bottom - top)
         canvas.translate(0f, -top)
@@ -337,15 +535,11 @@ class ChapterPages private constructor(
 
     /** Index in the displayed text under a point of the whole chapter. */
     fun hitAbsolute(x: Float, y: Float): Int {
-        val line = layout.getLineForVertical(y.toInt().coerceIn(0, height))
-        return layout.getOffsetForHorizontal(line, x.coerceIn(0f, style.pageWidth.toFloat()))
+        return letterAt(layout.getLineForVertical(y.toInt().coerceIn(0, height)), x.coerceIn(0f, style.pageWidth.toFloat()))
     }
 
     /** Highlight of a selection in chapter pixels. */
-    fun selectionPathAbsolute(start: Int, end: Int): android.graphics.Path? {
-        if (start >= end) return null
-        return android.graphics.Path().also { layout.getSelectionPath(start, end, it) }
-    }
+    fun selectionPathAbsolute(start: Int, end: Int): android.graphics.Path? = if (start >= end) null else under(start, end)
 
     /** Words between two character offsets of the chapter. */
     fun wordsBetween(from: Int, to: Int): Int {
@@ -355,7 +549,8 @@ class ChapterPages private constructor(
         return countWords(text, minOf(a, b), maxOf(a, b))
     }
 
-    fun draw(canvas: Canvas, page: Int, color: Int) {
+    /** `sign`: the colour of the signs of footnotes. */
+    fun draw(canvas: Canvas, page: Int, color: Int, sign: Int = color) {
         if (page !in 0 until pageCount) return
         val first = breaks[page]
         var last = (if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount) - 1
@@ -363,6 +558,7 @@ class ChapterPages private constructor(
         val top = layout.getLineTop(first)
         val bottom = layout.getLineBottom(last)
         layout.paint.color = color
+        signs.colour = sign
         canvas.save()
         canvas.clipRect(0f, 0f, style.pageWidth.toFloat(), (bottom - top).toFloat())
         canvas.translate(0f, -top.toFloat())
@@ -404,27 +600,26 @@ class ChapterPages private constructor(
                 val end = shown.indexOf('\n', start).let { if (it < 0) shown.length else it }
                 return if (end - start in 1..240) start until end else null
             }
-            fun plain(range: IntRange) = shown.substring(range.first, range.last + 1)
-                .replace("­", "").trim()
-            fun same(a: String, b: String): Boolean {
-                val x = a.lowercase().replace(Regex("\\s+"), " ")
-                val y = b.lowercase().replace(Regex("\\s+"), " ")
-                return x.isNotEmpty() && y.isNotEmpty() && (x == y || x.startsWith(y) || y.startsWith(x))
-            }
+            // The # of Markdown says that it is one, and is not shown.
+            fun bare(line: String) = line.trimStart('#', ' ').trim()
+            fun plain(range: IntRange) = bare(shown.substring(range.first, range.last + 1).replace("­", ""))
             val found = ArrayList<IntRange>()
             paragraph(0)?.let { first ->
                 val line = plain(first)
-                val known = headingLength(content) > 0 || same(line, content.title.trim())
+                // In a file that goes on with a chapter nobody has written that title: a paragraph that happens to begin with it is none.
+                val known = headingLength(content) > 0 || content.opens && saysTitle(line, bare(content.title))
                 if (first.first == 0 && line.isNotEmpty() && !line.contains('￼') &&
-                    (known || (line.length <= 120 && HEADING.matches(line)))
+                    (known || saysChapter(line))
                 ) {
                     found += first
                 }
             }
             for ((offset, title) in toc) {
+                // There the core has made the line for a file that the contents forgot.
+                if (offset == 0 && !content.opens) continue
                 val range = paragraph(map.toDisplay(offset)) ?: continue
                 if (range in found || plain(range).contains('￼')) continue
-                if (same(plain(range), title.trim())) found += range
+                if (saysTitle(plain(range), bare(title))) found += range
             }
             return found
         }
@@ -443,6 +638,7 @@ class ChapterPages private constructor(
             val text = android.text.SpannableStringBuilder(map.display)
             val shown = map.display
             val titles = headings(content, map, toc)
+            val headed = titles.any { shown.substring(0, it.first).isBlank() }
             for (range in titles) {
                 text.setSpan(RelativeSizeSpan(1.5f), range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 text.setSpan(
@@ -450,6 +646,9 @@ class ChapterPages private constructor(
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
+            // After the headings: what is small in one of them is small beside its large letters.
+            val signs = SignColour()
+            dress(text, content, map, style.font, signs)
             // Space between paragraphs: the empty line between them gets its height.
             if (style.paragraphSpacing != 1f) {
                 var at = shown.indexOf("\n\n")
@@ -516,18 +715,80 @@ class ChapterPages private constructor(
 
             val canonical = forward(layout, map, 0, style.pageHeight)
             if (anchor == null || anchor <= 0) {
-                return ChapterPages(index, content, style, layout, map, canonical.toIntArray(), -1)
+                return ChapterPages(index, content, style, layout, map, signs, canonical.toIntArray(), -1, headed)
             }
             var line = layout.getLineForOffset(map.toDisplay(anchor))
             while (line < layout.lineCount - 1 && blank(layout, line)) line++
             val known = canonical.binarySearch(line)
             if (known >= 0) {
                 // The anchor already is a page start of the natural paging.
-                return ChapterPages(index, content, style, layout, map, canonical.toIntArray(), known)
+                return ChapterPages(index, content, style, layout, map, signs, canonical.toIntArray(), known, headed)
             }
             val before = backward(layout, map, line, style.pageHeight)
             val breaks = before + forward(layout, map, line, style.pageHeight)
-            return ChapterPages(index, content, style, layout, map, breaks.toIntArray(), before.size)
+            return ChapterPages(index, content, style, layout, map, signs, breaks.toIntArray(), before.size, headed)
+        }
+
+        private const val NBSP = '\u00A0'
+
+        /** Whether this Android widens blanks that hold two words together as well; when it does, it forgets them while it counts. */
+        private val NBSP_GROWS: Boolean by lazy {
+            if (android.os.Build.VERSION.SDK_INT < 29) return@lazy false
+            val paint = TextPaint().apply { textSize = 40f }
+            val plain = paint.measureText("\u00A0")
+            paint.wordSpacing = 10f
+            paint.measureText("\u00A0") > plain + 5f
+        }
+
+        /** So far beside a sign a finger still means it, in dp. */
+        private const val REACH = 15f
+
+        /** Italics, bold, small and struck letters, and the signs of footnotes. */
+        private fun dress(text: android.text.SpannableStringBuilder, content: ChapterContent, map: TextMap, font: String, signs: SignColour) {
+            fun over(from: Int, to: Int, vararg spans: Any) {
+                if (to > from) for (span in spans) text.setSpan(span, from, to, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            for (run in content.runs) {
+                val from = map.toDisplay(run.from.toInt())
+                val to = map.toDisplay(run.to.toInt())
+                if (run.hidden) {
+                    over(from, to, if ((from until to).any { text[it].isWhitespace() }) HiddenSpan() else NothingSpan())
+                    continue
+                }
+                if (run.capitals) capitals(text, from, to) { a, b -> over(a, b, SmallSpan.capitals()) }
+                if (run.italic) over(from, to, Fonts.italic(font)?.let(::ItalicSpan) ?: StyleSpan(Typeface.ITALIC))
+                if (run.bold) over(from, to, StyleSpan(Typeface.BOLD))
+                if (run.struck) over(from, to, StrikethroughSpan())
+                // More than that is no figure: somebody has raised a whole sentence.
+                if (to - from <= FIGURE) {
+                    if (run.raised) over(from, to, SmallSpan.raised()) else if (run.lowered) over(from, to, SmallSpan.lowered())
+                }
+            }
+            for (link in content.links) if (link.note) {
+                val from = map.toDisplay(link.from.toInt())
+                val to = map.toDisplay(link.to.toInt())
+                // A sign that is only typed in brackets, "[12]", stands above the line like all others.
+                if (text.getSpans(from, to, SmallSpan::class.java).isEmpty()) over(from, to, SmallSpan.raised())
+                over(from, to, SignSpan(signs))
+            }
+        }
+
+        private const val FIGURE = 14
+
+        /** Small letters that are to look like capitals become such, and each piece of them is smaller than the true ones. */
+        private fun capitals(text: android.text.SpannableStringBuilder, from: Int, to: Int, piece: (Int, Int) -> Unit) {
+            var begun = -1
+            for (at in from until to) {
+                val large = text[at].uppercaseChar()
+                val small = large != text[at]
+                if (small) text.replace(at, at + 1, large.toString())
+                if (small && begun < 0) begun = at
+                if (!small && begun >= 0) {
+                    piece(begun, at)
+                    begun = -1
+                }
+            }
+            if (begun >= 0) piece(begun, to)
         }
 
         /** Page starts from `from` to the end of the chapter. */

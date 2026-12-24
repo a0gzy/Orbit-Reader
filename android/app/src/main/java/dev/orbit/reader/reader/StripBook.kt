@@ -15,16 +15,19 @@ import kotlin.math.roundToInt
 
 /**
  * The chapters of the book: how long they are, what they are called, and which place has which percent. A place is counted in chapters:
- * 11.4 is two fifths into the twelfth. `lengths` are characters, as the reader counts his way; `words` are what a chapter is wide and how
- * long it takes, null as long as nobody has counted them.
+ * 11.4 is two fifths into the twelfth. For every file of the book: `files` are characters, as the reader counts his way; `words` are what a
+ * chapter is wide and how long it takes, null as long as nobody has counted them; `numbers` are those of the contents, see [chapterNames]; one
+ * that `goesOn` belongs to the chapter before it.
  */
 @Immutable
-internal class StripBook(private val lengths: IntArray, words: IntArray?, titles: List<String>) {
-    val count: Int = lengths.size
-    val names: List<ChapterName> = chapterNames(titles)
+internal class StripBook(files: IntArray, words: IntArray?, titles: List<String>, numbers: List<Int> = emptyList(), goesOn: (Int) -> Boolean = { false }) {
+    private val chapters = Chapters(files, goesOn)
+    val count: Int = chapters.count
+    private val lengths = IntArray(count) { chapters.length(it) }
+    private val counted = words?.takeIf { it.size == files.size }?.let { all -> IntArray(count) { chapter -> chapters.files(chapter).sumOf { all[it] } } }
+    val names: List<ChapterName> = List(count) { chapters.files(it).first }.let { first -> chapterNames(first.map { titles[it] }, first.mapNotNull(numbers::getOrNull)) }
     /** How wide the chapters are against each other. */
-    val widths: IntArray = words?.takeIf { it.size == count } ?: lengths
-    private val counted = words?.takeIf { it.size == count }
+    val widths: IntArray = counted ?: lengths
 
     private val starts = LongArray(count + 1).also { for (chapter in 0 until count) it[chapter + 1] = it[chapter] + lengths[chapter] }
     /** Words from the beginning of a chapter to the end of the book. */
@@ -35,13 +38,14 @@ internal class StripBook(private val lengths: IntArray, words: IntArray?, titles
     fun chapter(place: Float): Int = place.toInt().coerceIn(0, (count - 1).coerceAtLeast(0))
     private fun within(place: Float): Float = (place - chapter(place)).coerceIn(0f, 1f)
 
-    /** The place so many characters into a chapter. */
-    fun place(chapter: Int, offset: Int): Float {
-        val at = chapter.coerceIn(0, (count - 1).coerceAtLeast(0))
+    /** The place so many characters into a file. */
+    fun place(file: Int, offset: Int): Float {
+        val at = chapters.of(file)
         val length = lengths.getOrElse(at) { 0 }
-        return at + if (length <= 0) 0f else (offset.toFloat() / length).coerceIn(0f, LAST)
+        return at + if (length <= 0) 0f else (chapters.before(file, offset).toFloat() / length).coerceIn(0f, LAST)
     }
-    fun offset(place: Float): Int = if (count == 0) 0 else (within(place) * lengths[chapter(place)]).roundToInt()
+    /** The file a place lies in, and the characters before it there. */
+    fun spot(place: Float): Pair<Int, Int> = if (count == 0) 0 to 0 else chapter(place).let { chapters.place(it, (within(place) * lengths[it]).roundToInt()) }
 
     /** The part of the book before a place, 0 to 1. */
     fun share(place: Float): Float {
@@ -70,7 +74,8 @@ internal class StripBook(private val lengths: IntArray, words: IntArray?, titles
 
 internal fun stripBook(outline: Outline, words: List<UInt>?): StripBook = StripBook(
     IntArray(outline.chapters.size) { outline.chapters[it].length.toInt() }, words?.let { all -> IntArray(all.size) { all[it].toInt() } }, outline.chapters.map { it.title },
-)
+    outline.chapters.map { it.number.toInt() },
+) { outline.chapters[it].goesOn }
 
 /** One place after the comma, as the foot of the page and the file for the other devices show it. */
 internal fun exactPercent(share: Float): String = (share.coerceIn(0f, 1f) * 100f).let {

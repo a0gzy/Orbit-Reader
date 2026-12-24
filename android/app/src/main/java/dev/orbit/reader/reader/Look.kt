@@ -161,8 +161,13 @@ object Fonts {
     /** The font that comes with the app lies in its resources: fetched once at the start, then it is a font like the others. */
     fun prepare(context: Context) {
         dev.orbit.reader.look.Faces.page(context)?.let { cache[SPECTRAL] = it }
+        dev.orbit.reader.look.Faces.italic(context)?.let { cache[SPECTRAL + ITALIC] = it }
     }
     private const val SPECTRAL = "spectral"
+    private const val ITALIC = "/italic"
+
+    /** The italics of a font that has them in a file of their own; null for one that Android knows how to slant. */
+    fun italic(key: String): Typeface? = cache[key + ITALIC]
 
     fun typeface(key: String): Typeface = cache.getOrPut(key) {
         if (key.startsWith("file:")) {

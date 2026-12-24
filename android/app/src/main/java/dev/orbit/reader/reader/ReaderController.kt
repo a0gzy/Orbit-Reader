@@ -7,14 +7,15 @@ import androidx.compose.runtime.setValue
 import android.os.SystemClock
 import dev.orbit.reader.core.BookImage
 import dev.orbit.reader.core.BookmarkInfo
+import dev.orbit.reader.core.Footnote
 import dev.orbit.reader.core.Mark
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.core.Outline
+import dev.orbit.reader.core.PlaceLeft
 import dev.orbit.reader.core.Position
 import dev.orbit.reader.core.ReadingPace
 import dev.orbit.reader.data.Saver
 import dev.orbit.reader.data.localHour
-import dev.orbit.reader.library.Spot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,9 +51,12 @@ class ReaderController(
     val bookId: String,
     private val scope: CoroutineScope,
     /** The place to open instead of the saved one, see [choose]. */
-    chosen: Spot? = null,
+    chosen: Long? = null,
 ) {
     var outline by mutableStateOf<Outline?>(null)
+        private set
+    /** Its chapters, which may lie in several files. */
+    internal var chapters: Chapters = Chapters(IntArray(0)) { false }
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -114,7 +118,7 @@ class ReaderController(
     /** The place this reader knows to be on the disk: another one there came from elsewhere. */
     private var kept = 0 to 0
 
-    /** The other devices are being asked whether somebody has read on, see [asks]. */
+    /** The other devices are being asked whether somebody has read on, or have not answered yet, see [asks]. */
     private var asking = false
 
     /** A page was turned meanwhile: it is not yet written as read now. */
@@ -139,13 +143,15 @@ class ReaderController(
                 val (loaded, start) = withContext(Dispatchers.IO) {
                     library.outline(bookId) to library.openBook(bookId)
                 }
+                chapters = chaptersOf(loaded)
                 outline = loaded
                 position = start
                 kept = start.place
+                arrived = kept
                 chapter = start.chapter.toInt().coerceIn(0, (loaded.chapters.size - 1).coerceAtLeast(0))
                 offset = start.offset.toInt()
                 located = true
-                if (chosen == null) show() else choose(chosen.chapter, chosen.within)
+                if (chosen == null) show() else choose(chosen)
                 refreshBookmarks()
                 refreshPace()
             } catch (failure: Exception) {
@@ -261,6 +267,7 @@ class ReaderController(
         job?.cancel()
         settle(target)
         save()
+        readOn()
         looking = false
         // Words count as read only when the reader moves on past them.
         val words = if (direction > 0 && left != null) {
@@ -338,12 +345,15 @@ class ReaderController(
         val pace = pace ?: return null
         val speed = at ?: pace.wordsPerMinute
         if (speed <= 0) return null
-        val inChapter = screen.chapter.wordsFrom(screen.offset)
-        var inBook = inChapter.toLong()
-        for (index in screen.chapter.index + 1 until pace.chapterWords.size) {
-            inBook += pace.chapterWords[index].toLong()
+        val here = screen.chapter.index
+        val end = chapters.files(chapters.of(here)).last
+        var inChapter = screen.chapter.wordsFrom(screen.offset).toLong()
+        var after = 0L
+        for (index in here + 1 until pace.chapterWords.size) {
+            val words = pace.chapterWords[index].toLong()
+            if (index <= end) inChapter += words else after += words
         }
-        return inChapter / speed to (inBook / speed).toInt()
+        return (inChapter / speed).toInt() to ((inChapter + after) / speed).toInt()
     }
 
     // ---- Bookmarks and pictures --------------------------------------------
@@ -413,6 +423,15 @@ class ReaderController(
         }
     }
 
+    /** What the note says to which a sign in a chapter leads; null when nothing is there. */
+    suspend fun footnote(chapter: Int, from: Int): Footnote? = try {
+        withContext(Dispatchers.IO) { library.footnote(bookId, chapter.toUInt(), from.toUInt()) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
     /** Loads the list of pictures once, when the reader first looks at it. */
     fun loadImages() {
         if (images != null) return
@@ -436,15 +455,15 @@ class ReaderController(
     }
 
     /**
-     * Opens a chapter chosen on the map of the book, or a place in it (`within`, 0 to 1) that was chosen on the orbit, and remembers the
-     * page left, for "Вернуться".
+     * Opens a chapter chosen on the map of the book, or a place that was chosen on the orbit, `from` characters into the book, and remembers
+     * the page left, for "Вернуться".
      */
-    fun choose(chapter: Int, within: Float = 0f) {
+    fun choose(from: Long) {
         // The scroll view says where it really is before that place is left.
         settleScroll?.invoke()
         val left = LeftPage(this.chapter, offset, chosen = true)
-        val length = outline?.chapters?.getOrNull(chapter)?.length?.toInt() ?: 0
-        goTo(chapter, (length * within.coerceIn(0f, 1f)).toInt())
+        val (file, at) = chapters.at(from)
+        goTo(file, at)
         before = left.takeIf { it.chapter != this.chapter || it.offset != offset }
         looking = before != null
     }
@@ -481,6 +500,15 @@ class ReaderController(
         return entry?.title ?: outline.chapters.getOrNull(chapter)?.title.orEmpty()
     }
 
+    /**
+     * Whether the text of a file begins in the middle of a chapter: the maker of the book has cut it there. That the contents lead to a place
+     * further down in it changes nothing.
+     */
+    fun goesOn(file: Int): Boolean = file > 0 && (outline?.toc.orEmpty().firstOrNull { it.chapter.toInt() == file }?.let { it.offset > SOON } ?: true)
+
+    /** What stands before the first chapter, a cover, a title page. */
+    val isFront: Boolean get() = chapters.of(chapter) == 0 && outline?.chapters?.firstOrNull()?.let { !it.goesOn && it.number == 0u } == true
+
     val chapterIndex: Int get() = chapter
     val chapterOffset: Int get() = offset
 
@@ -488,11 +516,32 @@ class ReaderController(
     var before by mutableStateOf<LeftPage?>(null)
         private set
 
+    /** Screens turned since a place from elsewhere took that of the page to go back to. */
+    private var passed = 0
+
+    /** The page here gave way to a place from elsewhere. The way back to it stays until somebody has read on there, or puts it away. */
+    private fun gaveWay(chapter: Int, offset: Int) {
+        // A second such place, and nobody has read on at the first one: the page he was reading here is still the one before it.
+        if (before?.chosen == false && passed == 0) return
+        before = LeftPage(chapter, offset, chosen = false)
+        passed = 0
+    }
+
+    private fun readOn() {
+        if (before?.chosen == false && ++passed > SETTLED) before = null
+    }
+
+    /** Somebody was told here of a place from elsewhere: he was asked, or the text went there. */
+    private var heard = false
+
+    /** The place the disk had when the book was opened. */
+    private var arrived = 0 to 0
+
     /**
      * The saved position changed elsewhere (another device or Moon+ Reader):
-     * moves there and remembers the page left, for "Вернуться".
+     * moves there and remembers the page left, for "Вернуться". `left`: what the round of the exchange says about the page here.
      */
-    fun followSaved() {
+    fun followSaved(left: PlaceLeft? = null) {
         if (!located) return
         scope.launch {
             val saved = try {
@@ -501,10 +550,13 @@ class ReaderController(
                 return@launch
             }
             position = saved
-            if (saved.place == kept) return@launch
+            if (saved.place == kept) {
+                tellLate(left, ask = false)
+                return@launch
+            }
             learn(saved)
             if (saved.place == chapter to offset) return@launch
-            before = LeftPage(chapter, offset, chosen = false)
+            gaveWay(chapter, offset)
             this@ReaderController.chapter = saved.place.first
             this@ReaderController.offset = saved.place.second
             show()
@@ -515,6 +567,15 @@ class ReaderController(
     private fun learn(saved: Position) {
         kept = saved.place
         unsure = false
+        heard = true
+    }
+
+    /**
+     * The book was opened in the middle of a round: the new place was on the disk already, and only at its end the round said which page
+     * had been there before. Nobody else knows that page any more.
+     */
+    private fun tellLate(left: PlaceLeft?, ask: Boolean) {
+        if (left != null && !heard) offerLeft(left, ask)
     }
 
     /** A newer position from elsewhere, waiting for the reader to say yes or no. */
@@ -522,7 +583,7 @@ class ReaderController(
         private set
 
     /** Like `followSaved`, but asks first (the dialog of Moon+ on opening a book). */
-    fun offerSaved() {
+    fun offerSaved(left: PlaceLeft? = null) {
         if (!located) return
         scope.launch {
             val saved = try {
@@ -531,7 +592,10 @@ class ReaderController(
                 return@launch
             }
             // Asked about already, or this reader's own.
-            if (saved.place == kept) return@launch
+            if (saved.place == kept) {
+                tellLate(left, ask = true)
+                return@launch
+            }
             learn(saved)
             if (saved.place == chapter to offset) position = saved else offered = saved
         }
@@ -549,20 +613,27 @@ class ReaderController(
 
     /**
      * The book opened at a position another device set while it was closed:
-     * ask whether to stay there or go back to `place`.
+     * ask whether to stay there or go back to `place`. Whoever has read on there, or
+     * has chosen another place himself, has answered already: he only gets the way back.
      */
-    fun offerLeft(place: dev.orbit.reader.core.PlaceLeft, ask: Boolean) {
+    fun offerLeft(place: PlaceLeft, ask: Boolean) {
         val saved = position ?: return
         val back = place.chapter.toInt() to place.offset.toInt()
+        heard = true
         if (back == chapter to offset) return
-        if (ask) {
+        val moved = kept != arrived
+        if (ask && !moved) {
             offeredBack = back
             offeredFrom = place.percent
             offered = saved
-        } else {
-            before = LeftPage(back.first, back.second, chosen = false)
+        } else if (!moved || before == null) {
+            gaveWay(back.first, back.second)
         }
     }
+
+    /** The page of this device while the question is open: the disk has the other one. */
+    val offeredPage: PlaceLeft
+        get() = offeredHere.let { (chapter, offset) -> PlaceLeft(bookId, chapter.toUInt(), offset.toUInt(), offeredFrom ?: fraction()) }
 
     fun acceptOffered() {
         val saved = offered ?: return
@@ -574,7 +645,7 @@ class ReaderController(
         // while the question was on the screen.
         if (back != null && saved == position) return
         position = saved
-        before = (back ?: (chapter to offset)).let { (chapter, offset) -> LeftPage(chapter, offset, chosen = false) }
+        (back ?: (chapter to offset)).let { (chapter, offset) -> gaveWay(chapter, offset) }
         chapter = saved.chapter.toInt()
         offset = saved.offset.toInt()
         // It is on the disk, unless a still newer one is: then that is asked about next.
@@ -654,12 +725,15 @@ class ReaderController(
             else -> 0
         }
         val screen = Screen(pages, pages.pageAt(offset), 1)
+        // The text is moved by a finger's breadth, too: only another page is one more.
+        val further = current?.let { it.chapter !== pages || it.left != screen.left } ?: true
         scrolled = screen
         current = screen
         chapter = pages.index
         this.offset = offset
         looking = false
         save()
+        if (further) readOn()
         account(words)
         return true
     }
@@ -674,14 +748,19 @@ class ReaderController(
 
     /** Opens the previous (-1) or next (+1) chapter at its start. */
     fun chapterStep(direction: Int) {
-        val outline = outline ?: return
-        val target = chapter + direction
-        if (target in outline.chapters.indices) leap(target, 0)
+        val target = chapters.of(chapter) + direction
+        if (target in 0 until chapters.count) leap(chapters.files(target).first, 0)
     }
 
     companion object {
         /** Longer pauses on one page are not counted as reading. */
         private const val MAX_PAGE_SECONDS = 300.0
+
+        /** A line of the contents that leads so near to the beginning of a file still means it. */
+        private const val SOON = 100u
+
+        /** So many screens after a place from elsewhere was taken nobody goes back to the one before; the same number as on the PC. */
+        private const val SETTLED = 6
 
         /** 1500 words a minute: beyond that pages are leafed through, not read. */
         private const val MAX_WORDS_PER_SECOND = 25.0
@@ -693,8 +772,11 @@ class ReaderController(
      * those would be lost everywhere without a question. So until the answer is there pages
      * give way to them; when nobody has read on, the page on the screen is read from now on,
      * as long as the reader is `here` and looks at it, or at a menu over it.
+     * Without a network nobody has `answered`, and nobody knows: then pages go on giving way.
+     * The next round that gets through counts them, with the time they were read at.
      */
-    fun asks(on: Boolean, here: Boolean = true) {
+    fun asks(on: Boolean, here: Boolean = true, answered: Boolean = true) {
+        if (!on && !answered) return
         asking = on
         if (on || !unsure || !here) return
         unsure = false

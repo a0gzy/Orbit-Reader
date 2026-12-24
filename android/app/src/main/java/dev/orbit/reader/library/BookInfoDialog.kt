@@ -442,6 +442,7 @@ internal fun knownOf(book: BookInfo, added: String): List<Known> = buildList {
     if (book.readingSeconds >= 60) add(Known("Время чтения", duration(book.readingSeconds)))
     if (book.wordsRead > 0uL) add(Known("Прочитано слов", grouped(book.wordsRead.toLong())))
     if (card.chapters > 0u) add(Known("Длина", counted(card.chapters.toLong(), "глава", "главы", "глав")))
+    if (card.missing > 0u) add(Known("Повреждено", lostOf(card)))
     if (added.isNotEmpty()) add(Known("Добавлена", added))
     add(Known("Файл", listOf(card.format, megabytes(card.size)).filter { it.isNotEmpty() }.joinToString(", ")))
     if (book.filename.isNotEmpty()) add(Known("Имя файла", book.filename))

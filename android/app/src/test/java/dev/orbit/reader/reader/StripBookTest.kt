@@ -16,7 +16,7 @@ class StripBookTest {
     @Test
     fun aPlaceIsAChapterAndAPartOfIt() {
         assertEquals(1.5f, book.place(1, 6_000), 0.001f)
-        assertEquals(6_000, book.offset(1.5f))
+        assertEquals(1 to 6_000, book.spot(1.5f))
         // The end of a chapter is not yet the next one.
         assertEquals(1, book.place(1, 12_000).toInt())
         assertEquals(3, book.place(9, 0).toInt())

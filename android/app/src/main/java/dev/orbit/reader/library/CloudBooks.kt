@@ -2,6 +2,7 @@ package dev.orbit.reader.library
 
 import android.content.Context
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +10,7 @@ import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.core.RemoteBook
 import dev.orbit.reader.core.RemotePeek
 import dev.orbit.reader.data.Cloud
+import dev.orbit.reader.data.isUncertain
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -23,6 +25,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Whether a file of the folder is a book. A zip file may hold anything: until somebody has looked into it, it is none, unless its name says so. */
+internal fun isBook(file: RemoteBook, peek: RemotePeek?): Boolean = file.bookId != null || if (peek == null) !isUncertain(file.name) else !peek.other
+
 /**
  * The book files in the Dropbox folder, as they were seen last. The list is kept on the device: the shelf knows at once, and without a
  * network, which books wait there.
@@ -36,12 +41,13 @@ class CloudBooks(context: Context, private val library: OrbitLibrary, private va
     private var whole = false
     private var read = false
 
-    /** Null until something is known. */
-    var files by mutableStateOf<List<RemoteBook>?>(null)
-        private set
+    /** Everything there that may be a book. */
+    private var all by mutableStateOf<List<RemoteBook>?>(null)
     /** Title, author, series and cover, by the name of the file. */
     var peeks by mutableStateOf<Map<String, RemotePeek>>(emptyMap())
         private set
+    /** Those that are books, see [isBook]. Null until something is known. */
+    val files: List<RemoteBook>? by derivedStateOf { all?.filter { isBook(it, peeks[it.name]) } }
     /** The folder is being asked. */
     var loading by mutableStateOf(false)
         private set
@@ -77,9 +83,9 @@ class CloudBooks(context: Context, private val library: OrbitLibrary, private va
         if (read) return
         read = true
         away = away + gone
-        if (files == null && list != null) {
-            files = list
+        if (all == null && list != null) {
             peeks = known
+            all = list
         }
     }
 
@@ -102,7 +108,10 @@ class CloudBooks(context: Context, private val library: OrbitLibrary, private va
             recall()
             val list = withContext(Dispatchers.IO) { library.remoteBooks(cloud.config(), cloud.token()) }
             asked = System.currentTimeMillis()
-            files = list
+            // Another file under an old name: what was seen in that one says nothing about it.
+            val old = all.orEmpty().associate { it.name to it.rev }
+            peeks = peeks - list.filter { file -> old[file.name].let { it != null && it != file.rev } }.map { it.name }.toSet()
+            all = list
             unread = emptySet()
             keep(list)
             peeks = peeks + withContext(Dispatchers.IO) { list.filter { it.name !in peeks }.mapNotNull { file -> library.remoteKnown(file)?.let { file.name to it } } }
@@ -127,7 +136,7 @@ class CloudBooks(context: Context, private val library: OrbitLibrary, private va
         }
         try {
             while (true) {
-                val unseen = files.orEmpty().filter { (whole || it.bookId == null) && it.name !in peeks && it.name !in unread }
+                val unseen = all.orEmpty().filter { (whole || it.bookId == null) && it.name !in peeks && it.name !in unread }
                 if (unseen.isEmpty()) break
                 looking = true
                 coroutineScope {
@@ -159,7 +168,7 @@ class CloudBooks(context: Context, private val library: OrbitLibrary, private va
 
     /** A book was taken off this device, or only off the shelf (`hidden`). Its file waits in Dropbox again; in the second case nobody wants to see it on the shelf. */
     suspend fun left(id: String, hidden: Boolean) {
-        val names = files.orEmpty().filter { it.bookId == id }.map { it.name }.toSet()
+        val names = all.orEmpty().filter { it.bookId == id }.map { it.name }.toSet()
         away = if (hidden) away + names else away - names
         change { if (it.bookId == id) it.copy(bookId = null) else it }
         // As long as the book was here nobody looked into its file: the shelf would know no more of it than the name of the file.
@@ -173,8 +182,8 @@ class CloudBooks(context: Context, private val library: OrbitLibrary, private va
     }
 
     private suspend fun change(what: (RemoteBook) -> RemoteBook) {
-        val list = files?.map(what) ?: return
-        files = list
+        val list = all?.map(what) ?: return
+        all = list
         keep(list)
     }
 

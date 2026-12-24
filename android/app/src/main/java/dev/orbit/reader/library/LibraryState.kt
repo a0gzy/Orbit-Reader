@@ -17,6 +17,9 @@ import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.localDay
 import dev.orbit.reader.look.Tints
 import dev.orbit.reader.stats.DONE
+import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.stats.counted
+import dev.orbit.reader.stats.plural
 import dev.orbit.reader.stats.readingMinutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -152,24 +155,26 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
         if (books.isEmpty()) return null
         adding++
         val problems = LinkedHashMap<String, String>()
-        val ids = ArrayList<String>()
+        val came = ArrayList<BookCard>()
         try {
             for ((name, read) in books) try {
-                ids += withContext(Dispatchers.IO) { library.addBook(name, read()) }.id
+                came += withContext(Dispatchers.IO) { library.addBook(name, read()) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 problems[name] = failure.message ?: failure.toString()
+            } catch (_: OutOfMemoryError) {
+                problems[name] = "для этого устройства файл слишком большой"
             }
             refresh()
         } finally {
             adding--
         }
         return Added(
-            ids, problems.keys, when {
+            came.map { it.id }, problems.keys, when {
                 problems.isNotEmpty() -> "Не удалось добавить: ${problems.entries.joinToString("; ") { (name, why) -> "$name: $why" }}"
-                ids.size == 1 -> "Книга добавлена"
-                else -> "Добавлено книг: ${ids.size}"
+                came.size == 1 -> damageOf(came[0])?.let { "Книга добавлена, но $it" } ?: "Книга добавлена"
+                else -> "Добавлено книг: ${came.size}"
             }
         )
     }
@@ -230,6 +235,18 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
         if (settings.shelfGroup == ShelfGroup.FAVORITES) settings.shelfGroup = ShelfGroup.ALL
     }
 }
+
+/** "2 главы из 31": so much of a damaged file cannot be read. Where long chapters are cut into many files it speaks of those. */
+internal fun lostOf(card: BookCard): String {
+    val lost = card.missing.toLong()
+    val files = maxOf(card.files, card.chapters).toLong()
+    val cut = files * 2 > card.chapters.toLong() * 3
+    return "${if (cut) counted(lost, "часть", "части", "частей") else counted(lost, "глава", "главы", "глав")} из$NBSP${files + lost}"
+}
+
+/** "2 главы из 31 не читаются": the file is damaged, and the rest of it is worth reading. Null for a sound one. */
+internal fun damageOf(card: BookCard): String? =
+    if (card.missing == 0u) null else "${lostOf(card)} не${NBSP}${plural(card.missing.toLong(), "читается", "читаются", "читаются")}"
 
 /** So long, in milliseconds, the shelf waits for the colours of its books. */
 private const val PATIENCE = 1_200L

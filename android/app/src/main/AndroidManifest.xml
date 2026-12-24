@@ -39,23 +39,47 @@
                 <data android:mimeType="application/x-fictionbook+xml" />
                 <data android:mimeType="application/x-fictionbook" />
                 <data android:mimeType="text/fb2+xml" />
+                <data android:mimeType="application/fb2+zip" />
+                <data android:mimeType="application/x-fictionbook+zip" />
+                <data android:mimeType="application/x-zip-compressed-fb2" />
             </intent-filter>
-            <!-- Files sent with an unknown type are recognised by the extension. -->
+            <!-- Files sent with an unknown type, and archives, are recognised by the extension. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
                 <data android:host="*" />
+                <data android:pathSuffix=".epub" />
+                <data android:pathSuffix=".fb2" />
+                <data android:pathSuffix=".fb2.zip" />
+                <!-- Before Android 12, where a pattern goes no further than to the first dot: three more of them may stand in the way to the file. -->
                 <data android:pathPattern=".*\\.epub" />
+                <data android:pathPattern=".*\\..*\\.epub" />
+                <data android:pathPattern=".*\\..*\\..*\\.epub" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.epub" />
                 <data android:pathPattern=".*\\.fb2" />
+                <data android:pathPattern=".*\\..*\\.fb2" />
+                <data android:pathPattern=".*\\..*\\..*\\.fb2" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.fb2" />
+                <data android:pathPattern=".*\\.fb2\\.zip" />
+                <data android:pathPattern=".*\\..*\\.fb2\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\.fb2\\.zip" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.fb2\\.zip" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/x-fictionbook+xml" />
+                <data android:mimeType="application/x-fictionbook" />
+                <data android:mimeType="text/fb2+xml" />
+                <data android:mimeType="application/fb2+zip" />
+                <data android:mimeType="application/x-fictionbook+zip" />
+                <data android:mimeType="application/zip" />
             </intent-filter>
         </activity>
         <!-- Hands the file of a new version to the installer of the system, and nothing else. -->

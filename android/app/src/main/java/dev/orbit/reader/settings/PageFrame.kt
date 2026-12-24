@@ -96,6 +96,8 @@ internal data class Sample(
     val opens: Boolean = false,
     /** Where the chapter begins and ends in the book. */
     val from: Float = 0f, val to: Float = 0f,
+    /** The title that is printed in the text; the book may have a better name for the chapter. */
+    val heading: String = title,
 )
 
 /** The sign the core puts where a picture stands. */

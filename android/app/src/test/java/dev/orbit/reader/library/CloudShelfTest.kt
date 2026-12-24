@@ -45,6 +45,18 @@ class CloudShelfTest {
     }
 
     @Test
+    fun anArchiveIsABookWhenSomebodyHasFoundOneInIt() {
+        val book = RemotePeek("Северный маяк", "Лев Островский", null, null, null)
+        val other = RemotePeek("photos", "", null, null, null, other = true)
+        // What its name says is enough, as long as nobody knows better.
+        assertTrue(isBook(file("a.fb2.zip"), null) && isBook(file("a.epub"), null) && !isBook(file("photos.zip"), null))
+        assertTrue(isBook(file("a.zip"), book) && !isBook(file("photos.zip"), other) && !isBook(file("a.fb2.zip"), other))
+        // It stands on the shelf already.
+        assertTrue(isBook(file("a.zip", "1"), null))
+        assertEquals("Море", bookOf(file("Море.fb2.zip"), null).title)
+    }
+
+    @Test
     fun whatHasComeStaysWhereItWas() {
         val stays = setOf("b.epub", "c.epub")
         val folder = folderOf(listOf(file("a.epub", "1"), file("b.epub", "2"), file("c.epub")), emptyMap(), "", stays)

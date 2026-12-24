@@ -1,6 +1,7 @@
 package dev.orbit.reader.library
 
 import dev.orbit.reader.core.ShelfGroup
+import dev.orbit.reader.data.kindOf
 import dev.orbit.reader.stats.bookName
 
 // The core divides and orders the books of this device. Those that lie only in Dropbox it does not know, and a series that only the title of a
@@ -52,7 +53,7 @@ internal fun withGhosts(groups: List<Group>, ghosts: List<Book>, by: ShelfGroup)
         ShelfGroup.AUTHOR -> group(ghost.author.trim()) += ghost
         ShelfGroup.TAG -> group(NO_TAGS) += ghost
         ShelfGroup.RATING -> group(NO_RATING) += ghost
-        ShelfGroup.FORMAT -> group(ghost.file?.name.orEmpty().substringAfterLast('.', "").uppercase()) += ghost
+        ShelfGroup.FORMAT -> group(kindOf(ghost.file?.name.orEmpty())) += ghost
         else -> group("") += ghost
     }
     return out.map { (name, books) -> Group(name, books) }.filter { it.books.isNotEmpty() }

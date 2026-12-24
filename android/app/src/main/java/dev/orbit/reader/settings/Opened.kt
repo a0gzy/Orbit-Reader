@@ -14,7 +14,9 @@ import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.localDay
 import dev.orbit.reader.look.LocalTints
 import dev.orbit.reader.look.TileBook
+import dev.orbit.reader.reader.chaptersOf
 import dev.orbit.reader.stats.DONE
+import dev.orbit.reader.stats.before
 import dev.orbit.reader.stats.rememberCover
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
@@ -80,10 +82,17 @@ internal class Opened {
 /** The text at the place of the reader, and his speed. */
 private fun pieceOf(library: OrbitLibrary, book: String): Pair<Sample?, Int?> {
     val map = runCatching { library.bookMap(book, false) }.getOrNull() ?: return null to null
-    val at = map.chapter.toInt()
+    val outline = runCatching { library.outline(book) }.getOrNull() ?: return null to map.wordsPerMinute.takeIf { it > 0 }
+    // The map counts chapters, and texts are asked for by files.
+    val chapters = chaptersOf(outline)
+    val (at, offset) = chapters.at(map.before(map.chapter.toInt(), map.within))
     // A title page or a picture has nothing to show: the next chapters have.
-    val sample = (at until minOf(at + 6, map.chapters.size)).firstNotNullOfOrNull { chapter ->
-        val piece = runCatching { library.chapter(book, chapter.toUInt()) }.getOrNull()?.let { sampleOf(it.title, it.text, if (chapter == at) map.within else 0f) }
+    val sample = (at until minOf(at + 6, outline.chapters.size)).firstNotNullOfOrNull { file ->
+        val chapter = chapters.of(file)
+        val piece = runCatching { library.chapter(book, file.toUInt()) }.getOrNull()?.let {
+            val within = if (file == at) offset / outline.chapters[file].length.toFloat().coerceAtLeast(1f) else 0f
+            sampleOf(it.title, it.text, within)?.let { piece -> piece.copy(title = outline.chapters[file].title, opens = piece.opens && it.opens, heading = it.title) }
+        }
         val before = map.chapters.take(chapter).sumOf { it.words.toLong() }.toFloat()
         val all = map.chapters.sumOf { it.words.toLong() }.coerceAtLeast(1L).toFloat()
         piece?.copy(from = before / all, to = (before + map.chapters[chapter].words.toLong()) / all)

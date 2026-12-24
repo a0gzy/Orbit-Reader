@@ -189,6 +189,8 @@ internal class SkyRound(private val state: SkyState) {
     /** The same books in the same places; only something about them has changed. */
     private fun renew(new: Sky) {
         if (new == sky) return
+        // An older version had read the book, and now its chapters are other ones: the lamp was taken to a place that nobody knows any more.
+        if (sky?.map?.let { old -> new.map?.let { it.chapters.size != old.chapters.size } } == true) state.spot = null
         sky = new
         val seats = ridersOf(new)
         riders = riders.map { rider -> seats.firstOrNull { it.book.id == rider.book.id && it.seat == rider.seat }?.copy(part = rider.part) ?: rider }

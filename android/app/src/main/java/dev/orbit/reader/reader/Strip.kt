@@ -108,7 +108,8 @@ internal fun rememberStripBook(outline: Outline?, words: List<UInt>?): StripBook
 
 /** The bookmarks as flags on the chapters; none before the chapters are known. */
 internal fun flagsOf(marks: List<BookmarkInfo>, book: StripBook?): Flags =
-    if (book == null) Flags(FloatArray(0), emptyList()) else Flags(FloatArray(marks.size) { book.place(marks[it].chapter.toInt(), marks[it].offset.toInt()) }, marks.map { it.snippet })
+    if (book == null) Flags(FloatArray(0), emptyList(), emptyList())
+    else marks.map { it.chapter.toInt() to it.offset.toInt() }.let { all -> Flags(FloatArray(all.size) { book.place(all[it].first, all[it].second) }, marks.map { it.snippet }, all) }
 
 /** The found places, in the order of the book. */
 internal fun sparksOf(hits: List<SearchHit>?, book: StripBook?): FloatArray =
@@ -270,7 +271,8 @@ private fun Chapters(scene: StripScene, hands: StripHands, modifier: Modifier) {
                         when (aim.what) {
                             What.Here -> {}
                             What.Back -> doing.goBack()
-                            else -> doing.leap(now.book.chapter(aim.place), now.book.offset(aim.place))
+                            // A flag leads exactly to its mark; the share of a long chapter is a little inexact.
+                            else -> (now.flags.marks.getOrNull(aim.mark) ?: now.book.spot(aim.place)).let { (file, offset) -> doing.leap(file, offset) }
                         }
                         state.lift()
                     } else state.leave()
@@ -279,7 +281,7 @@ private fun Chapters(scene: StripScene, hands: StripHands, modifier: Modifier) {
             .semantics {
                 contentDescription = "Главы книги"
                 stateDescription = scene.book.title(chapter) + ", ${wholePercent(scene.book.share(state.rest))} %"
-                pieces(scene.book.count, chapter) { hands.leap(it, 0) }
+                pieces(scene.book.count, chapter) { hands.leap(scene.book.spot(it.toFloat()).first, 0) }
             }
     )
 }

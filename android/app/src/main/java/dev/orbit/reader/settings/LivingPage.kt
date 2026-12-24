@@ -101,7 +101,7 @@ internal fun rememberLaid(settings: Settings, sample: Sample?, frame: PageFrame?
             if (frame == null || style == null) laid = null
             else if (sample != null) laid = withContext(Dispatchers.Default) {
                 // Without a title when it begins in the middle: a paragraph that happens to start with the same word is no heading.
-                Laid(frame, ChapterPages.build(0, ChapterContent(if (sample.opens) sample.title else "", sample.text, emptyList()), style, null), sample.title)
+                Laid(frame, ChapterPages.build(0, ChapterContent(if (sample.opens) sample.heading else "", sample.text, emptyList()), style, null), sample.title)
             }
         }
     }

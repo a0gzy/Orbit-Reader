@@ -186,7 +186,7 @@ internal fun ChapterMap(
 ) {
     if (map.chapters.isEmpty()) return
     val tones = rememberTones()
-    val names = remember(map) { chapterNames(map.chapters.map { it.title }) }
+    val names = remember(map) { map.names() }
     val scope = rememberCoroutineScope()
     val go = { chapter: Int -> cursor.glide(scope, chapter, tones.eink) }
     BoxWithConstraints(modifier.fillMaxWidth()) {

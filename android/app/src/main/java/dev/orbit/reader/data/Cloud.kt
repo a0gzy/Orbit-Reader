@@ -192,6 +192,20 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
     /** The place left in a book by a position from elsewhere, once. */
     fun takeLeft(bookId: String): PlaceLeft? = left.remove(bookId)?.also { keepLeft() }
 
+    /** Keeps such a place: as long as the reader was not asked about it, or has not answered. */
+    fun leave(place: PlaceLeft) {
+        left[place.bookId] = place
+        keepLeft()
+    }
+
+    /** Books about which the reader has answered during the round that is going on: at its end nothing is left to ask. */
+    private val settled = HashSet<String>()
+
+    fun answered(bookId: String) {
+        settled += bookId
+        takeLeft(bookId)
+    }
+
     /**
      * The last round that carried the open book, for a short message in the
      * reader: a running number and the text.
@@ -288,6 +302,7 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
                 val away = leavingRound
                 leavingRound = false
                 val awake = if (away) wakeLock() else null
+                settled.clear()
                 syncing = true
                 val report: Result<SyncReport> = try {
                     withContext(Dispatchers.IO) {
@@ -331,7 +346,7 @@ class Cloud(context: Context, private val library: () -> OrbitLibrary?) {
                         }
                     }
                     // The first place left counts: that is where this device was reading.
-                    for (place in round.replaced) left.putIfAbsent(place.bookId, place)
+                    for (place in round.replaced) if (place.bookId !in settled) left.putIfAbsent(place.bookId, place)
                     if (round.replaced.isNotEmpty()) keepLeft()
                     if (round.moved.isNotEmpty()) moved = (moved.first + 1) to round.moved
                     shelfVersion++

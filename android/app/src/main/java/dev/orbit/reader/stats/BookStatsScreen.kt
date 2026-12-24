@@ -62,7 +62,8 @@ fun BookStatsScreen(
     exchange: String?,
     open: (String) -> Unit,
     /** Opens a book at the beginning of a chapter; null where the app cannot do that. */
-    openAt: ((id: String, chapter: Int) -> Unit)? = null,
+    /** `from`: characters of the book before the place that was chosen. */
+    openAt: ((id: String, from: Long) -> Unit)? = null,
     /** The stars, the heart or the names of the book were changed here: the shelf has to be read anew, and Dropbox told. */
     changed: () -> Unit = {},
     close: () -> Unit,
@@ -116,7 +117,7 @@ internal fun BookStats(
     /** The columns show words instead of time. */
     byWords: Boolean, showWords: (Boolean) -> Unit,
     /** Null where nothing can be opened: invented books are on no shelf. */
-    open: ((String) -> Unit)?, openAt: ((String, Int) -> Unit)?,
+    open: ((String) -> Unit)?, openAt: ((String, Long) -> Unit)?,
     changed: () -> Unit,
     close: () -> Unit,
     sample: Boolean = false,
@@ -215,7 +216,7 @@ private fun BookLight(x: Dp, orbit: Dp, reach: Dp, scrolled: () -> Int) {
 @Composable
 private fun BookContent(
     library: OrbitLibrary, settings: Settings, page: BookPage, played: List<DeviceTime>, look: BookLook, sample: Boolean,
-    byWords: Boolean, showWords: (Boolean) -> Unit, open: ((String) -> Unit)?, openAt: ((String, Int) -> Unit)?, openDay: ((Int) -> Unit)?,
+    byWords: Boolean, showWords: (Boolean) -> Unit, open: ((String) -> Unit)?, openAt: ((String, Long) -> Unit)?, openDay: ((Int) -> Unit)?,
     view: BookView, edit: () -> Unit,
 ) {
     val book = page.report
@@ -223,7 +224,7 @@ private fun BookContent(
     val today = page.today
     val length = remember(book, map) { map?.words()?.sumOf { it.toLong() } ?: book.totalWords.toLong() }
     val cursor = map?.let { rememberChapterCursor(it, book.id) }
-    val names = remember(map) { map?.let { chapterNames(it.chapters.map { chapter -> chapter.title }) }.orEmpty() }
+    val names = remember(map) { map?.names().orEmpty() }
     val way = remember(book, map) {
         if (map == null || cursor == null) null
         else wayOf(book.days, book.undatedWords.toLong(), length, cursor.scale.share(map.place))
@@ -244,7 +245,7 @@ private fun BookContent(
     }
     val facts = remember(book, map, page.left) {
         val whole = map?.let { readingMinutes(it.words().sumOf { words -> words.toLong() }, it.wordsPerMinute) } ?: 0
-        bookFacts(book, map?.chapters?.size ?: look.note.card?.chapters?.toInt() ?: 0, whole, page.left)
+        bookFacts(book, map?.let { chapterCount(names) } ?: look.note.card?.chapters?.toInt() ?: 0, whole, page.left)
     }
     val title: @Composable () -> Unit = { BookTitle(book, look.room, reading, look.note, inside = look.low) }
     val chapters: @Composable () -> Unit = { if (map != null && cursor != null) Chapters(settings, map, cursor, book, open != null, openAt, look.side) }
@@ -324,11 +325,11 @@ private fun BookContent(
 @Composable
 internal fun Chapters(
     settings: Settings, map: BookMap, cursor: ChapterCursor, book: BookReport, readable: Boolean,
-    openAt: ((String, Int) -> Unit)?, side: Dp,
+    openAt: ((String, Long) -> Unit)?, side: Dp,
 ) {
     if (map.chapters.size < 2) return
     LaunchedEffect(cursor.chosen) { if (cursor.chosen != null && !settings.statsTouched) settings.statsTouched = true }
-    val from: ((Int) -> Unit)? = if (book.onShelf && readable && openAt != null) ({ openAt(book.id, it) }) else null
+    val from: ((Int) -> Unit)? = if (book.onShelf && readable && openAt != null) ({ openAt(book.id, map.before(it)) }) else null
     ChapterMap(map, from, cursor = cursor, bleed = side, hint = !settings.statsTouched)
 }
 

@@ -197,10 +197,20 @@ class TextMap(
         return low
     }
 
+    /** The place that was asked for last, in characters and in UTF-16 units: the next one mostly lies close behind it. */
+    @Volatile
+    private var asked = 0L
+
+    private fun unitOf(chars: Int): Int {
+        val last = asked
+        val unit = original.offsetByCodePoints(last.toInt(), chars - (last ushr 32).toInt())
+        asked = (chars.toLong() shl 32) or unit.toLong()
+        return unit
+    }
+
     /** Offset in characters of the core -> index in the displayed string. */
     fun toDisplay(chars: Int): Int {
-        val unit = if (plain) chars.coerceIn(0, original.length)
-        else original.offsetByCodePoints(0, chars.coerceIn(0, this.chars))
+        val unit = if (plain) chars.coerceIn(0, original.length) else unitOf(chars.coerceIn(0, this.chars))
         val replaced = names.toReplaced(unit)
         return replaced + insertsUpTo(replaced)
     }

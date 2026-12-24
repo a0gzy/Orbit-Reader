@@ -61,7 +61,7 @@ fun StatsScreen(
     exchange: String?,
     open: (String) -> Unit,
     /** Opens a book at the beginning of a chapter; null where the app cannot do that. */
-    openAt: ((id: String, chapter: Int) -> Unit)? = null,
+    openAt: ((id: String, from: Long) -> Unit)? = null,
     /** Stars, heart or names of a book were changed on its page: the shelf has to be read anew, and Dropbox told. */
     changed: () -> Unit = {},
     close: () -> Unit,
@@ -164,7 +164,7 @@ private fun rememberNow(): Float {
 @Composable
 private fun Reports(
     library: OrbitLibrary, settings: Settings, state: StatsState, today: Int, exchange: String?,
-    open: ((String) -> Unit)?, openAt: ((String, Int) -> Unit)?, close: () -> Unit,
+    open: ((String) -> Unit)?, openAt: ((String, Long) -> Unit)?, close: () -> Unit,
 ) {
     // The arrow on the page and the gesture of the system lead to the same place: one step out,
     // then out of the example, then out of the statistics.
@@ -207,7 +207,7 @@ private fun Reports(
 @Composable
 private fun EarlyPage(
     library: OrbitLibrary, settings: Settings, state: StatsState, overview: Overview, space: Space, exchange: String?,
-    open: ((String) -> Unit)?, openAt: ((String, Int) -> Unit)?,
+    open: ((String) -> Unit)?, openAt: ((String, Long) -> Unit)?,
 ) {
     val today = overview.today
     val example = { state.showExample(true) }
@@ -246,7 +246,7 @@ private fun Goal(state: StatsState, settings: Settings, overview: Overview, unco
 @Composable
 private fun Page(
     library: OrbitLibrary, settings: Settings, state: StatsState, overview: Overview, answer: Answer, space: Space,
-    turn: Turn, exchange: String?, open: ((String) -> Unit)?, openAt: ((String, Int) -> Unit)?,
+    turn: Turn, exchange: String?, open: ((String) -> Unit)?, openAt: ((String, Long) -> Unit)?,
 ) {
     val today = overview.today
     val report = answer.report

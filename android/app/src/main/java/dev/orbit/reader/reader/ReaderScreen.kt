@@ -73,6 +73,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.orbit.reader.MainActivity
 import dev.orbit.reader.core.OrbitLibrary
+import dev.orbit.reader.core.PlaceLeft
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.ReaderTheme
 import dev.orbit.reader.data.Settings
@@ -80,7 +81,6 @@ import dev.orbit.reader.data.TapAction
 import dev.orbit.reader.data.ThemeMode
 import dev.orbit.reader.data.ToolButton
 import dev.orbit.reader.data.TurnStyle
-import dev.orbit.reader.library.Spot
 import dev.orbit.reader.look.Above
 import dev.orbit.reader.look.Drawer
 import dev.orbit.reader.look.LampButton
@@ -117,6 +117,9 @@ import kotlinx.coroutines.sync.withLock
  */
 private class Turn(val direction: Int, val from: Screen? = null)
 
+/** The sign of a note that was pressed, where it is seen, and what was on the screen then: one page or two, or a scrolled chapter. */
+private class Pressing(val sign: Pressed, val place: Rect, val on: Any?)
+
 /** A menu beside a button that was pressed. */
 private class Asked(val at: Rect, val lines: List<Line>)
 
@@ -126,8 +129,8 @@ fun ReaderScreen(
     settings: Settings,
     cloud: Cloud,
     bookId: String,
-    /** The place to open instead of the saved one: a chapter chosen on the map of the book, a place on its orbit. */
-    chosen: Spot? = null,
+    /** The place to open instead of the saved one: a chapter chosen on the map of the book, a place on its orbit; characters of the book before it. */
+    chosen: Long? = null,
     onClose: () -> Unit,
 ) {
     val page = pageLook(settings)
@@ -141,7 +144,7 @@ fun ReaderScreen(
 /** The open book with everything that comes over its page, in the light of that page. */
 @Composable
 private fun OpenBook(
-    library: OrbitLibrary, settings: Settings, cloud: Cloud, bookId: String, look: PageLook, program: CompositionLocalContext, chosen: Spot?, onClose: () -> Unit,
+    library: OrbitLibrary, settings: Settings, cloud: Cloud, bookId: String, look: PageLook, program: CompositionLocalContext, chosen: Long?, onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(bookId) { ReaderController(library, bookId, scope, chosen) }
@@ -163,6 +166,9 @@ private fun OpenBook(
     var counting by remember { mutableStateOf(false) }
     // A picture shown on the whole screen, by its index in the book.
     var viewing by remember { mutableStateOf<Int?>(null) }
+    // The words of a footnote beside its sign, and signs that were pressed.
+    var noted by remember { mutableStateOf<Noted?>(null) }
+    val pressed = remember { Channel<Pressing>(Channel.CONFLATED) }
     // Words selected by a long press, and a picture asked for by one.
     var selection by remember { mutableStateOf<TextSelection?>(null) }
     var selecting by remember { mutableStateOf(false) }
@@ -177,6 +183,7 @@ private fun OpenBook(
     // A new page takes the selection away. Scrolling keeps it: it moves with the text.
     LaunchedEffect(if (settings.scrollMode) controller.current?.chapter else controller.current) {
         if (!selecting) selection = null
+        noted = null
     }
     // Automatic page turns: on or off, paused by a tap on the circle, and how far.
     var auto by remember { mutableStateOf(false) }
@@ -262,22 +269,29 @@ private fun OpenBook(
     LaunchedEffect(bookId) { cloud.syncAuto(bookId) }
     // Only rounds after the book opened: an earlier one is handled below.
     val movesAtOpen = remember(bookId) { cloud.moved.first }
-    val heed = { if (settings.askPosition) controller.offerSaved() else controller.followSaved() }
+    val heed = { left: PlaceLeft? -> if (settings.askPosition) controller.offerSaved(left) else controller.followSaved(left) }
     // A page turned here may find the newer place before the round that brought it is over.
-    SideEffect { controller.news = heed }
+    SideEffect { controller.news = { heed(null) } }
+    // The page of this device before that. While a question is open it is kept beside it, and goes with the answer.
+    fun left(): PlaceLeft? = if (controller.offered == null) cloud.takeLeft(bookId) else null
     LaunchedEffect(cloud.moved) {
-        if (cloud.moved.first > movesAtOpen && bookId in cloud.moved.second) {
-            // The place left is here on the screen; nothing to ask on the next opening.
-            cloud.takeLeft(bookId)
-            heed()
-        }
+        // A book that is not read from the disk yet is told below, when it is on the screen.
+        if (cloud.moved.first > movesAtOpen && bookId in cloud.moved.second && controller.position != null) heed(left())
     }
     // Bookmarks set or taken away on the other devices, without a move of the place.
     LaunchedEffect(cloud.shelfVersion) { if (controller.current != null) controller.refreshBookmarks() }
     // Moved while the book was closed: asked once it is on the screen.
     val opened = controller.current != null
     LaunchedEffect(opened) {
-        if (opened) cloud.takeLeft(bookId)?.let { controller.offerLeft(it, settings.askPosition) }
+        if (opened) left()?.let { controller.offerLeft(it, settings.askPosition) }
+    }
+    // While the question is open only this screen knows the page here. Should Android close the app now, it is asked again at the next opening.
+    LaunchedEffect(controller) {
+        var open = false
+        snapshotFlow { controller.offered != null }.collect { now ->
+            if (now) cloud.leave(controller.offeredPage) else if (open) cloud.answered(bookId)
+            open = now
+        }
     }
     // As in Moon+: every page is saved on the device at once; Dropbox gets the
     // position when the app leaves the screen (home, screen off) and is asked
@@ -299,12 +313,12 @@ private fun OpenBook(
     LaunchedEffect(questions) {
         if (questions == 0) return@LaunchedEffect
         ask()
-        kotlinx.coroutines.withTimeoutOrNull(10_000) {
+        val over = kotlinx.coroutines.withTimeoutOrNull(10_000) {
             kotlinx.coroutines.withTimeoutOrNull(1_500) { snapshotFlow { cloud.syncing }.first { it } }
             snapshotFlow { cloud.syncing }.first { !it }
-        }
+        } != null
         asking = false
-        controller.asks(false, here = !away && !counting)
+        controller.asks(false, here = !away && !counting, answered = over && !cloud.failed)
     }
     // Time under the menu, a drawer, a picture or the statistics is no reading: the clock stands until the page is free again. The words of the
     // page are not lost, the time before counts for them.
@@ -332,6 +346,7 @@ private fun OpenBook(
             panel != null -> panel = null
             menu -> menu = false
             selection != null -> selection = null
+            noted != null -> noted = null
             else -> leave()
         }
     }
@@ -366,6 +381,8 @@ private fun OpenBook(
     val light = LocalLook.current.goal
     val ground = remember(fill, light) { groundOf(fill, settings.readerTheme != ReaderTheme.App, light) }
     val accent = light.lamp
+    // Signs of footnotes have the colour of the lamp: they can be pressed. Ink on paper has only one.
+    val signColor = (if (light.eink) ink else accent).toArgb()
     val highlight = remember(accent) {
         android.graphics.Paint().apply { color = accent.copy(alpha = 0.32f).toArgb() }
     }
@@ -430,11 +447,13 @@ private fun OpenBook(
         val current = controller.current
         val inkColor = ink.toArgb()
         // Reading by scrolling: taps do what they do on pages, a screen at a time.
-        fun scrollTap(point: Offset, width: Float) {
+        fun scrollTap(point: Offset, width: Float, sign: Pressed?) {
             when {
                 selection != null -> selection = null
+                noted != null -> noted = null
                 menu -> menu = false
                 point.x > width - cornerPx && point.y < cornerPx -> controller.toggleBookmark()
+                sign != null -> pressed.trySend(Pressing(sign, seenAt(sign, 0, 0f, leftPx, topPx), controller.current?.chapter))
                 point.x < width * 0.3f -> when (settings.tapLeft) {
                     TapAction.Back -> scrollCommands.trySend(-1)
                     TapAction.Forward -> scrollCommands.trySend(+1)
@@ -454,18 +473,21 @@ private fun OpenBook(
         val scrolledBy = remember { mutableFloatStateOf(0f) }
         val autoSpeed = settings.autoSpeed(controller.pace?.wordsPerMinute ?: 220)
         if (settings.scrollMode) ScrollReader(
-            controller, leftPx, topPx, pageHeight.toFloat(), inkColor, highlight, selection,
+            controller, leftPx, topPx, pageHeight.toFloat(), inkColor, signColor, highlight, selection,
             scrollCommands,
             auto = auto,
-            // Selected words stand still while something is done with them.
-            autoPaused = autoPaused || covered || away || asking || controller.offered != null || selection != null,
+            // Selected words stand still while something is done with them, and so does the sign of a note that is read.
+            autoPaused = autoPaused || covered || away || asking || controller.offered != null || selection != null || noted != null,
             autoSpeed = autoSpeed,
             autoEndSeconds = if (settings.autoEndByPace) null else settings.autoEndSeconds,
             autoState = autoState,
             onAutoEnd = { auto = false },
             onTap = ::scrollTap,
             onPicture = { path -> controller.loadImages(); pendingPicture = path },
-            onSelect = { selection = it },
+            onSelect = {
+                noted = null
+                selection = it
+            },
             height = scrolledBy,
         ) else
         Canvas(
@@ -482,6 +504,13 @@ private fun OpenBook(
                         val page = screen.left + column
                         val at = screen.chapter.hit(page, x - leftPx - column * step, y - topPx) ?: return null
                         return Triple(screen, column, at)
+                    }
+                    fun signAt(x: Float, y: Float): Pressing? {
+                        val screen = controller.current ?: return null
+                        val step = screen.chapter.style.pageWidth + gutterPx
+                        val column = ((x - leftPx) / step).toInt().coerceIn(0, screen.columns - 1)
+                        val sign = screen.chapter.signAt(screen.left + column, x - leftPx - column * step, y - topPx) ?: return null
+                        return Pressing(sign, seenAt(sign, column, step, leftPx, topPx), screen)
                     }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -503,10 +532,12 @@ private fun OpenBook(
                         when (outcome) {
                             true -> when {
                                 selection != null -> selection = null
+                                noted != null -> noted = null
                                 menu -> menu = false
                                 // The top right corner sets or removes a bookmark, as in Moon+.
                                 tap.x > size.width - cornerPx && tap.y < cornerPx ->
                                     controller.toggleBookmark()
+                                !busy && signAt(tap.x, tap.y)?.let(pressed::trySend) != null -> {}
                                 tap.x < size.width * 0.3f -> when (settings.tapLeft) {
                                     TapAction.Back -> turns.trySend(Turn(-1))
                                     TapAction.Forward -> turns.trySend(Turn(+1))
@@ -526,13 +557,14 @@ private fun OpenBook(
                                 // A long press: a picture opens on the whole screen,
                                 // a word gets selected and the finger extends it.
                                 val found = if (menu || busy) null else place(tap.x, tap.y)
+                                noted = null
                                 if (found != null) {
                                     val (screen, column, at) = found
                                     val picture = screen.chapter.pictureAt(at)
                                     if (picture != null) {
                                         controller.loadImages()
                                         pendingPicture = picture.path
-                                    } else {
+                                    } else if (screen.chapter.hasWord(at)) {
                                         val (start, end) = screen.chapter.wordAt(at)
                                         selection = TextSelection(
                                             screen.chapter, screen.left + column, column, start, end, start, end
@@ -656,7 +688,7 @@ private fun OpenBook(
                     for (column in 0 until screen.columns) {
                         target.save()
                         target.translate(leftPx + column * (screen.chapter.style.pageWidth + gutterPx), topPx)
-                        screen.chapter.draw(target, screen.left + column, inkColor)
+                        screen.chapter.draw(target, screen.left + column, inkColor, signColor)
                         target.restore()
                     }
                 }
@@ -690,8 +722,8 @@ private fun OpenBook(
             }
         } else {
             // Header: the section being read; on the first page of a chapter,
-            // whose heading is on the page anyway, the title of the book.
-            val header = if (current.firstPage == 0 && current.left <= 0) {
+            // whose heading is on the page anyway, the title of the book. FB2 has no headings in the text.
+            val header = if (current.firstPage == 0 && current.left <= 0 && (current.chapter.headed || controller.isFront)) {
                 controller.outline?.title.orEmpty()
             } else {
                 controller.sectionTitle()
@@ -729,13 +761,10 @@ private fun OpenBook(
                 Modifier.align(Alignment.BottomStart).padding(start = left, bottom = room + cutout.calculateBottomPadding()).graphicsLayer { alpha = footSeen.value }
             )
             // Under it lies the way through the book, where the margin leaves it the room.
-            val outline = controller.outline
-            if (settings.bookLine && room >= 10.dp && outline != null) {
-                val whole = outline.length.toLong().coerceAtLeast(1).toFloat()
-                val open = outline.chapters.getOrNull(current.chapter.index)
-                val from = (open?.start?.toLong() ?: 0L) / whole
+            if (settings.bookLine && room >= 10.dp) {
+                val open = controller.chapters.span(current.chapter.index)
                 BookLine(
-                    controller.fraction(), from, from + (open?.length?.toInt() ?: 0) / whole, paper, muted,
+                    controller.fraction(), open.start, open.endInclusive, paper, muted,
                     Modifier.align(Alignment.BottomStart).padding(start = left, end = right, bottom = cutout.calculateBottomPadding() + 2.dp).fillMaxWidth().graphicsLayer { alpha = footSeen.value }
                 )
             }
@@ -745,7 +774,7 @@ private fun OpenBook(
         LaunchedEffect(settings.scrollMode) { if (!settings.scrollMode) controller.returnToPages() }
         LaunchedEffect(current, settings.scrollMode) { if (!settings.scrollMode) autoState.ring = 0f }
         val held = autoPaused || covered || dragging || away || asking || controller.offered != null ||
-            selecting || selection != null
+            selecting || selection != null || noted != null
         LaunchedEffect(auto, held, current, autoSpeed, settings.scrollMode) {
             val screen = current
             if (!auto || held || screen == null || settings.scrollMode) return@LaunchedEffect
@@ -849,6 +878,8 @@ private fun OpenBook(
         val back = controller.before
         if (back != null) {
             LaunchedEffect(back, leaps) {
+                // That to a page which gave way to another device waits for the reader, however long he does not look.
+                if (!back.chosen) return@LaunchedEffect
                 kotlinx.coroutines.delay(60_000)
                 controller.forgetBack()
             }
@@ -915,6 +946,34 @@ private fun OpenBook(
             chapters?.let { strip.follow(it.place(controller.chapterIndex, controller.chapterOffset), atOnce = !strip.shown) }
             Unit
         }
+        // The words of a footnote come beside its sign; where nothing can be read behind it, the sign leads to its place.
+        val leaping by rememberUpdatedState(leap)
+        LaunchedEffect(controller) {
+            for (one in pressed) {
+                val link = one.sign.link
+                val note = controller.footnote(one.sign.chapter, link.from.toInt())
+                // The shelf may have been busy: meanwhile the page was turned, or a menu lies over it.
+                val here = if (settings.scrollMode) controller.current?.chapter else controller.current
+                if (hidden || here !== one.on) continue
+                if (note != null) noted = Noted(note, one.place, settings.scrollMode) else leaping(link.chapter.toInt(), link.offset.toInt())
+            }
+        }
+        // The menu, a drawer or a question comes over the page: the note goes.
+        LaunchedEffect(covered) { if (covered) noted = null }
+        // When its line has left the page it belongs to nothing any more.
+        LaunchedEffect(noted, topPx, pageHeight) {
+            val now = noted?.takeIf { it.scrolled } ?: return@LaunchedEffect
+            snapshotFlow { now.sign.bottom - scrolledBy.floatValue > topPx && now.sign.top - scrolledBy.floatValue < topPx + pageHeight }.first { !it }
+            noted = null
+        }
+        Passing(noted, Modifier.fillMaxSize()) { now ->
+            NoteCard(now.note, Modifier.beside { if (now.scrolled) now.sign.translate(0f, -scrolledBy.floatValue) else now.sign }) {
+                // It is still seen for a moment while it goes.
+                if (noted != null) leaping(now.note.chapter.toInt(), now.note.offset.toInt())
+                noted = null
+            }
+        }
+
         // In a menu a switch has its name, and a tick while it is on; everything else says what it does.
         fun lineOf(button: ToolButton, apart: Boolean): Line {
             val switch = isSwitch(button)
@@ -1042,9 +1101,9 @@ private fun OpenBook(
                 counting = false
                 controller.resume()
             }
-            val openAt = { _: String, chapter: Int ->
+            val openAt = { _: String, from: Long ->
                 back()
-                controller.choose(chapter)
+                controller.choose(from)
             }
             CompositionLocalProvider(program) {
                 // Between its words and before it is loaded a press would go through to the page.

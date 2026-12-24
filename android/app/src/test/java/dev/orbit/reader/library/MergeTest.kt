@@ -70,6 +70,8 @@ class MergeTest {
         assertEquals(listOf("★★★★★: a", "Без оценки: b"), names(withGhosts(listOf(Group("★★★★★", listOf(here("a")))), listOf(ghost("b")), ShelfGroup.RATING)))
         assertEquals(listOf(": a b"), names(withGhosts(listOf(Group("", listOf(here("a")))), listOf(ghost("b")), ShelfGroup.ALL)))
         assertEquals(listOf("EPUB: a b"), names(withGhosts(listOf(Group("EPUB", listOf(here("a")))), listOf(ghost("b")), ShelfGroup.FORMAT)))
+        val packed = bookOf(RemoteBook("c.fb2.zip", 1uL, "", null, "", null), null)
+        assertEquals(listOf("EPUB: a", "FB2: c"), names(withGhosts(listOf(Group("EPUB", listOf(here("a")))), listOf(packed), ShelfGroup.FORMAT)))
     }
 
     @Test

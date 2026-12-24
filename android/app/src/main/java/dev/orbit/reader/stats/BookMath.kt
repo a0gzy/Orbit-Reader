@@ -126,7 +126,7 @@ internal fun chapterWidths(words: List<Int>, room: Float, least: Float): FloatAr
 internal data class ChapterName(val number: String, val name: String)
 
 private val NUMBERED = Regex(
-    "^(?:(?:том|книга|часть|volume|part)\\s*\\d+\\s*[.,:–—-]*\\s*)?" +
+    "^(?:(?:том|книга|часть|volume|part)\\s*\\d+(?!\\d)\\s*[.,:–—-]*\\s*)?" +
         "(?:(?:глав[аы]|гл\\.|chapter)\\s*№?\\s*(\\d{1,4}(?:[.–—-]\\d{1,4})?|[IVXLC]{1,7})(?![\\p{L}\\d])|(\\d{1,4})(?=\\s*(?:[.:)–—-]|$)))" +
         "\\s*[.:)–—-]*\\s*(.*)$",
     RegexOption.IGNORE_CASE
@@ -135,17 +135,28 @@ private val BLANKS = Regex("\\s+")
 
 /**
  * Numbers and names of all chapters. A book mostly counts them itself, "Глава 12. Имя": then its own
- * numbers count, or a prologue would shift them all by one against the page. Otherwise they are counted here.
+ * numbers count, or a prologue would shift them all by one against the page. Otherwise they are counted here, everywhere alike: `numbers` says
+ * which chapter each one is in the contents, 0 for what is none, a title page or the name of a part. Without them all are counted.
  */
-internal fun chapterNames(titles: List<String>): List<ChapterName> {
+internal fun chapterNames(titles: List<String>, numbers: List<Int> = emptyList()): List<ChapterName> {
+    val counted = if (numbers.size == titles.size && numbers.any { it > 0 }) numbers else List(titles.size) { it + 1 }
     val clean = titles.map { it.trim().replace(BLANKS, " ") }
-    val own = clean.map { title ->
-        NUMBERED.find(title)?.let { ChapterName(it.groupValues[1].ifEmpty { it.groupValues[2] }, it.groupValues[3]) }
+    val own = clean.mapIndexed { index, title ->
+        if (counted[index] == 0) null else NUMBERED.find(title)?.let { ChapterName(it.groupValues[1].ifEmpty { it.groupValues[2] }, it.groupValues[3]) }
     }
-    if (own.count { it != null } * 2 >= titles.size && own.any { it != null }) {
+    if (own.count { it != null } * 2 >= counted.count { it > 0 } && own.any { it != null }) {
         return clean.mapIndexed { index, title -> own[index] ?: ChapterName("", title) }
     }
-    return clean.mapIndexed { index, title -> ChapterName("${index + 1}", title) }
+    return clean.mapIndexed { index, title -> ChapterName(if (counted[index] > 0) "${counted[index]}" else "", title) }
+}
+
+internal fun BookMap.names(): List<ChapterName> = chapterNames(chapters.map { it.title }, chapters.map { it.number.toInt() })
+
+/** Characters of the book before a place in one of its chapters: the book may be divided anew before somebody gets there, its text stays. */
+internal fun BookMap.before(chapter: Int, within: Float = 0f): Long {
+    val from = chapters.getOrNull(chapter)?.start?.toLong() ?: return 0
+    val to = chapters.getOrNull(chapter + 1)?.start?.toLong() ?: length.toLong()
+    return from + ((to - from).coerceAtLeast(0) * within.coerceIn(0f, 1f).toDouble()).toLong()
 }
 
 /** How many chapters there are: where the book counts them itself, its cover and its notes are none. */

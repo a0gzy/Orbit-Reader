@@ -5,7 +5,7 @@ import dev.orbit.reader.core.BookMap
 import dev.orbit.reader.stats.ChapterName
 import dev.orbit.reader.stats.ChapterScale
 import dev.orbit.reader.stats.NBSP
-import dev.orbit.reader.stats.chapterNames
+import dev.orbit.reader.stats.names
 import dev.orbit.reader.stats.place
 import dev.orbit.reader.stats.progress
 import dev.orbit.reader.stats.readingMinutes
@@ -36,7 +36,7 @@ private const val LAST = 0.97f
 internal class OrbitPath(val map: BookMap, percent: Float, way: Way) {
     private val scale = ChapterScale(map.words())
     val count: Int get() = scale.count
-    val names: List<ChapterName> = chapterNames(map.chapters.map { it.title })
+    val names: List<ChapterName> = map.names()
     /** The numbers by which a reader knows the chapters: in a series they often go on from volume to volume. 0 for a prologue in a book that counts by itself. */
     val numbers: IntArray = IntArray(names.size) { at -> names[at].number.let { own -> if (own.isEmpty()) 0 else own.takeWhile(Char::isDigit).toIntOrNull() ?: (at + 1) } }
     /** Words from the beginning of a chapter to the end of the book. */

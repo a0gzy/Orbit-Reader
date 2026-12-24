@@ -116,6 +116,12 @@ class BookMathTest {
 
     @Test
     fun choosesRoundNumbersOfTheBook() {
+        // The number of a part is no number of a chapter, and none is torn in two.
+        assertEquals(List(20) { "${it + 1}" to "Часть ${it + 1}" }, chapterNames(List(20) { "Часть ${it + 1}" }).map { it.number to it.name })
+        assertEquals(listOf("3" to "Лёд", "4" to "Соль"), chapterNames(listOf("Книга 10. Глава 3. Лёд", "Книга 10. Глава 4. Соль")).map { it.number to it.name })
+        // As the contents count them: a title page and the name of a part are none, with numbers of their own or without.
+        assertEquals(listOf("" to "Начало", "1" to "Лёд", "" to "Часть вторая", "2" to "Соль"), chapterNames(listOf("Начало", "Лёд", "Часть вторая", "Соль"), listOf(0, 1, 0, 2)).map { it.number to it.name })
+        assertEquals(listOf("" to "Начало", "" to "Пролог", "1" to "", "2" to "", "" to "Эпилог"), chapterNames(listOf("Начало", "Пролог", "Глава 1", "Глава 2", "Эпилог"), listOf(0, 1, 2, 3, 4)).map { it.number to it.name })
         val names = chapterNames(List(97) { if (it == 0) "Пролог" else "Глава ${212 + it}" })
         assertEquals(listOf("220", "240", "260", "280", "300"), roundChapters(names, 20).map { names[it].number })
     }

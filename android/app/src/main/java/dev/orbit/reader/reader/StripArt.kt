@@ -89,9 +89,9 @@ internal fun rememberStripPainter(): StripPainter {
     return remember(strong, plain) { StripPainter(strong, plain) }
 }
 
-/** The bookmarks: where they are, and the words that stand there. */
+/** The bookmarks: where they are on the strip, the words that stand there, and the file with the characters before each of them. */
 @Immutable
-internal class Flags(val places: FloatArray, val words: List<String>)
+internal class Flags(val places: FloatArray, val words: List<String>, val marks: List<Pair<Int, Int>>)
 
 /** What the strip shows. All that moves is asked from the state while drawing. */
 @Stable

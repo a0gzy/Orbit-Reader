@@ -40,6 +40,11 @@ import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Fetched
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.Updates
+import dev.orbit.reader.data.LARGEST
+import dev.orbit.reader.data.isBookFile
+import dev.orbit.reader.data.readAll
+import dev.orbit.reader.data.tooLarge
+import dev.orbit.reader.data.withEnding
 import dev.orbit.reader.library.Book
 import dev.orbit.reader.library.BookInfoDialog
 import dev.orbit.reader.library.CloudShelf
@@ -49,7 +54,7 @@ import dev.orbit.reader.library.LibraryScreen
 import dev.orbit.reader.library.LibraryState
 import dev.orbit.reader.library.Passage
 import dev.orbit.reader.library.RemoveQuestion
-import dev.orbit.reader.library.Spot
+import dev.orbit.reader.library.Renewal
 import dev.orbit.reader.library.rememberLibraryView
 import dev.orbit.reader.library.thumbnail
 import dev.orbit.reader.look.LocalLayers
@@ -65,6 +70,7 @@ import dev.orbit.reader.settings.SettingsScreen
 import dev.orbit.reader.settings.UpdateDialog
 import dev.orbit.reader.stats.BookStatsScreen
 import dev.orbit.reader.stats.StatsScreen
+import dev.orbit.reader.stats.before
 import dev.orbit.reader.ui.screenLockText
 import dev.orbit.reader.ui.toggleScreenLock
 import java.io.File
@@ -80,7 +86,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** What all pages share. There is one for the whole app; it outlives the window. */
 @Stable
-class Program(val state: LibraryState, val settings: Settings, val cloud: Cloud, val updates: Updates, val tints: Tints, scope: CoroutineScope) {
+class Program(
+    val state: LibraryState, val settings: Settings, val cloud: Cloud, val updates: Updates, val tints: Tints, val renewal: Renewal, scope: CoroutineScope,
+) {
     /** Books on their way out of Dropbox; the place read elsewhere comes with them right away. */
     val fetches = Fetches(scope) { book -> state.fetch(book).onSuccess { cloud.syncNow(it, quiet = true) } }
 }
@@ -141,7 +149,8 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
     var about by aboutBook
     // A place chosen on the orbit or on the map of the book. For this one opening only, so it is not saved:
     // when the screen is made anew the book opens where it was left.
-    var chosen by remember { mutableStateOf<Spot?>(null) }
+    // Characters of the book before it: while old books are read anew their chapters may become other ones, the text stays.
+    var chosen by remember { mutableStateOf<Long?>(null) }
     // The page was left and is on its way out.
     var closing by remember { mutableStateOf(false) }
     var page by rememberSaveable { mutableStateOf(Page.Shelf) }
@@ -167,14 +176,14 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
     fun placeOf(id: String) = if (page == Page.Shelf && about == null) view.placeOf(id, state.sky?.book?.id) else null
     fun glowOf(id: String) = Night.ofBook(program.tints.of(id).palette).core
 
-    fun openAt(id: String, spot: Spot?) {
+    fun openAt(id: String, from: Long?) {
         if (reading == id && !closing) return
         closing = false
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val picture = pictureOf(id)
             // From now on another book may give the light, but this one still hangs where it was pressed.
             val place = placeOf(id)
-            chosen = spot
+            chosen = from
             state.opened()
             reading = id
             passage.go(true, id, { place }, picture, glowOf(id), look.still) { coverOf(id, SHARP) }
@@ -214,6 +223,10 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
         if (cloud.signedIn && cloud.autoSync && System.currentTimeMillis() - state.files.asked > ASK_AGAIN) state.files.askAlong()
     }
 
+    // Books that an older version has read out of their files are read once more, as long as nobody reads one himself.
+    val free = reading == null
+    LaunchedEffect(program, free) { if (free) program.renewal.run { state.refresh() } }
+
     suspend fun add(files: List<Pair<String, () -> ByteArray>>): LibraryState.Added? {
         val added = state.add(files) ?: return null
         layers.say(added.words)
@@ -227,9 +240,9 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
         // at start; a convenient way to load many files at once.
         val folder = context.getExternalFilesDir("import")
         val waiting = withContext(Dispatchers.IO) {
-            folder?.listFiles { file -> file.isFile && supported(file.name) }?.associateWith(File::length).orEmpty()
+            folder?.listFiles { file -> file.isFile && isBookFile(file.name) }?.associateWith(File::length).orEmpty()
         }
-        val missed = add(waiting.keys.map { file -> file.name to { file.readBytes() } })?.missed.orEmpty()
+        val missed = add(waiting.map { (file, size) -> file.name to { if (size > LARGEST) tooLarge() else file.readBytes() } })?.missed.orEmpty()
         withContext(Dispatchers.IO) {
             for ((file, size) in waiting) when {
                 // It has grown: it is still on its way over the cable, and the next start takes it.
@@ -290,7 +303,10 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
     val turned by rememberUpdatedState(configuration)
     val hands = remember(cloud.signedIn) {
         Hands(
-            read = { book, spot -> if (book.here) openAt(book.id, spot) else fetch(book, true) },
+            read = { book, spot ->
+                val map = state.sky?.takeIf { it.book.id == book.id }?.map
+                if (book.here) openAt(book.id, spot?.let { map?.before(it.chapter, it.within) }) else fetch(book, true)
+            },
             lift = { scope.launch(start = CoroutineStart.UNDISPATCHED) { state.lift(it) } },
             about = { if (it.here) about = it.id else layers.say("Книга ещё в Dropbox. Скачайте её, и здесь будет всё о ней") },
             edit = { editing = it.id },
@@ -331,14 +347,14 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
                 when {
                     now.startsWith("about:") -> BookStatsScreen(
                         library, settings, now.removePrefix("about:"), cloud.shelfVersion, cloud.exchange,
-                        open = { openAt(it, null) }, openAt = { id, chapter -> openAt(id, Spot(chapter)) }, changed = {
+                        open = { openAt(it, null) }, openAt = ::openAt, changed = {
                             scope.launch { state.refresh() }
                             cloud.syncSoon(null, 3_000)
                         },
                     ) { about = null }
                     now == Page.Settings.name -> SettingsScreen(library, settings, cloud, program.updates, part, { id -> state.books[id]?.let(hands.lift) }) { page = Page.Shelf }
                     now == Page.Stats.name -> StatsScreen(
-                        library, settings, cloud.shelfVersion, cloud.exchange, open = { openAt(it, null) }, openAt = { id, chapter -> openAt(id, Spot(chapter)) }, changed = {
+                        library, settings, cloud.shelfVersion, cloud.exchange, open = { openAt(it, null) }, openAt = ::openAt, changed = {
                             scope.launch { state.refresh() }
                             cloud.syncSoon(null, 3_000)
                         },
@@ -386,11 +402,11 @@ private const val SHARP = 900
 /** Ten minutes: until then the folder in Dropbox is not asked again by itself. */
 private const val ASK_AGAIN = 10 * 60_000L
 
-private fun bytesOf(context: Context, uri: Uri): ByteArray =
-    context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("файл не читается")
-
-private fun supported(name: String): Boolean =
-    name.substringAfterLast('.', "").lowercase() in setOf("epub", "fb2", "txt", "md")
+private fun bytesOf(context: Context, uri: Uri): ByteArray {
+    // Not every app says how large its file is.
+    val size = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+    return context.contentResolver.openInputStream(uri)?.use { readAll(it, size) } ?: throw IllegalStateException("файл не читается")
+}
 
 private fun displayName(context: Context, uri: Uri): String {
     val found = runCatching {
@@ -399,12 +415,5 @@ private fun displayName(context: Context, uri: Uri): String {
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
     }.getOrNull()
     val name = found ?: uri.lastPathSegment?.substringAfterLast('/') ?: "book"
-    // Some apps hand over files without an extension; guess it from the type.
-    if (supported(name)) return name
-    return when (context.contentResolver.getType(uri)) {
-        "application/epub+zip" -> "$name.epub"
-        "application/x-fictionbook+xml", "application/x-fictionbook", "text/fb2+xml" -> "$name.fb2"
-        "text/plain" -> "$name.txt"
-        else -> name
-    }
+    return if (isBookFile(name)) name else withEnding(name, context.contentResolver.getType(uri))
 }

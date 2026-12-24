@@ -18,6 +18,11 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+mod chapters;
+mod notes;
+
+use chapters::Chapters;
+
 uniffi::setup_scaffolding!();
 
 /// An error with a message that can be shown to the reader as is.
@@ -52,6 +57,7 @@ pub struct BookCard {
     pub description: String,
     /// Absolute path of the cover image file, if the book has one.
     pub cover_path: Option<String>,
+    /// As the contents have them, however many files they lie in.
     pub chapters: u32,
     pub size: u64,
     /// Whether reading has started (a position beyond the very beginning).
@@ -67,15 +73,29 @@ pub struct BookCard {
     pub favorite: bool,
     pub category: String,
     pub rating: u8,
+    /// So many of the files it lies in cannot be read: damaged, or not there.
+    #[uniffi(default = 0)]
+    pub missing: u32,
+    /// The files that can be read: a long chapter may have been cut into several.
+    #[uniffi(default = 0)]
+    pub files: u32,
 }
 
+/// One of the files of a book. Places are counted in them; mostly each is a chapter.
 #[derive(uniffi::Record)]
 pub struct ChapterInfo {
+    /// The name of the chapter that it belongs to.
     pub title: String,
     /// Length of the chapter text in characters.
     pub length: u32,
     /// Characters of the book before this chapter.
     pub start: u64,
+    /// No chapter begins with it: it is the rest of the one before, which was cut, or a scene or a note in it.
+    #[uniffi(default = false)]
+    pub goes_on: bool,
+    /// Which chapter it belongs to, by the numbers of the contents; 0 for what is none: a title page, the page with the name of a part.
+    #[uniffi(default = 0)]
+    pub number: u32,
 }
 
 #[derive(uniffi::Record)]
@@ -83,6 +103,15 @@ pub struct TocItem {
     pub title: String,
     pub chapter: u32,
     pub offset: u32,
+    /// How deep it lies in the contents: 0 for a part, 1 for a chapter in it.
+    #[uniffi(default = 0)]
+    pub level: u8,
+    /// It only stands over the lines after it, "Part one": nothing but its own name is to be read there.
+    #[uniffi(default = false)]
+    pub over: bool,
+    /// Which chapter it is, counted from 1; 0 for what is none: a name over others, and what stands before the first chapter.
+    #[uniffi(default = 0)]
+    pub number: u32,
 }
 
 #[derive(uniffi::Record)]
@@ -105,11 +134,56 @@ pub struct ImageRef {
     pub alt: String,
 }
 
+/// Characters `from..to` of a chapter that are set in another way than the rest.
+#[derive(uniffi::Record)]
+pub struct TextRun {
+    pub from: u32,
+    pub to: u32,
+    pub italic: bool,
+    pub bold: bool,
+    /// Small and high, as the sign of a footnote, or small and low.
+    pub raised: bool,
+    pub lowered: bool,
+    pub struck: bool,
+    /// Small letters in the shape of capitals.
+    pub capitals: bool,
+    /// Not to be shown: signs that only say how a text is meant, as the # before a heading in Markdown.
+    pub hidden: bool,
+}
+
+/// Characters `from..to` of a chapter that lead to another place of the book.
+#[derive(uniffi::Record)]
+pub struct TextLink {
+    pub from: u32,
+    pub to: u32,
+    pub chapter: u32,
+    pub offset: u32,
+    /// They are the sign of a footnote: `footnote` tells its words.
+    pub note: bool,
+}
+
 #[derive(uniffi::Record)]
 pub struct ChapterContent {
     pub title: String,
     pub text: String,
     pub images: Vec<ImageRef>,
+    /// In the order of the text; they never overlap.
+    #[uniffi(default = [])]
+    pub runs: Vec<TextRun>,
+    #[uniffi(default = [])]
+    pub links: Vec<TextLink>,
+    /// Its first words may be the title. Otherwise the file goes on with the chapter before, and nobody has written that title.
+    #[uniffi(default = true)]
+    pub opens: bool,
+}
+
+/// What stands behind the sign of a footnote, and where.
+#[derive(uniffi::Record)]
+pub struct Footnote {
+    pub chapter: u32,
+    pub offset: u32,
+    /// Its paragraphs, each on a line of its own.
+    pub words: String,
 }
 
 #[derive(uniffi::Record)]
@@ -284,6 +358,27 @@ pub struct OrbitLibrary {
     dropbox: Mutex<Option<(String, Arc<dropbox::Dropbox>)>>,
 }
 
+/// Where titles and covers of the books in Dropbox are kept.
+const REMOTE: &str = "remote";
+
+/// A file in Dropbox that the parser cannot read is kept as its name alone, so that nobody asks for it again and again. A newer
+/// parser may be able to read it: once for each of them such looks are forgotten. Only version 0.6.0 marked them, and it knew no
+/// zip files: as long as one of those was not looked into the app does not show it, so the next version must leave them alone.
+fn forget_failed_looks(folder: &Path) {
+    use std::fs;
+    let (mark, now) = (folder.join("parser"), books::PARSER.to_string());
+    if fs::read_to_string(&mark).is_ok_and(|known| known.trim() == now) {
+        return;
+    }
+    for path in fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path()) {
+        let look = path.extension().is_some_and(|ending| ending == "json") && !path.with_extension("img").is_file();
+        if look && fs::read_to_string(&path).is_ok_and(|json| json.contains("\"author\":\"\"")) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+    let _ = fs::create_dir_all(folder).and_then(|()| fs::write(&mark, now));
+}
+
 /// From this share on a book counts as read: the last pages are often notes.
 const FINISHED: f32 = 0.995;
 
@@ -405,12 +500,22 @@ fn card(shelf: &Shelf, entry: &Entry) -> BookCard {
             .cover
             .as_ref()
             .map(|file| shelf.image_path(&entry.id, file).to_string_lossy().into_owned()),
-        chapters: entry.chapters.len() as u32,
+        chapters: Chapters::of(entry).count() as u32,
+        files: entry.chapters.len() as u32,
         size: entry.size,
         started: progress.is_some_and(|p| p.chapter != 0 || p.offset != 0),
         percent: progress.map_or(0., |p| p.percent),
-        updated_at: progress.map_or(0, |p| p.updated_at),
+        // A page the other devices were not asked about yet says an earlier time.
+        updated_at: progress.map_or(0, |p| shelf.unsure_pages().get(&entry.id).map_or(p.updated_at, |read_at| p.updated_at.max(*read_at))),
+        missing: entry.missing as u32,
     }
+}
+
+/// Of the places that others have taken those where this device was reading. A place that another device had set here before, in a book
+/// that nobody has opened on this one, is nothing to come back to.
+fn own_places(device: &str, replaced: Vec<Progress>) -> Vec<PlaceLeft> {
+    let own = replaced.into_iter().filter(|place| place.device == device);
+    own.map(|p| PlaceLeft { book_id: p.book_id, chapter: p.chapter as u32, offset: p.offset as u32, percent: p.percent }).collect()
 }
 
 fn position(shelf: &Shelf, progress: &Progress) -> Position {
@@ -446,6 +551,7 @@ impl OrbitLibrary {
                 shelf.settle(&installation, installed_at)?;
                 // Books added before series and tags were read get them once.
                 shelf.fill_meta();
+                forget_failed_looks(&Path::new(&dir).join(REMOTE));
                 shelf
             }),
             words: Mutex::new(HashMap::new()),
@@ -470,11 +576,23 @@ impl OrbitLibrary {
         self.shelf().last_book().map(str::to_owned)
     }
 
-    /// Parses a book file (EPUB, FB2, TXT) and adds it to the library.
+    /// Parses a book file (EPUB, FB2, TXT, Markdown, also in a zip file) and adds it to the library. That may take seconds, and
+    /// nobody has to wait for the shelf meanwhile.
     pub fn add_book(&self, filename: String, bytes: Vec<u8>) -> Outcome<BookCard> {
-        let mut shelf = self.shelf();
-        let entry = shelf.add(&filename, &bytes)?;
-        Ok(card(&shelf, &entry))
+        let entry = Shelf::add_beside(&self.shelf, &filename, &bytes)?;
+        Ok(card(&self.shelf(), &entry))
+    }
+
+    /// Books that an older version of the app has read out of their files. This one knows more about the same text: italics,
+    /// footnotes, the parts of the contents.
+    pub fn outdated_books(&self) -> Vec<String> {
+        self.shelf().outdated()
+    }
+
+    /// Reads one of them once more. Its place, its bookmarks, its hours and what the reader wrote about it stay. Tells whether the
+    /// text is another one now. The shelf is busy until it is done, a second or so.
+    pub fn read_anew(&self, id: String) -> Outcome<bool> {
+        Ok(self.shelf().read_anew(&id)?)
     }
 
     /// Deletes a book from the device (files and all; the position stays).
@@ -492,6 +610,7 @@ impl OrbitLibrary {
         let shelf = self.shelf();
         let entry = shelf.book(&id)?;
         let starts = entry.starts();
+        let chapters = Chapters::of(entry);
         Ok(Outline {
             title: entry.title.clone(),
             author: entry.author.clone(),
@@ -500,19 +619,25 @@ impl OrbitLibrary {
                 .chapters
                 .iter()
                 .zip(&starts)
-                .map(|(chapter, start)| ChapterInfo {
-                    title: chapter.title.clone(),
+                .enumerate()
+                .map(|(file, (chapter, start))| ChapterInfo {
+                    title: chapters.titles[file].to_owned(),
                     length: chapter.length as u32,
                     start: *start as u64,
+                    goes_on: !chapters.begins(file),
+                    number: chapters.numbers[file],
                 })
                 .collect(),
-            toc: entry
-                .toc
-                .iter()
-                .map(|item| TocItem {
-                    title: item.title.clone(),
-                    chapter: item.chapter as u32,
-                    offset: item.offset as u32,
+            toc: chapters
+                .lines
+                .into_iter()
+                .map(|line| TocItem {
+                    title: line.title.to_owned(),
+                    chapter: line.file as u32,
+                    offset: line.offset as u32,
+                    level: line.level,
+                    over: line.over,
+                    number: line.number,
                 })
                 .collect(),
             length: starts.last().copied().unwrap_or(0) as u64,
@@ -523,7 +648,33 @@ impl OrbitLibrary {
     pub fn chapter(&self, id: String, index: u32) -> Outcome<ChapterContent> {
         let shelf = self.shelf();
         let chapter = shelf.chapter(&id, index as usize)?;
+        let opens = Chapters::of(shelf.book(&id)?).opens(index as usize, &chapter.title);
+        let letters: Vec<char> = if chapter.links.is_empty() { Vec::new() } else { chapter.text.chars().collect() };
         Ok(ChapterContent {
+            links: chapter
+                .links
+                .iter()
+                .map(|link| {
+                    let sign = notes::sign(&letters, &chapter, link);
+                    let (from, to) = sign.as_ref().map_or((link.from, link.to), |sign| (sign.start, sign.end));
+                    TextLink { from: from as u32, to: to as u32, chapter: link.chapter as u32, offset: link.offset as u32, note: sign.is_some() }
+                })
+                .collect(),
+            runs: chapter
+                .runs
+                .iter()
+                .map(|run| TextRun {
+                    from: run.from as u32,
+                    to: run.to as u32,
+                    italic: run.style.italic,
+                    bold: run.style.bold,
+                    raised: run.style.raised,
+                    lowered: run.style.lowered,
+                    struck: run.style.struck,
+                    capitals: run.style.capitals,
+                    hidden: run.style.hidden,
+                })
+                .collect(),
             title: chapter.title,
             text: chapter.text,
             images: chapter
@@ -535,7 +686,19 @@ impl OrbitLibrary {
                     alt: image.alt,
                 })
                 .collect(),
+            opens,
         })
+    }
+
+    /// The note behind the sign that begins at the character `from` of a chapter; None when nothing stands there.
+    pub fn footnote(&self, id: String, chapter: u32, from: u32) -> Outcome<Option<Footnote>> {
+        let shelf = self.shelf();
+        let own = shelf.chapter(&id, chapter as usize)?;
+        // The bracket of a sign may stand before its link.
+        let Some(link) = own.links.iter().find(|link| link.from == from as usize || link.from == from as usize + 1) else { return Ok(None) };
+        let other = if link.chapter == chapter as usize { None } else { Some(shelf.chapter(&id, link.chapter)?) };
+        let note = notes::note(&own, link, other.as_ref().unwrap_or(&own));
+        Ok(note.map(|(offset, words)| Footnote { chapter: link.chapter as u32, offset: offset as u32, words }))
     }
 
     /// Marks the book as the one being read and returns where to open it.
@@ -614,6 +777,7 @@ impl OrbitLibrary {
         let entry = shelf.book(&id)?;
         let mut marks = shelf.progress(&id).map(|p| p.bookmarks.clone()).unwrap_or_default();
         marks.sort_unstable();
+        let chapters = Chapters::of(entry);
         let mut text: Option<(usize, String)> = None;
         let mut list = Vec::with_capacity(marks.len());
         for (chapter, offset) in marks {
@@ -625,7 +789,7 @@ impl OrbitLibrary {
             list.push(BookmarkInfo {
                 chapter: chapter as u32,
                 offset: offset as u32,
-                section: section_title(entry, chapter, offset),
+                section: chapters.title_at(chapter, offset),
                 snippet: snippet(chapter_text, offset, 160),
                 percent: entry.fraction(chapter, offset),
             });
@@ -800,6 +964,9 @@ pub struct RemotePeek {
     pub series: Option<String>,
     pub series_index: Option<f32>,
     pub cover_path: Option<String>,
+    /// It is no book at all: a zip file without one in it, or with several.
+    #[uniffi(default = false)]
+    pub other: bool,
 }
 
 impl From<cloud::Peek> for RemotePeek {
@@ -810,6 +977,7 @@ impl From<cloud::Peek> for RemotePeek {
             series: peek.series,
             series_index: peek.series_index,
             cover_path: peek.cover.map(|p| p.to_string_lossy().into_owned()),
+            other: peek.other,
         }
     }
 }
@@ -895,7 +1063,7 @@ impl OrbitLibrary {
     }
 
     fn covers(&self) -> cloud::Covers {
-        cloud::Covers::new(&self.dir.join("remote"))
+        cloud::Covers::new(&self.dir.join(REMOTE))
     }
 }
 
@@ -972,11 +1140,7 @@ impl OrbitLibrary {
             Ok(cloud::sync(&self.shelf, client, current.as_deref(), config.moon))
         })?;
         let moved = round.moved;
-        let replaced = round
-            .replaced
-            .into_iter()
-            .map(|p| PlaceLeft { book_id: p.book_id, chapter: p.chapter as u32, offset: p.offset as u32, percent: p.percent })
-            .collect();
+        let replaced = own_places(self.shelf().device(), round.replaced);
         Ok(SyncReport {
             log: round.log,
             moved,
@@ -1235,9 +1399,15 @@ pub struct MapChapter {
     pub title: String,
     pub words: u32,
     pub bookmarks: u32,
+    /// Which one it is, by the numbers of the contents; 0 for what is no chapter: a title page, the page with the name of a part.
+    #[uniffi(default = 0)]
+    pub number: u32,
+    /// Characters of the book before it. Whoever chooses a place on the map goes there by them: the book may be divided anew meanwhile.
+    #[uniffi(default = 0)]
+    pub start: u64,
 }
 
-/// The chapters of a book with the place of the reader.
+/// The chapters of a book with the place of the reader: chapters as the contents have them, those files of the outline that do not go on.
 #[derive(uniffi::Record)]
 pub struct BookMap {
     pub chapters: Vec<MapChapter>,
@@ -1246,6 +1416,9 @@ pub struct BookMap {
     pub within: f32,
     /// The speed of `reading_pace`.
     pub words_per_minute: i32,
+    /// Characters of the book.
+    #[uniffi(default = 0)]
+    pub length: u64,
 }
 
 /// The invented shelf of the example and its reading, made anew for every call:
@@ -1309,12 +1482,16 @@ impl Example {
             title: format!("Глава {}. {}", index + 1, chapter.title),
             words: chapter.words as u32,
             bookmarks: chapter.marks as u32,
+            number: index as u32 + 1,
+            start: 0,
         });
         Some(BookMap {
             chapters: chapters.collect(),
             chapter: chapter as u32,
             within,
             words_per_minute: pace(&self.totals(), id),
+            // Nobody opens a book of the example.
+            length: 0,
         })
     }
 }
@@ -1527,7 +1704,7 @@ impl OrbitLibrary {
         }
         let entry = shelf.book(&id).ok()?;
         let progress = shelf.progress(&id);
-        let (chapter, offset) = progress.map_or((0, 0), |place| (place.chapter, place.offset));
+        let (file, offset) = progress.map_or((0, 0), |place| (place.chapter, place.offset));
         let mut bookmarks = vec![0; entry.chapters.len()];
         for (chapter, _) in progress.into_iter().flat_map(|place| &place.bookmarks) {
             // A mark from another device may lie behind the end of this text.
@@ -1535,18 +1712,28 @@ impl OrbitLibrary {
                 *count += 1;
             }
         }
-        let length = entry.chapters.get(chapter).map_or(0, |chapter| chapter.length);
         let words = self.chapter_words(&shelf, entry);
+        let chapters = Chapters::of(entry);
+        let ranges = chapters.ranges();
+        let chapter = ranges.partition_point(|files| files.start <= file).saturating_sub(1);
+        // The files of this chapter, and those that lie before the reader.
+        let files = ranges.get(chapter).cloned().unwrap_or(0..0);
+        let starts = entry.starts();
+        let within = (starts[file.min(files.end)] - starts[files.start] + offset) as f32 / (starts[files.end] - starts[files.start]).max(1) as f32;
         Some(BookMap {
-            chapters: entry
-                .chapters
-                .iter()
-                .zip(words)
-                .zip(bookmarks)
-                .map(|((chapter, words), bookmarks)| MapChapter { title: chapter.title.clone(), words, bookmarks })
+            chapters: ranges
+                .into_iter()
+                .map(|files| MapChapter {
+                    title: chapters.titles[files.start].to_owned(),
+                    words: words[files.clone()].iter().sum(),
+                    number: chapters.numbers[files.start],
+                    start: starts[files.start] as u64,
+                    bookmarks: bookmarks[files].iter().sum(),
+                })
                 .collect(),
+            length: starts.last().copied().unwrap_or(0) as u64,
             chapter: chapter as u32,
-            within: (offset as f32 / length.max(1) as f32).min(1.),
+            within: within.min(1.),
             words_per_minute: pace(&shelf.all_statistics(), &id),
         })
     }
@@ -1573,6 +1760,7 @@ impl OrbitLibrary {
         const LIMIT: usize = 500;
         let shelf = self.shelf();
         let entry = shelf.book(&id)?;
+        let chapters = Chapters::of(entry);
         let mut hits = Vec::new();
         for index in 0..entry.chapters.len() {
             if hits.len() >= LIMIT {
@@ -1611,7 +1799,7 @@ impl OrbitLibrary {
                 hits.push(SearchHit {
                     chapter: index as u32,
                     offset: offset as u32,
-                    section: section_title(entry, index, offset),
+                    section: chapters.title_at(index, offset),
                     snippet: format!("{prefix}{line}…"),
                     mark_start: (mark + prefix.chars().count()) as u32,
                     mark_length: length as u32,
@@ -1621,17 +1809,6 @@ impl OrbitLibrary {
         }
         Ok(hits)
     }
-}
-
-/// Title of the contents entry that holds the position.
-fn section_title(entry: &Entry, chapter: usize, offset: usize) -> String {
-    entry
-        .toc
-        .iter()
-        .rfind(|t| t.chapter < chapter || (t.chapter == chapter && t.offset <= offset))
-        .map(|t| t.title.clone())
-        .or_else(|| entry.chapters.get(chapter).map(|c| c.title.clone()))
-        .unwrap_or_default()
 }
 
 /// Up to `limit` characters of text from `offset`, on one line, without
@@ -1683,11 +1860,13 @@ mod tests {
         let library = OrbitLibrary::open(dir.clone(), "mark".into(), 0).unwrap();
         assert!(library.books().is_empty());
         let card = library.add_book("sample.epub".into(), sample_book()).unwrap();
-        assert_eq!((card.title.as_str(), card.chapters, card.started), ("Golden EPUB", 4, false));
+        // Four files, and the contents pass over the last of them.
+        assert_eq!((card.title.as_str(), card.chapters, card.started), ("Golden EPUB", 3, false));
         let outline = library.outline(card.id.clone()).unwrap();
+        assert_eq!(outline.chapters.iter().map(|file| file.goes_on).collect::<Vec<_>>(), [false, false, false, true]);
         assert_eq!(outline.chapters[1].title, "Глава первая");
         assert_eq!(outline.chapters[1].start, outline.chapters[0].length as u64);
-        assert_eq!(outline.toc.len(), 5);
+        assert_eq!(outline.toc.len(), 4);
         let chapter = library.chapter(card.id.clone(), 1).unwrap();
         assert!(chapter.text.starts_with("Глава первая"));
         assert!(Path::new(&chapter.images[0].path).is_file());
@@ -1759,6 +1938,188 @@ mod tests {
         assert!(library.add_book("sample.pdf".into(), vec![1, 2, 3]).is_err());
         library.remove_book(card.id).unwrap();
         assert!(library.books().is_empty());
+    }
+
+    /// Takes a list out of a file as an older version did not know it.
+    fn without(json: &str, list: &str) -> String {
+        let Some((before, rest)) = json.split_once(&format!("\"{list}\":[")) else { return json.to_owned() };
+        let after = &rest[rest.find(']').unwrap() + 1..];
+        format!("{}{}", before.trim_end_matches(','), if before.ends_with('{') { after.trim_start_matches(',') } else { after })
+    }
+
+    #[test]
+    fn books_of_an_older_version_are_read_once_more() {
+        let dir = folder("anew");
+        let files = [("a.epub", books::golden::epub()), ("b.fb2", books::golden::fb2()), ("c.txt", books::golden::txt())];
+        let mut ids: Vec<String> = {
+            let library = OrbitLibrary::open(dir.clone(), "mark".into(), 0).unwrap();
+            assert!(library.outdated_books().is_empty());
+            files.into_iter().map(|(name, bytes)| library.add_book(name.into(), bytes).unwrap().id).collect()
+        };
+        let home = |id: &str| Path::new(&dir).join("books").join(id);
+        for id in &ids {
+            let entry = std::fs::read_to_string(home(id).join("book.json")).unwrap();
+            let old = entry.replace(&format!("\"parser\":{}", books::PARSER), "\"parser\":3");
+            assert_ne!(entry, old);
+            std::fs::write(home(id).join("book.json"), old).unwrap();
+        }
+        let first = home(&ids[0]).join("c2.json");
+        let chapter = std::fs::read_to_string(&first).unwrap();
+        std::fs::write(&first, without(&without(&chapter, "runs"), "forms")).unwrap();
+
+        let library = OrbitLibrary::open(dir.clone(), "mark".into(), 0).unwrap();
+        for id in &ids {
+            library.set_position(id.clone(), 0, 7).unwrap();
+            library.toggle_bookmark(id.clone(), 0, 3).unwrap();
+            library.add_reading(id.clone(), 60., 200, 2026122420).unwrap();
+        }
+        let told = || {
+            let of = |id: &String| {
+                let (place, marks) = (library.open_book(id.clone()).unwrap(), library.bookmarks(id.clone()).unwrap());
+                let info = library.book_info(id.clone()).unwrap();
+                let marks: Vec<_> = marks.into_iter().map(|mark| (mark.chapter, mark.offset, mark.snippet)).collect();
+                (place.chapter, place.offset, place.updated_at, marks, info.added_at, info.reading_seconds, info.words_read)
+            };
+            ids.iter().map(of).collect::<Vec<_>>()
+        };
+        let before = told();
+        assert!(library.chapter(ids[0].clone(), 2).unwrap().runs.is_empty());
+        // Without its file a book cannot be read anew: it stays as it is, and nobody is asked to try.
+        std::fs::remove_file(home(&ids[2]).join("source")).unwrap();
+        let mut waiting = library.outdated_books();
+        waiting.sort();
+        let mut there = ids[..2].to_vec();
+        there.sort();
+        assert_eq!(waiting, there);
+        for id in waiting {
+            assert!(!library.read_anew(id).unwrap(), "the text is another one");
+        }
+        assert!(library.read_anew(ids[2].clone()).is_err() && library.outdated_books().is_empty());
+        assert_eq!(told(), before);
+        assert!(library.chapter(ids[0].clone(), 2).unwrap().runs.iter().any(|run| run.italic));
+        // So it is after a restart, too.
+        let again = OrbitLibrary::open(dir.clone(), "mark".into(), 0).unwrap();
+        assert!(again.outdated_books().is_empty());
+        ids.truncate(2);
+        assert!(ids.iter().all(|id| again.open_book(id.clone()).unwrap().offset == 7));
+    }
+
+    #[test]
+    fn what_an_older_version_could_not_read_in_dropbox_is_looked_at_again() {
+        let dir = folder("looks");
+        let remote = Path::new(&dir).join(REMOTE);
+        std::fs::create_dir_all(&remote).unwrap();
+        let put = |name: &str, text: &str| std::fs::write(remote.join(name), text).unwrap();
+        let failed = "{\"title\":\"ostrovskiy_mayak.1234\",\"author\":\"\",\"series\":null,\"series_index\":null,\"checked\":true}";
+        put("a.json", failed);
+        put("b.json", failed);
+        put("b.img", "x");
+        put("c.json", "{\"title\":\"Маяк\",\"author\":\"Лев Островский\",\"checked\":true}");
+        let there = || ["a.json", "b.json", "b.img", "c.json"].map(|name| remote.join(name).is_file());
+        let open = || drop(OrbitLibrary::open(dir.clone(), "mark".into(), 0).unwrap());
+        open();
+        assert_eq!(there(), [false, true, true, true]);
+        // Once: what this version cannot read either stays known.
+        put("a.json", failed);
+        open();
+        assert_eq!(there(), [true; 4]);
+    }
+
+    #[test]
+    fn only_a_page_that_was_read_here_is_one_to_come_back_to() {
+        let library = OrbitLibrary::open(folder("own"), "mark".into(), 0).unwrap();
+        let id = library.add_book("sample.epub".into(), sample_book()).unwrap().id;
+        let there = OrbitLibrary::open(folder("own-there"), "other".into(), 0).unwrap();
+        there.add_book("sample.epub".into(), sample_book()).unwrap();
+        // What another device tells, as a round of the exchange brings it here.
+        let hears = |chapter: u32, offset: u32| {
+            there.set_position(id.clone(), chapter, offset).unwrap();
+            let mut told = there.shelf().snapshot();
+            told.progress.iter_mut().for_each(|place| place.updated_at += 60 * u64::from(chapter));
+            let mut shelf = library.shelf();
+            let replaced = shelf.merge(told).unwrap();
+            let device = shelf.device().to_owned();
+            own_places(&device, replaced).into_iter().map(|place| (place.chapter, place.offset)).collect::<Vec<_>>()
+        };
+        // Nobody has opened it here: it goes along with the other device, and nothing is lost.
+        assert_eq!((hears(1, 5), hears(1, 40)), (vec![], vec![]));
+        library.open_book(id.clone()).unwrap();
+        assert_eq!(hears(1, 60), vec![]);
+        // Two pages were read here, and then others over there.
+        library.set_position(id.clone(), 1, 90).unwrap();
+        assert_eq!(hears(3, 2), vec![(1, 90)]);
+    }
+
+    #[test]
+    fn a_sign_in_the_text_knows_its_note() {
+        let library = OrbitLibrary::open(folder("notes"), "mark".into(), 0).unwrap();
+        let book = "<FictionBook xmlns:l=\"http://www.w3.org/1999/xlink\"><description><title-info><book-title>Море</book-title></title-info></description>\
+            <body><section><title><p>Часть 1</p></title><section><title><p>Глава 1</p></title>\
+            <p>Лодка<a l:href=\"#n1\" type=\"note\">[1]</a> пришла, и <emphasis>ветер</emphasis> стих. <a l:href=\"#two\">Дальше</a></p></section>\
+            <section id=\"two\"><title><p>Глава 2</p></title><p>Утро.</p></section></section></body>\
+            <body name=\"notes\"><section id=\"n1\"><title><p>1</p></title><p>Рыбацкая.</p><p>С парусом.</p></section></body></FictionBook>";
+        let card = library.add_book("more.fb2".into(), book.into()).unwrap();
+        let chapter = library.chapter(card.id.clone(), 0).unwrap();
+        let links: Vec<_> = chapter.links.iter().map(|link| (link.from, link.to, link.chapter, link.note)).collect();
+        assert_eq!((links.len(), links[0], links[1].2, links[1].3), (2, (5, 8, 2, true), 1, false));
+        assert!(chapter.runs.iter().any(|run| run.italic && run.to - run.from == 5));
+        let note = library.footnote(card.id.clone(), 0, 5).unwrap().unwrap();
+        assert_eq!((note.chapter, note.offset, note.words.as_str()), (2, 0, "Рыбацкая.\nС парусом."));
+        assert!(library.footnote(card.id.clone(), 0, 7).unwrap().is_none());
+        // Its contents know the part above the chapters, and one line for all notes.
+        let toc = library.outline(card.id).unwrap().toc;
+        assert_eq!(toc.iter().map(|item| (item.title.as_str(), item.level)).collect::<Vec<_>>(), [("Часть 1", 0), ("Глава 1", 1), ("Глава 2", 1), ("Примечания", 0)]);
+    }
+
+    #[test]
+    fn scenes_and_notes_belong_to_the_chapter_that_has_a_name() {
+        let library = OrbitLibrary::open(folder("scenes"), "mark".into(), 0).unwrap();
+        let text = |word: &str| format!("<p>{}</p>", format!("{word} ").repeat(40));
+        let book = format!(
+            "<FictionBook><description><title-info><book-title>Море</book-title></title-info></description><body>\
+             <section><title><p>Глава 1</p></title><section>{}</section><section>{}</section></section>\
+             <section><title><p>Глава 2</p></title>{}</section></body>\
+             <body name=\"notes\"><section id=\"n1\"><title><p>1</p></title><p>Рыбацкая.</p></section><section id=\"n2\"><title><p>2</p></title><p>Парус.</p></section></body></FictionBook>",
+            text("лодка"), text("ветер"), text("утро")
+        );
+        let card = library.add_book("scenes.fb2".into(), book.into_bytes()).unwrap();
+        let outline = library.outline(card.id.clone()).unwrap();
+        let files: Vec<_> = outline.chapters.iter().map(|file| (file.title.as_str(), file.goes_on)).collect();
+        assert_eq!(files, [("Глава 1", false), ("Глава 1", true), ("Глава 2", false), ("Примечания", false), ("Примечания", true)]);
+        assert_eq!((card.chapters, outline.toc.len()), (3, 3));
+        // The map has the chapters, and the place in the second scene lies in the first of them.
+        library.set_position(card.id.clone(), 1, 60).unwrap();
+        library.toggle_bookmark(card.id.clone(), 1, 60).unwrap();
+        library.toggle_bookmark(card.id.clone(), 0, 0).unwrap();
+        let map = library.book_map(card.id.clone(), false).unwrap();
+        assert_eq!(map.chapters.iter().map(|chapter| (chapter.words, chapter.bookmarks)).collect::<Vec<_>>(), [(80, 2), (40, 0), (map.chapters[2].words, 0)]);
+        let (first, second) = (outline.chapters[0].length as f32, outline.chapters[1].length as f32);
+        assert!(map.chapter == 0 && (map.within - (first + 60.) / (first + second)).abs() < 0.001, "{} {}", map.chapter, map.within);
+        assert!(library.bookmarks(card.id.clone()).unwrap().iter().all(|mark| mark.section == "Глава 1"));
+        assert_eq!(library.search(card.id.clone(), "Парус".into()).unwrap()[0].section, "Примечания");
+        // The number of a note is its title all the same.
+        let opens = |file| library.chapter(card.id.clone(), file).unwrap().opens;
+        assert_eq!([opens(0), opens(1), opens(2), opens(3), opens(4)], [true, false, true, true, true]);
+    }
+
+    #[test]
+    fn a_zip_file_is_a_book_when_one_lies_in_it() {
+        let library = OrbitLibrary::open(folder("zip"), "mark".into(), 0).unwrap();
+        assert_eq!(library.add_book("a.zip".into(), sample_book()).unwrap().title, "Golden EPUB");
+        assert!(library.add_book("photos.zip".into(), b"no archive".to_vec()).is_err());
+        assert_eq!(library.books().len(), 1);
+    }
+
+    #[test]
+    fn a_page_that_waits_for_the_others_shows_when_it_was_read() {
+        let library = OrbitLibrary::open(folder("waits"), "mark".into(), 0).unwrap();
+        let id = library.add_book("sample.epub".into(), sample_book()).unwrap().id;
+        library.open_book(id.clone()).unwrap();
+        let place = |chapter, offset| Mark { chapter, offset };
+        let moved = library.move_position(id.clone(), place(0, 0), place(1, 40), false).unwrap().unwrap();
+        // The place gives way to everything read elsewhere; the shelf knows better.
+        assert!(moved.updated_at <= 1 && library.books()[0].updated_at > 1_700_000_000);
+        assert!(library.confirm_position(id, place(1, 40)).unwrap().unwrap().updated_at > 1_700_000_000);
     }
 
     #[test]
@@ -1861,24 +2222,30 @@ mod tests {
         let map = || library.book_map(id.clone(), false).unwrap();
         assert_eq!((map().chapter, map().within, map().words_per_minute), (0, 0., 220));
         let outline = library.outline(id.clone()).unwrap();
-        let half = outline.chapters[1].length / 2;
-        library.set_position(id.clone(), 1, half).unwrap();
-        for (chapter, offset) in [(1, 40), (1, 60), (3, 0)] {
+        // The last chapter lies in two files.
+        let (first, second) = (outline.chapters[2].length, outline.chapters[3].length);
+        let half = (first + second) / 2;
+        let (file, offset) = if half < first { (2, half) } else { (3, half - first) };
+        library.set_position(id.clone(), file, offset).unwrap();
+        for (chapter, offset) in [(1, 40), (2, 0), (3, 0)] {
             library.toggle_bookmark(id.clone(), chapter, offset).unwrap();
         }
         library.add_reading(id.clone(), 700., 1400, 2026122220).unwrap();
         let there = map();
-        assert_eq!((there.chapter, there.words_per_minute), (1, 120));
+        assert_eq!((there.chapter, there.words_per_minute), (2, 120));
         assert!((there.within - 0.5).abs() < 0.02, "{}", there.within);
-        assert_eq!(there.chapters.iter().map(|chapter| chapter.bookmarks).collect::<Vec<_>>(), [0, 2, 0, 1]);
+        assert_eq!(there.chapters.iter().map(|chapter| chapter.bookmarks).collect::<Vec<_>>(), [0, 1, 2]);
         let words = library.reading_pace(id.clone()).unwrap().chapter_words;
-        assert_eq!(there.chapters.iter().map(|chapter| chapter.words).collect::<Vec<_>>(), words);
-        assert!(there.chapters.iter().zip(&outline.chapters).all(|(one, other)| one.title == other.title));
+        assert_eq!(there.chapters.iter().map(|chapter| chapter.words).collect::<Vec<_>>(), [words[0], words[1], words[2] + words[3]]);
+        let begins = outline.chapters.iter().filter(|file| !file.goes_on);
+        assert!(there.chapters.iter().zip(begins).all(|(one, other)| one.title == other.title));
+        library.set_position(id.clone(), 3, 0).unwrap();
+        assert!(map().chapter == 2 && (map().within - first as f32 / (first + second) as f32).abs() < 0.001);
         library.set_position(id.clone(), 99, 1_000_000).unwrap();
-        assert_eq!((map().chapter, map().within), (3, 1.));
+        assert_eq!((map().chapter, map().within), (2, 1.));
         // Taken off the shelf the text is still here, deleted it is not.
         library.hide_book(id.clone()).unwrap();
-        assert_eq!(map().chapters.len(), 4);
+        assert_eq!(map().chapters.len(), 3);
         library.remove_book(id.clone()).unwrap();
         assert!(library.book_map(id.clone(), false).is_none() && library.book_map("nobody".into(), false).is_none());
     }

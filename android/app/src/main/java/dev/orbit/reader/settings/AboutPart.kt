@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -45,13 +46,16 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
 import dev.orbit.reader.stats.NBSP
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The program itself: its version, this device, and what it is made of. On a wide screen as on the PC: the sign at the left, the makers at the right. */
 @Composable
 internal fun AboutPart(library: OrbitLibrary, updates: Updates) {
     var fonts by remember { mutableStateOf(false) }
     var parts by remember { mutableStateOf(false) }
-    val device = remember(library) { runCatching { library.device() }.getOrDefault("") }
+    // Not here at once: the shelf may be busy with a large book for a moment.
+    val device by produceState("", library) { value = withContext(Dispatchers.IO) { runCatching { library.device() }.getOrDefault("") } }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val roomy = maxWidth >= 620.dp
         val sign = if (maxWidth >= 420.dp) 230.dp else 184.dp
@@ -116,7 +120,7 @@ private const val FONTS = "Spectral, Copyright 2017 The Spectral Project Authors
     "Оба шрифта распространяются по лицензии SIL Open Font License 1.1: https://openfontlicense.org."
 
 private const val CREDITS = "Экраны: Kotlin, Jetpack Compose, AndroidX, kotlinx.coroutines, JNA.\n\n" +
-    "Ядро, общее с программой для компьютера, на Rust: serde, reqwest, rustls, sha2, zip, roxmltree, html2text, UniFFI.\n\n" +
+    "Ядро, общее с программой для компьютера, на Rust: serde, reqwest, rustls, sha2, zip, roxmltree, html2text, encoding_rs, UniFFI.\n\n" +
     "У каждой библиотеки своя открытая лицензия.\n\n" +
     "Orbit Reader${NBSP}– самостоятельная программа. Moon+ Reader принадлежит его автору и назван здесь только потому, что Orbit умеет обмениваться с ним местом в книге."
 

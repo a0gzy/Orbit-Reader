@@ -28,7 +28,7 @@ import dev.orbit.reader.data.Settings
 /** The book of the moment in its own light: its orbit, its chapters under the finger, and the day of its last page. */
 @Composable
 internal fun CurrentPart(
-    page: BookPage, settings: Settings, space: Space, about: () -> Unit, open: ((String) -> Unit)?, openAt: ((String, Int) -> Unit)?,
+    page: BookPage, settings: Settings, space: Space, about: () -> Unit, open: ((String) -> Unit)?, openAt: ((String, Long) -> Unit)?,
 ) = InTheLightOf(page.report.id, settings.look) {
     val book = page.report
     val cursor = page.map?.let { rememberChapterCursor(it, book.id) }

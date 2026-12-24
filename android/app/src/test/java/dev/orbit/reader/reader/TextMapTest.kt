@@ -51,6 +51,17 @@ class TextMapTest {
         assertFalse(map.insideWord(0))
     }
 
+    /** Long texts with many italics ask for hundreds of places: each is counted from the one before it, whichever way that lies. */
+    @Test
+    fun placesAreTheSameInWhateverOrderTheyAreAskedFor() {
+        val text = "Пишу \uD83D\uDE00 тебе \uD83D\uDE00\uD83D\uDE00 издалека. ".repeat(20)
+        val map = TextMap(text, hyphenate = true)
+        val chars = text.codePointCount(0, text.length)
+        assertEquals(chars, map.chars)
+        fun told(at: Int) = TextMap(text, hyphenate = true).toDisplay(at)
+        for (at in listOf(0, 7, 6, chars, 3, chars - 1, chars + 5, 0, -4, 40, 41, 39)) assertEquals("$at", told(at), map.toDisplay(at))
+    }
+
     @Test
     fun textWithoutHyphenationIsUnchanged() {
         val map = TextMap("проходили мимо", hyphenate = false)

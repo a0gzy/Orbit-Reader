@@ -97,6 +97,8 @@ fun ScrollReader(
     topPx: Float,
     heightPx: Float,
     inkColor: Int,
+    /** The colour of the signs of footnotes. */
+    signColor: Int,
     highlight: android.graphics.Paint,
     selection: TextSelection?,
     commands: Channel<Int>,
@@ -108,7 +110,8 @@ fun ScrollReader(
     autoEndSeconds: Int?,
     autoState: AutoState,
     onAutoEnd: () -> Unit,
-    onTap: (Offset, Float) -> Unit,
+    /** A tap, how wide the page is, and the sign of a footnote that stands there. */
+    onTap: (Offset, Float, Pressed?) -> Unit,
     onPicture: (String) -> Unit,
     onSelect: (TextSelection) -> Unit,
     /** How far the chapter is scrolled, in pixels: what lies over chosen words moves with them. */
@@ -294,7 +297,8 @@ fun ScrollReader(
             val left = ending.wait(pages, speed to endSeconds, seconds) {
                 // Laid out meanwhile, the next chapter then opens at once.
                 scope.launch { controller.chapterPages(pages.index + 1) }
-                endSeconds?.toFloat() ?: ScrollPace.waitFor(pages.wordsBetweenY(line.y, pages.height.toFloat()), speed)
+                // At the end of a chapter the reader may want his pause, not where the maker of the book has cut one.
+                endSeconds?.takeIf { !controller.goesOn(pages.index + 1) }?.toFloat() ?: ScrollPace.waitFor(pages.wordsBetweenY(line.y, pages.height.toFloat()), speed)
             }
             if (left > 0f) {
                 autoState.hold = ceil(left).toInt()
@@ -320,9 +324,13 @@ fun ScrollReader(
             .fillMaxSize()
             .clipToBounds()
             .scrollable(state, Orientation.Vertical)
-            .pointerInput(controller, leftPx, topPx) {
+            .pointerInput(controller, leftPx, topPx, heightPx) {
                 detectTapGestures(
-                    onTap = { onTap(it, size.width.toFloat()) },
+                    onTap = {
+                        // What lies behind the margins is not seen, and not meant.
+                        val inside = it.y >= topPx && it.y <= topPx + heightPx
+                        onTap(it, size.width.toFloat(), if (inside) chapter?.signAtAbsolute(it.x - leftPx, it.y - topPx + y) else null)
+                    },
                     onLongPress = { point ->
                         val pages = chapter ?: return@detectTapGestures
                         val inside = point.y - topPx + y
@@ -330,7 +338,7 @@ fun ScrollReader(
                         val picture = pages.pictureAt(at)
                         if (picture != null) {
                             onPicture(picture.path)
-                        } else {
+                        } else if (pages.hasWord(at)) {
                             val (start, end) = pages.wordAt(at)
                             onSelect(TextSelection(pages, -1, 0, start, end, start, end))
                         }
@@ -347,7 +355,7 @@ fun ScrollReader(
             // A little of the pull shows as a gap at the edge.
             val shift = -(pull.coerceIn(-heightPx, heightPx) * 0.25f).let { if (abs(it) < 1f) 0f else it }
             native.translate(0f, shift)
-            pages.drawSpan(native, y, y + heightPx, inkColor)
+            pages.drawSpan(native, y, y + heightPx, inkColor, signColor)
             if (selection != null && selection.page < 0 && selection.chapter === pages) {
                 pages.selectionPathAbsolute(selection.start, selection.end)?.let { path ->
                     native.translate(0f, -y)
@@ -363,6 +371,7 @@ fun ScrollReader(
         fun pulled() = -(pull.coerceIn(-heightPx, heightPx) * 0.25f).let { if (abs(it) < 1f) 0f else it }
         Neighbours(
             pages, topPx, heightPx, before = pages.index > 0, after = pages.index + 1 < controller.chapterCount,
+            within = controller.goesOn(pages.index), further = controller.goesOn(pages.index + 1),
             start = { pulled() - y }, end = { pages.height - y + pulled() }, hold = { autoState.hold }, step = ::step,
         )
     }
@@ -372,11 +381,13 @@ fun ScrollReader(
 /**
  * The buttons to the neighbouring chapters ride with the text, just past its end and before its start, and show as soon as that edge is
  * on the screen (as in Moon+), also while scrolling. They live in the text area and are cut by its edges, so they slide in with the text
- * from the first pixel. `start` and `end` tell where the text begins and ends in that area.
+ * from the first pixel. `start` and `end` tell where the text begins and ends in that area. A chapter may lie in several files: `within`
+ * says that this one goes on with the text before it, `further` that the next one goes on with it.
  */
 @Composable
 private fun BoxScope.Neighbours(
-    pages: ChapterPages, top: Float, high: Float, before: Boolean, after: Boolean, start: () -> Float, end: () -> Float, hold: () -> Int?, step: (Int) -> Unit,
+    pages: ChapterPages, top: Float, high: Float, before: Boolean, after: Boolean, within: Boolean, further: Boolean,
+    start: () -> Float, end: () -> Float, hold: () -> Int?, step: (Int) -> Unit,
 ) {
     val density = LocalDensity.current
     val gap = with(density) { 12.dp.toPx() }
@@ -385,10 +396,10 @@ private fun BoxScope.Neighbours(
     val above by remember(pages, high, before) { derivedStateOf { before && start() - gap > 0f } }
     Box(Modifier.align(Alignment.TopCenter).padding(top = with(density) { top.toDp() }).fillMaxWidth().height(with(density) { high.toDp() }).clipToBounds()) {
         if (below) NeighbourButton(
-            hold().let { if (it == null) "Следующая глава" else "Следующая глава через ${countdown(it)}" }, +1,
+            (if (further) "Читать дальше" else "Следующая глава") + hold()?.let { " через ${countdown(it)}" }.orEmpty(), +1,
             Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (end() + gap).toInt()) }, step,
         )
-        if (above) NeighbourButton("Предыдущая глава", -1, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (start() - gap - tall).toInt()) }, step)
+        if (above) NeighbourButton(if (within) "Предыдущие страницы" else "Предыдущая глава", -1, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (start() - gap - tall).toInt()) }, step)
     }
 }
 

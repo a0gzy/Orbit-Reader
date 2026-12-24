@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -58,12 +59,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.core.Footnote
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.Out
+import dev.orbit.reader.look.PlainButton
 import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.TOUCH
@@ -302,6 +306,26 @@ private fun WordTool(sign: String, word: String, row: WordRow, action: () -> Uni
     Spacer(Modifier.height(3.dp))
     Words(word, sayLetters(12f), maxLines = 1, softWrap = false)
 }
+
+/** A note beside its sign, and where that is seen in the window, in pixels; `scrolled`: as if its chapter began at the upper edge. */
+internal class Noted(val note: Footnote, val sign: Rect, val scrolled: Boolean)
+
+/** The words of a footnote: nobody has to leave the page for them. A long one is moved by a finger; `open` leads to its place in the book. */
+@Composable
+internal fun NoteCard(note: Footnote, modifier: Modifier = Modifier, open: () -> Unit) = BoxWithConstraints(modifier) {
+    val scroll = rememberScrollState()
+    val high = maxHeight
+    Column(Modifier.widthIn(max = 440.dp).floating(RoundedCornerShape(20.dp), 14.dp).deaf()) {
+        Column(Modifier.heightIn(max = high * 0.42f).softEnds(scroll).verticalScroll(scroll).padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)) {
+            for ((at, line) in note.words.split('\n').withIndex()) Words(line, titleLetters(17f).copy(lineBreak = LineBreak.Simple), Modifier.padding(top = if (at == 0) 0.dp else 7.dp))
+        }
+        PlainButton("Открыть в книге", Modifier.padding(start = 6.dp, bottom = 4.dp), action = open)
+    }
+}
+
+/** Where a sign is seen in the window, in pixels; one that is scrolled as if its chapter began at the upper edge. */
+internal fun seenAt(sign: Pressed, column: Int, wide: Float, left: Float, top: Float): Rect =
+    Rect(sign.place.left + left + column * wide, sign.place.top + top, sign.place.right + left + column * wide, sign.place.bottom + top)
 
 /** Where chosen words are seen in the window, in pixels; scrolled ones as if their chapter began at the upper edge. */
 internal fun placeOf(chosen: TextSelection, left: Float, top: Float, gutter: Float): Rect {

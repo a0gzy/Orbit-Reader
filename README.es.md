@@ -1,0 +1,326 @@
+<p align="center">
+  <img src="docs/banner.en.svg" alt="Orbit Reader, un lector de EPUB y FB2 para Android y Windows" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/a0gzy/Orbit-Reader/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/a0gzy/Orbit-Reader?style=flat-square&color=2F6652&label=versi%C3%B3n"></a>
+  <a href="https://github.com/a0gzy/Orbit-Reader/releases"><img alt="Descargas" src="https://img.shields.io/github/downloads/a0gzy/Orbit-Reader/total?style=flat-square&color=2F6652&label=descargas"></a>
+  <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white">
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square&logo=windows&logoColor=white">
+  <img alt="Rust" src="https://img.shields.io/badge/core-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
+  <img alt="Kotlin" src="https://img.shields.io/badge/UI-Kotlin%20%C2%B7%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white">
+</p>
+
+<p align="center">
+  <a href="README.md">Русский</a> · <a href="README.en.md">English</a> · <b>Español</b> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a> · <a href="README.pt-BR.md">Português</a> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
+  <b><a href="https://github.com/a0gzy/Orbit-Reader/releases/latest">Descargar</a></b> ·
+  <a href="#-qué-puede-hacer">Funciones</a> ·
+  <a href="#-sincronización">Sincronización</a> ·
+  <a href="#-compilar-desde-el-código-fuente">Compilación</a>
+</p>
+
+---
+
+**Orbit Reader** es un lector de libros electrónicos para Android y Windows. Empieza
+un capítulo en la tableta, sigue en el PC y el libro se abrirá en el mismo párrafo.
+Tu posición, los marcadores y las estadísticas viajan a través de tu propio Dropbox,
+y con **Moon+ Reader** la posición se sincroniza en ambos sentidos.
+
+Las dos versiones comparten un mismo núcleo escrito en Rust, así que el texto se
+procesa igual en todos los dispositivos y la posición coincide hasta el párrafo.
+
+> [!NOTE]
+> Por ahora, la interfaz de ambos programas está en ruso. Los libros pueden estar en
+> cualquier idioma.
+
+<p align="center">
+  <img src="docs/screenshots/android-library.png" alt="La página principal en una tableta: el libro abierto flota en su órbita y los demás están en el estante" width="100%">
+</p>
+
+## ✨ Lo principal
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <h3>📚 Libros</h3>
+      EPUB, FB2, TXT y Markdown. Portadas, series,
+      autores, etiquetas, valoraciones y filtros. «Abrir con» desde cualquier gestor
+      de archivos.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🔄 Una sola posición</h3>
+      Dropbox guarda la posición, los marcadores y las estadísticas de todos los
+      dispositivos. Orbit también lee y escribe la posición de Moon+ Reader, así que
+      puedes usar los dos.
+    </td>
+    <td width="33%" valign="top">
+      <h3>🎨 La luz de tu libro</h3>
+      La aplicación de Android toma los colores de la portada del libro abierto. O
+      elige una de las cinco luces fijas, día o noche, fondo negro o el modo para
+      tinta electrónica.
+    </td>
+  </tr>
+</table>
+
+## 📥 Descargar
+
+Las versiones ya compiladas están en la página
+[**Releases**](https://github.com/a0gzy/Orbit-Reader/releases/latest).
+Windows se queda por ahora en la versión 0.4.0; el nuevo programa para PC será lo
+siguiente.
+
+| Plataforma | Archivo | Requisitos |
+|---|---|---|
+| <img src="https://img.shields.io/badge/-Android-3DDC84?style=flat-square&logo=android&logoColor=white" alt=""> | `OrbitReader-<versión>.apk` | Android 8.0+, teléfonos y tabletas, sin servicios de Google |
+| <img src="https://img.shields.io/badge/-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt=""> | [`OrbitReader-0.4.0.exe`](https://github.com/a0gzy/Orbit-Reader/releases/tag/v0.4.0) | Windows 10/11, sin instalación, ponlo en cualquier carpeta |
+
+**Android:** copia el APK al dispositivo y ábrelo (permite una vez la instalación
+desde esa fuente). Las actualizaciones se instalan encima de la versión anterior; la
+biblioteca y los ajustes se conservan. A partir de la 0.6.0, la propia aplicación te
+avisa de que hay una versión nueva, la descarga y abre el instalador.
+
+## 🖼 Qué aspecto tiene
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/android-reader.png" alt="El menú de lectura: un arco de capítulos bajo la página"></td>
+    <td width="50%"><img src="docs/screenshots/android-statistics.png" alt="Estadísticas: el año como un anillo de días"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Android: lectura, el arco de capítulos y los botones que tú elijas</sub></td>
+    <td align="center"><sub>Android: estadísticas, el año como un anillo de días con los colores de los libros</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/android-settings.png" alt="Ajustes con un ejemplo en vivo"></td>
+    <td width="50%"><img src="docs/screenshots/android-day.png" alt="La página principal con el tema claro"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Android: ajustes, cada cambio se ve al instante</sub></td>
+    <td align="center"><sub>Android: la misma biblioteca de día</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/windows-library.png" alt="La biblioteca en Windows"></td>
+    <td width="50%"><img src="docs/screenshots/windows-reader.png" alt="Lectura en Windows"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Windows: la biblioteca y «Seguir leyendo»</sub></td>
+    <td align="center"><sub>Windows: lectura a doble página</sub></td>
+  </tr>
+</table>
+
+<sub>Las capturas muestran libros de demostración escritos para ellas.</sub>
+
+## 🧭 Qué puede hacer
+
+<details open>
+<summary><b>Android</b></summary>
+
+- **Biblioteca:** el libro abierto flota en su órbita; el anillo muestra cuánto has
+  leído y, si pasas el dedo por él, llegas a cualquier capítulo. En el horizonte está
+  el día de hoy: cuándo has leído y qué libro. Los demás libros están en el estante;
+  toca un lomo o levanta el libro con el dedo y subirá volando a la órbita. También
+  hay una cuadrícula de portadas.
+- **Orden en el estante:** series (el número del tomo también se reconoce en el
+  título), autores, etiquetas, favoritos, valoración, formato, ordenación, filtros y
+  búsqueda; «Abrir con» para EPUB y FB2. Los libros que solo están en Dropbox también
+  aparecen ahí, con el contorno discontinuo, y se descargan con un toque.
+- **Lectura** por páginas (una, o dos en una tableta) o con desplazamiento; las
+  páginas se curvan, se deslizan, se funden o cambian al instante; toques en los
+  lados, gestos de deslizamiento y teclas de volumen.
+- **Lectura automática:** desplaza el texto o pasa las páginas a una velocidad en
+  palabras por minuto, medida a partir de tu lectura o fijada por ti; con
+  desplazamiento, espera al final del capítulo hasta que termines de leer la pantalla
+  (o los segundos que quieras).
+- **La orientación de la pantalla** se puede bloquear con un botón en el menú del
+  libro y en el estante (en un teléfono, en el menú ⋮).
+- **Luz de la aplicación:** los colores salen de la portada del libro abierto, y con
+  otro libro cambia todo. O una luz fija para siempre: mar, bosque, crepúsculo, lila,
+  brasas. Noche, día o como el sistema, y fondo negro para OLED.
+- **Página:** colores listos para usar (papel, lino, blanco, beige, pizarra, grafito,
+  AMOLED…) y los tuyos propios; la fuente Spectral viene incluida, y también sirven
+  las del sistema y tus propios archivos (TTF/OTF); tamaño de letra, espacio entre
+  líneas y párrafos, sangría de la primera línea; márgenes a los lados, en el centro
+  de la doble página, arriba y abajo; títulos de capítulo en negrita; división de
+  palabras con guion para el ruso. Junto a los ajustes, una página en vivo muestra
+  cada cambio.
+- **Luz de la pantalla:** brillo con el dedo en el borde izquierdo (por debajo de cero
+  oscurece aún más), luz cálida (filtro de luz azul) y un modo para dispositivos de
+  tinta electrónica.
+- **El menú de lectura** aparece al tocar el centro de la página: un arco de capítulos
+  bajo el dedo y los botones que hayas elegido; el resto está en ⋮. Capítulos,
+  marcadores, imágenes del libro, búsqueda en el texto, sustitución de nombres en el
+  texto; «Volver» te lleva a donde estabas antes de un salto.
+- **Línea de estado:** reloj, batería, tiempo hasta el final del capítulo y del libro,
+  porcentaje.
+- **Estadísticas de lectura** de todos los dispositivos: hoy, semana, mes, año y desde
+  el principio, en horas o en palabras. La esfera del día, las columnas de los días,
+  el anillo del año y la pila de libros terminados llevan los colores de las portadas;
+  se puede abrir cualquier día, mes o libro, y el anillo del año también está junto a
+  la semana y el mes. Objetivo diario, rachas, récords, velocidad, horas y días de la
+  semana.
+- **La página de un libro:** un mapa de sus capítulos, desde cualquiera de los cuales
+  puedes empezar a leer (y volver), los días y las horas con ese libro y una previsión
+  de cuándo lo terminarás, que puedes arrastrar con el dedo. Mientras tengas pocos
+  días de lectura, un ejemplo muestra cómo serán las estadísticas.
+- **Exportación e importación de los ajustes** mediante un archivo o Dropbox.
+- **Actualizaciones:** al iniciarse, la aplicación te avisa si hay una versión nueva en
+  GitHub, la descarga y abre el instalador (la comprobación se puede desactivar).
+
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
+
+- Biblioteca, lectura en página simple o doble, los mismos efectos al pasar página.
+- Índice, marcadores, búsqueda en el libro, estadísticas.
+- EPUB, FB2, TXT y Markdown.
+- Dropbox: descarga de libros de la nube y subida de los tuyos, una misma posición
+  compartida con Android y Moon+.
+
+</details>
+
+## 🔄 Sincronización
+
+```mermaid
+flowchart LR
+    A["📱 Orbit en Android"] <--> D[("☁️ Dropbox<br/>/Apps/Books")]
+    W["💻 Orbit en Windows"] <--> D
+    M["🌙 Moon+ Reader"] <--> D
+```
+
+- **La posición, los marcadores, las estadísticas, las series y las etiquetas** se
+  guardan en el archivo `orbit-progress-v1.json`, en la carpeta de tus libros
+  (`/Apps/Books` por defecto).
+- **La posición de Moon+ Reader** pasa por sus archivos `.po` en la misma carpeta, con
+  precisión de párrafo y en ambos sentidos.
+- **Las estadísticas se suman, nunca se sobrescriben:** cada dispositivo lleva la
+  cuenta de sus horas de lectura, y el total es la suma de todas. Lo que lees sin
+  conexión llega con la siguiente sincronización, sea cual sea el orden en que se
+  conecten los dispositivos.
+- **Los marcadores también se suman:** los que pones sin conexión en distintos
+  dispositivos no se pierden, y el que quitas desaparece en todas partes. Entre dos
+  posiciones gana la última leída.
+- En Android, cada página se guarda al momento en el dispositivo; el intercambio con
+  Dropbox se hace al iniciar la aplicación o volver a ella, al abrir o cerrar un libro,
+  al abrir las estadísticas, al salir de la aplicación o al apagar la pantalla, y la
+  aplicación te lo indica.
+
+### Conectar Dropbox
+
+En la aplicación: **Настройки → Войти в Dropbox** (Ajustes → Iniciar sesión en
+Dropbox). Se abre la página de Dropbox: permite el acceso, copia el código y pégalo en
+la aplicación. Las versiones de Android de Releases ya incluyen la clave de la
+aplicación de Dropbox; en Windows se introduce una vez en los ajustes. Basta con
+iniciar sesión una sola vez: la aplicación renueva el acceso por su cuenta. Si aun así
+Dropbox vuelve a pedirlo, en los ajustes aparece «Войти заново» (iniciar sesión de
+nuevo).
+
+<details>
+<summary>Tu propia clave de aplicación de Dropbox</summary>
+
+Crea una aplicación en la [Dropbox App Console](https://www.dropbox.com/developers/apps)
+(Scoped access, Full Dropbox), activa `files.metadata.read`,
+`files.content.read`, `files.content.write` e introduce su App Key.
+
+</details>
+
+### Dónde se guardan los datos en Windows
+
+| Qué | Dónde |
+|---|---|
+| Ajustes, biblioteca, progreso | `Documents\Orbit Reader\Data` |
+| Libros de Dropbox | `Documents\Orbit Reader\Books` (la carpeta se puede cambiar) |
+| Clave de acceso a Dropbox | Administrador de credenciales de Windows |
+
+## 🛠 Compilar desde el código fuente
+
+```
+core/          el núcleo en Rust (orbit-core): EPUB/FB2/TXT, posiciones, estadísticas,
+               Dropbox, la biblioteca en disco
+src/           la aplicación de Windows (Rust, eframe/egui)
+android/rust/  la interfaz del núcleo para Kotlin (orbit-ffi, UniFFI)
+android/       la aplicación de Android (Kotlin, Jetpack Compose)
+```
+
+Una posición es «capítulo + desplazamiento en caracteres» dentro del texto que extrae
+el núcleo, así que ambas versiones deben compilarse con el mismo núcleo. La prueba
+`books::golden::extracted_text_is_frozen` falla cuando ese texto cambia.
+
+<details>
+<summary><b>Windows</b></summary>
+
+```powershell
+cargo build --release --locked
+```
+
+El resultado es `target\release\orbit-reader.exe`. Necesitas Rust estable (con la
+toolchain MSVC o GNU).
+
+</details>
+
+<details>
+<summary><b>Android</b></summary>
+
+Necesitas el SDK y el NDK de Android, JDK 21 y `cargo-ndk`:
+
+```powershell
+cargo install cargo-ndk
+rustup target add aarch64-linux-android x86_64-linux-android
+```
+
+`android\build.ps1` compila un APK de depuración en `dist\`,
+`-Install -Device host:port` lo instala en un dispositivo o emulador y `-Release`
+compila la versión firmada. La clave de firma y la de Dropbox se toman de
+`android\local.properties` (no está en git):
+
+```properties
+dropbox.appKey=...
+signing.storeFile=C:/path/to/release.jks
+signing.storePassword=...
+signing.keyAlias=...
+```
+
+> [!IMPORTANT]
+> La clave de firma es para siempre: cada actualización debe ir firmada con ella; si
+> no, Android no instalará la versión nueva sobre la anterior. Guarda una copia en otro
+> lugar.
+
+Para hacer pruebas sin un Dropbox real hay un sustituto local:
+`cargo run -p orbit-core --example mock_dropbox -- <carpeta> 8787` (en una compilación
+de depuración de la aplicación de Android, su dirección se introduce en los ajustes de
+Dropbox; el código de inicio de sesión es `mock-code`).
+
+</details>
+
+<details>
+<summary><b>Publicar una versión</b></summary>
+
+Las dos plataformas comparten una sola versión, `version` en el `Cargo.toml` raíz;
+Android la toma de ahí (versionCode = mayor·10000 + menor·100 + parche).
+
+1. Incrementa `version` en `Cargo.toml` y haz un commit.
+2. `git tag v0.6.0` y `git push origin main --tags`.
+
+El workflow `.github/workflows/release.yml` compila el APK y crea una release con él
+(el programa de Windows se publica por separado por ahora; su última compilación es la
+0.4.0). Para firmar el APK, el repositorio necesita los secretos
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y
+`DROPBOX_APP_KEY`; `scripts\set-release-secrets.ps1` los configura a partir de
+`android\local.properties` (requiere `gh` con la sesión iniciada en GitHub).
+
+</details>
+
+## ⚠️ Limitaciones
+
+- No se admiten PDF, cómics, lectura en voz alta, DRM ni CSS complejo en EPUB.
+- Los archivos FB2 y TXT deben estar en UTF-8; los antiguos en windows-1251 todavía no se abren.
+- Los marcadores y las notas de Moon+ no se importan, solo la posición.
+- El intercambio funciona mientras la aplicación está abierta o al salir de ella; no
+  hay ningún servicio en segundo plano.
+
+---
+
+<p align="center"><sub>Hecho para mí y para todos los que leen en más de una pantalla. Las bibliotecas utilizadas figuran en <a href="CREDITS.md">CREDITS.md</a>.</sub></p>

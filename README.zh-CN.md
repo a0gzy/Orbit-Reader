@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.en.svg" alt="Orbit Reader，适用于 Android 和 Windows 的 EPUB、FB2 阅读器" width="100%">
+  <img src="docs/hero.png" alt="Orbit Reader，适用于 Windows、平板和手机的 EPUB、FB2 阅读器" width="100%">
 </p>
 
 <p align="center">
@@ -9,6 +9,7 @@
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square&logo=windows&logoColor=white">
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
   <img alt="Kotlin" src="https://img.shields.io/badge/UI-Kotlin%20%C2%B7%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white">
+  <img alt="GPUI" src="https://img.shields.io/badge/UI-GPUI-084CCF?style=flat-square">
 </p>
 
 <p align="center">
@@ -41,7 +42,7 @@
   <tr>
     <td width="33%" valign="top">
       <h3>📚 书籍</h3>
-      支持 EPUB、FB2、TXT 和 Markdown。有封面、系列、作者、标签、评分和筛选。可以从任何文件管理器用“打开方式”打开书籍。
+      支持 EPUB、FB2、TXT 和 Markdown，也支持装在 ZIP 里的书。有封面、系列、作者、标签、评分和筛选。可以从任何文件管理器用“打开方式”打开书籍。
     </td>
     <td width="33%" valign="top">
       <h3>🔄 同一个位置</h3>
@@ -49,21 +50,23 @@
     </td>
     <td width="33%" valign="top">
       <h3>🎨 来自书的光色</h3>
-      Android 应用的配色取自当前打开的书的封面。你也可以从五种固定光色中选一种，选择白天或夜间、纯黑背景，或者电子墨水屏模式。
+      配色取自当前打开的书的封面。你也可以从五种固定光色中选一种，选择白天或夜间、纯黑背景，在 Android 上还有电子墨水屏模式。
     </td>
   </tr>
 </table>
 
 ## 📥 下载
 
-构建好的版本在 [**Releases**](https://github.com/a0gzy/Orbit-Reader/releases/latest) 页面。Windows 版暂时停留在 0.4.0，接下来会推出新的电脑版程序。
+构建好的版本在 [**Releases**](https://github.com/a0gzy/Orbit-Reader/releases/latest) 页面。
 
 | 平台 | 文件 | 要求 |
 |---|---|---|
 | <img src="https://img.shields.io/badge/-Android-3DDC84?style=flat-square&logo=android&logoColor=white" alt=""> | `OrbitReader-<版本>.apk` | Android 8.0+，手机和平板均可，不需要 Google 服务 |
-| <img src="https://img.shields.io/badge/-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt=""> | [`OrbitReader-0.4.0.exe`](https://github.com/a0gzy/Orbit-Reader/releases/tag/v0.4.0) | Windows 10/11，无需安装，放进任意文件夹即可 |
+| <img src="https://img.shields.io/badge/-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt=""> | `OrbitReader-<版本>.exe` | Windows 10/11（64 位），无需安装，放进任意文件夹即可 |
 
 **Android**：把 APK 复制到设备上并打开（首次需要允许从该来源安装应用）。更新时直接覆盖旧版本，书库和设置都会保留。从 0.6.0 开始，应用会自己提示有新版本，下载后打开安装程序。
+
+**Windows**：直接运行这个文件就行，不需要其他东西。程序没有发布者证书，所以第一次运行时可能会被 Windows 拦下，这时点“更多信息”，再点“仍要运行”。旧版本里的书籍、阅读位置、书签和阅读时长会自动搬过来，旧文件夹保持原样。压缩包 `-windows.zip` 里是同一个程序，另附简短说明和许可证。
 
 ## 🖼 界面预览
 
@@ -85,12 +88,20 @@
     <td align="center"><sub>Android：白天的同一个书库</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/windows-library.png" alt="Windows 上的书库"></td>
-    <td width="50%"><img src="docs/screenshots/windows-reader.png" alt="在 Windows 上阅读"></td>
+    <td width="50%"><img src="docs/screenshots/windows-reader.png" alt="在 Windows 上阅读：双页，下方的长条是按章节展开的整本书"></td>
+    <td width="50%"><img src="docs/screenshots/windows-statistics.png" alt="Windows 上的统计：一个月中的每一天和年度圆环"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Windows：书库和“继续阅读”</sub></td>
-    <td align="center"><sub>Windows：双页阅读</sub></td>
+    <td align="center"><sub>Windows：阅读，整本书沿着地平线铺开</sub></td>
+    <td align="center"><sub>Windows：统计，用书籍颜色呈现的一个月，以及年度圆环</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/windows-end.png" alt="读完的书：圆环已经合拢"></td>
+    <td width="50%"><img src="docs/screenshots/windows-day.png" alt="Windows 上的书库，浅色主题"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Windows：读完一本书，地平线上是读它的每个晚上</sub></td>
+    <td align="center"><sub>Windows：白天的书库</sub></td>
   </tr>
 </table>
 
@@ -103,7 +114,7 @@
 
 - **书库**：打开的书悬在轨道中，圆环显示已读进度，手指沿着圆环滑动可以到达任意一章。地平线上是今天的记录：你在什么时候读了哪本书。其他书立在书架上，点一下书脊，或者用手指把书拿起来，它就会飞进轨道。也可以用封面网格显示。
 - **书架整理**：系列（也能从书名中识别卷号）、作者、标签、收藏、评分、格式、排序、筛选和搜索；支持用“打开方式”打开 EPUB 和 FB2。只存放在 Dropbox 里的书也在书架上，用虚线轮廓表示，点一下即可下载。
-- **阅读**方式有翻页（单页，平板上可双页）和滚动；翻页效果有卷页、滑动、淡入淡出和直接切换；可以点按两侧、滑动或按音量键翻页。
+- **阅读**方式有翻页（单页，平板上可双页）和滚动；翻页效果有卷页、滑动、淡入淡出和直接切换；可以点按两侧、滑动或按音量键翻页。斜体和粗体与书中一致；点一下脚注标记，注释就会显示在旁边。
 - **自动阅读**：按每分钟词数自动滚动或翻页，速度可以采用实测的你的阅读速度，也可以自己设定；滚动时会在章末停下，等你读完这一屏（或者等待你设定的秒数）。
 - **屏幕方向**可以用书籍菜单里和书架上的按钮锁定（手机上在 ⋮ 菜单中）。
 - **应用的光色**：颜色取自当前打开的书的封面，换一本书，整个界面随之改变。也可以固定用一种：海洋、森林、暮色、丁香、余烬。可选夜间、白天或跟随系统，还有适合 OLED 屏幕的纯黑背景。
@@ -118,13 +129,20 @@
 
 </details>
 
-<details>
+<details open>
 <summary><b>Windows</b></summary>
 
-- 书库，单页或双页阅读，翻页效果相同。
-- 目录、书签、书内搜索、统计。
-- EPUB、FB2、TXT 和 Markdown。
-- Dropbox：从云端下载书籍，上传自己的书，与 Android 和 Moon+ 共用同一个阅读位置。
+- **书库**：打开的书悬在天空中，周围是由章节组成的圆环，通过圆环可以到达任意一章。地平线下面是书架，书越长，书脊就越厚。用鼠标把另一本书拖到天空中，整个窗口的颜色就会随之改变。也可以用封面网格显示。
+- **书架整理**：系列、作者、标签、收藏、评分、筛选和搜索。只存放在 Dropbox 或你的书籍文件夹里的书也在书架上，用虚线轮廓表示，点一下就能取过来。可以把文件拖进窗口，也可以用“打开方式”打开。
+- **阅读**可以单页或双页显示，用鼠标、滚轮或键盘翻页，也可以直接拖动书页。支持斜体，脚注就显示在词语旁边，还有图片、断字、书签、搜索和复制。整本书按章节沿着地平线铺开，旁边是读完本章和全书的剩余时间。
+- **自动阅读**：一道光按你自己的速度（每分钟词数）逐行移动，并自动翻页。
+- **只留页面**：点一下页面中央，就只剩下正文。
+- **合你心意的页面**：可以用程序自带的字体，也能用你 Windows 里的字体；可调字号、行距、段落样式、正文宽度、断字和翻页效果，还有五种纸张。设置旁边有一个实时页面，显示的就是你的书。
+- **读完一本书**：圆环合拢，你读这本书的每个晚上都在地平线上升起，下一卷就在旁边等着。
+- **统计**汇总所有设备的数据：今天、本周、本月、今年和全部时间。可以看到每天和一天中各个时段的阅读情况、年度圆环、已读内容摞成的书堆（高度以厘米计）、预计读完的日期、每日目标、连续阅读天数和纪录。
+- **程序的光色**：颜色取自当前打开的书的封面，也可以固定用一种：海洋、森林、暮色、丁香、余烬。可选深色主题、浅色主题或跟随 Windows，还有纯黑背景。
+- **迁移**：一个文件就能带走阅读位置、书签和阅读时长。
+- **更新**：程序会提示 GitHub 上的新版本（可以关闭检查）。
 
 </details>
 
@@ -145,7 +163,7 @@ flowchart LR
 
 ### 连接 Dropbox
 
-在应用中打开 **Настройки → Войти в Dropbox**（设置 → 登录 Dropbox）。随后会打开 Dropbox 页面：允许访问，复制授权码，再粘贴到应用里。Releases 中的 Android 版本已经内置 Dropbox 应用的密钥；在 Windows 上，需要在设置里输入一次。只需登录一次，应用会自动续期访问权限。如果 Dropbox 再次要求授权，设置中会出现 «Войти заново»（重新登录）。
+在应用中打开 **Настройки → Войти в Dropbox**（设置 → 登录 Dropbox）。随后会打开 Dropbox 页面：允许访问，复制授权码，再粘贴到应用里。Releases 中的版本已经内置 Dropbox 应用的密钥，不需要输入。只需登录一次，应用会自动续期访问权限。如果 Dropbox 再次要求授权，设置中会出现 «Войти заново»（重新登录）。
 
 <details>
 <summary>使用自己的 Dropbox 应用密钥</summary>
@@ -158,16 +176,16 @@ flowchart LR
 
 | 内容 | 位置 |
 |---|---|
-| 设置、书库、进度 | `Documents\Orbit Reader\Data` |
+| 书库、阅读位置、书签、阅读时长、设置 | `Documents\Orbit Reader\Library` |
 | 来自 Dropbox 的书籍 | `Documents\Orbit Reader\Books`（文件夹可以更改） |
-| Dropbox 访问密钥 | Windows 凭据管理器 |
+| Dropbox 登录信息 | Windows 凭据管理器 |
 
 ## 🛠 从源码构建
 
 ```
 core/          Rust 核心 (orbit-core)：EPUB/FB2/TXT、阅读位置、统计、
                Dropbox、磁盘上的书库
-src/           Windows 应用 (Rust, eframe/egui)
+desktop/       Windows 应用 (Rust, GPUI)
 android/rust/  供 Kotlin 使用的核心接口 (orbit-ffi, UniFFI)
 android/       Android 应用 (Kotlin, Jetpack Compose)
 ```
@@ -178,10 +196,11 @@ android/       Android 应用 (Kotlin, Jetpack Compose)
 <summary><b>Windows</b></summary>
 
 ```powershell
+cd desktop
 cargo build --release --locked
 ```
 
-构建结果是 `target\release\orbit-reader.exe`。需要 Rust stable（MSVC 或 GNU 工具链）。
+构建结果是 `desktop\target\release\orbit-desktop.exe`。需要 Rust stable（MSVC）和 Windows SDK，着色器编译器 `fxc.exe` 就在 SDK 里。构建时通过环境变量 `DROPBOX_APP_KEY` 传入 Dropbox 应用的密钥；不传入的话，就要在设置里输入密钥。程序的内部结构写在 [desktop/README.md](desktop/README.md) 里（俄语）。
 
 </details>
 
@@ -217,16 +236,15 @@ signing.keyAlias=...
 两个平台共用一个版本号，即根目录 `Cargo.toml` 中的 `version`；Android 也从那里读取（versionCode = 主版本号·10000 + 次版本号·100 + 修订号）。
 
 1. 提高 `Cargo.toml` 中的 `version` 并提交。
-2. 执行 `git tag v0.6.0` 和 `git push origin main --tags`。
+2. 执行 `git tag v0.7.0` 和 `git push origin main --tags`。
 
-工作流 `.github/workflows/release.yml` 会构建 APK 并用它创建发布（Windows 程序目前单独发布，最近一次构建是 0.4.0）。要给 APK 签名，仓库需要设置 secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `DROPBOX_APP_KEY`；`scripts\set-release-secrets.ps1` 会根据 `android\local.properties` 设置它们（需要已登录 GitHub 的 `gh`）。
+工作流 `.github/workflows/release.yml` 会构建 APK 和 Windows 程序，并用它们创建发布。要给 APK 签名，仓库需要设置 secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `DROPBOX_APP_KEY`；`scripts\set-release-secrets.ps1` 会根据 `android\local.properties` 设置它们（需要已登录 GitHub 的 `gh`）。
 
 </details>
 
 ## ⚠️ 限制
 
 - 不支持 PDF、漫画、朗读、DRM 和 EPUB 中的复杂 CSS。
-- FB2 和 TXT 文件须为 UTF-8 编码；windows-1251 编码的旧文件暂时无法打开。
 - 不会导入 Moon+ 的书签和笔记，只同步阅读位置。
 - 只在应用打开或正在离开应用时同步，没有后台服务。
 

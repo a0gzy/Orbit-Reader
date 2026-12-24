@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.en.svg" alt="Orbit Reader, an EPUB and FB2 reader for Android and Windows" width="100%">
+  <img src="docs/hero.png" alt="Orbit Reader, an EPUB and FB2 reader for Windows, tablet and phone" width="100%">
 </p>
 
 <p align="center">
@@ -9,6 +9,7 @@
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square&logo=windows&logoColor=white">
   <img alt="Rust" src="https://img.shields.io/badge/core-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
   <img alt="Kotlin" src="https://img.shields.io/badge/UI-Kotlin%20%C2%B7%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white">
+  <img alt="GPUI" src="https://img.shields.io/badge/UI-GPUI-084CCF?style=flat-square">
 </p>
 
 <p align="center">
@@ -46,8 +47,8 @@ way on every device and the place matches to the paragraph.
   <tr>
     <td width="33%" valign="top">
       <h3>📚 Books</h3>
-      EPUB, FB2, TXT and Markdown. Covers, series,
-      authors, tags, ratings and filters. "Open with" from any file manager.
+      EPUB, FB2, TXT and Markdown, also in a ZIP. Covers, series, authors,
+      tags, ratings and filters. "Open with" from any file manager.
     </td>
     <td width="33%" valign="top">
       <h3>🔄 One place</h3>
@@ -56,8 +57,8 @@ way on every device and the place matches to the paragraph.
     </td>
     <td width="33%" valign="top">
       <h3>🎨 The light of your book</h3>
-      The Android app takes its colours from the cover of the open book. Or choose
-      one of five fixed lights, day or night, a black ground, or the e-ink mode.
+      The colours come from the cover of the open book. Or choose one of five fixed
+      lights, day or night, a black ground, and on Android the e-ink mode.
     </td>
   </tr>
 </table>
@@ -65,17 +66,22 @@ way on every device and the place matches to the paragraph.
 ## 📥 Download
 
 Ready builds are on the [**Releases**](https://github.com/a0gzy/Orbit-Reader/releases/latest) page.
-Windows stays at version 0.4.0 for now, the new program for the computer comes next.
 
 | Platform | File | Needs |
 |---|---|---|
 | <img src="https://img.shields.io/badge/-Android-3DDC84?style=flat-square&logo=android&logoColor=white" alt=""> | `OrbitReader-<version>.apk` | Android 8.0+, phones and tablets, no Google services |
-| <img src="https://img.shields.io/badge/-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt=""> | [`OrbitReader-0.4.0.exe`](https://github.com/a0gzy/Orbit-Reader/releases/tag/v0.4.0) | Windows 10/11, no installation, put it into any folder |
+| <img src="https://img.shields.io/badge/-Windows-0078D4?style=flat-square&logo=windows&logoColor=white" alt=""> | `OrbitReader-<version>.exe` | Windows 10/11 (64-bit), no installation, put it into any folder |
 
 **Android:** copy the APK to the device and open it (allow installing from this
 source once). Updates go over the old version, the library and the settings stay.
 From 0.6.0 on the app tells you about a new version itself, downloads it and opens
 the installer.
+
+**Windows:** run the file, nothing else is needed. The program has no publisher's
+certificate, so Windows may stop it the first time: press "More info", then "Run
+anyway". Books, places, bookmarks and reading hours from the earlier version move over
+by themselves, the old folder stays as it was. The `-windows.zip` archive holds the same
+program with a short guide and the licences.
 
 ## 🖼 What it looks like
 
@@ -97,12 +103,20 @@ the installer.
     <td align="center"><sub>Android: the same library by day</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/windows-library.png" alt="The library on Windows"></td>
-    <td width="50%"><img src="docs/screenshots/windows-reader.png" alt="Reading on Windows"></td>
+    <td width="50%"><img src="docs/screenshots/windows-reader.png" alt="Reading on Windows: a spread, and below it the whole book as a strip of chapters"></td>
+    <td width="50%"><img src="docs/screenshots/windows-statistics.png" alt="Statistics on Windows: the days of a month and the ring of the year"></td>
   </tr>
   <tr>
-    <td align="center"><sub>Windows: the library and "Continue reading"</sub></td>
-    <td align="center"><sub>Windows: reading in spreads</sub></td>
+    <td align="center"><sub>Windows: reading, the whole book lies along the horizon</sub></td>
+    <td align="center"><sub>Windows: statistics, a month in the colours of the books and the year as a ring</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/windows-end.png" alt="A finished book: the ring has closed"></td>
+    <td width="50%"><img src="docs/screenshots/windows-day.png" alt="The library on Windows in the light theme"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Windows: a finished book, and on the horizon every evening spent with it</sub></td>
+    <td align="center"><sub>Windows: the library by day</sub></td>
   </tr>
 </table>
 
@@ -123,7 +137,8 @@ the installer.
   "Open with" for EPUB and FB2. Books that lie only in Dropbox stand there too, with
   a dashed outline, and come with one press.
 - **Reading** in pages (one, or two on a tablet) or by scrolling; pages curl, slide,
-  fade or turn at once; taps at the sides, swipes, volume keys.
+  fade or turn at once; taps at the sides, swipes, volume keys. Italics and bold look
+  as they do in the book; tap the sign of a footnote and the note appears beside it.
 - **Automatic reading:** scrolls or turns pages at a speed in words per minute, the
   one measured from you or one you set; while scrolling it waits at the end of a
   chapter until you have finished the screen (or as many seconds as you like).
@@ -161,14 +176,37 @@ the installer.
 
 </details>
 
-<details>
+<details open>
 <summary><b>Windows</b></summary>
 
-- Library, reading in single pages or spreads, the same page effects.
-- Contents, bookmarks, search in the book, statistics.
-- EPUB, FB2, TXT and Markdown.
-- Dropbox: getting books from the cloud and sending your own, one place shared with
-  Android and Moon+.
+- **Library:** the open book hangs in the sky with its chapters as a ring around it, and
+  the ring takes you to any of them. Below the horizon is the shelf: the longer the book,
+  the thicker its spine. Lift another book into the sky with the mouse, and the whole
+  window changes its colours. There is a grid of covers too.
+- **Order on the shelf:** series, authors, tags, favourites, ratings, filters and search.
+  Books that lie only in Dropbox or in your books folder stand there with a dashed outline
+  and come with one press. Drop a file on the window or use "Open with".
+- **Reading** in single pages or spreads, with the mouse, the wheel or the keys, and you
+  can drag the page too. Italics, footnotes right beside the word, pictures, hyphenation,
+  bookmarks, search, copying. The whole book lies along the horizon chapter by chapter,
+  with the time left to the end of the chapter and of the book.
+- **Automatic reading:** a light goes from line to line at your own speed in words per
+  minute and turns the pages by itself.
+- **Only the page:** press the middle of the page, and nothing but the text remains.
+- **A page to your taste:** fonts that come with the program and those of your Windows,
+  letter size, line spacing, paragraphs, text width, hyphenation, page turning, five
+  kinds of paper. A living page of your book stands beside the settings.
+- **The end of a book:** the ring closes, every evening you spent with the book rises on
+  the horizon, and the next volume waits beside it.
+- **Statistics** from all devices: today, week, month, year and all time. Days, hours of
+  the day, the ring of the year, the pile of what you have read (in centimetres), a
+  forecast of when you will finish the book, a daily goal, streaks and records.
+- **Light of the program:** from the cover of the open book, or one light for good: sea,
+  forest, dusk, lilac, embers. A dark theme, a light one or the same as in Windows, and a
+  black ground.
+- **Moving your data:** places, bookmarks and reading hours in one file.
+- **Updates:** the program tells you about a new version on GitHub (the check can be
+  switched off).
 
 </details>
 
@@ -199,10 +237,9 @@ flowchart LR
 
 In the app: **Настройки → Войти в Dropbox** (Settings → Sign in to Dropbox). The
 Dropbox page opens: allow the access, copy the code and paste it into the app. The
-Android builds from Releases already carry the key of the Dropbox app; on Windows it
-is entered once in the settings. You sign in only once, the app renews the access
-itself. Should Dropbox ask for it again, the settings offer «Войти заново» (sign in
-again).
+builds from Releases already carry the key of the Dropbox app, so you do not have to
+enter it. You sign in only once, the app renews the access itself. Should Dropbox ask
+for it again, the settings offer «Войти заново» (sign in again).
 
 <details>
 <summary>Your own Dropbox app key</summary>
@@ -217,16 +254,16 @@ Create an app in the [Dropbox App Console](https://www.dropbox.com/developers/ap
 
 | What | Where |
 |---|---|
-| Settings, library, progress | `Documents\Orbit Reader\Data` |
+| Library, places, bookmarks, reading hours, settings | `Documents\Orbit Reader\Library` |
 | Books from Dropbox | `Documents\Orbit Reader\Books` (the folder can be changed) |
-| Access key for Dropbox | Windows Credential Manager |
+| Sign-in to Dropbox | Windows Credential Manager |
 
 ## 🛠 Building from source
 
 ```
 core/          the core in Rust (orbit-core): EPUB/FB2/TXT, places, statistics,
                Dropbox, the library on disk
-src/           the Windows app (Rust, eframe/egui)
+desktop/       the Windows app (Rust, GPUI)
 android/rust/  the interface of the core for Kotlin (orbit-ffi, UniFFI)
 android/       the Android app (Kotlin, Jetpack Compose)
 ```
@@ -239,11 +276,15 @@ versions must be built with the same core. The test
 <summary><b>Windows</b></summary>
 
 ```powershell
+cd desktop
 cargo build --release --locked
 ```
 
-The result is `target\release\orbit-reader.exe`. You need stable Rust (the MSVC or
-the GNU toolchain).
+The result is `desktop\target\release\orbit-desktop.exe`. You need stable Rust (MSVC)
+and the Windows SDK, which has the shader compiler `fxc.exe`. The key of the Dropbox app
+is given to the build in the variable `DROPBOX_APP_KEY`; without it you enter the key in
+the settings. How the program is put together is described in
+[desktop/README.md](desktop/README.md) (in Russian).
 
 </details>
 
@@ -286,21 +327,19 @@ Both platforms share one version, `version` in the root `Cargo.toml`; Android ta
 it from there (versionCode = major·10000 + minor·100 + patch).
 
 1. Raise `version` in `Cargo.toml` and commit.
-2. `git tag v0.6.0` and `git push origin main --tags`.
+2. `git tag v0.7.0` and `git push origin main --tags`.
 
-The workflow `.github/workflows/release.yml` builds the APK and makes a release with
-it (the Windows program is released separately for now, its last build is 0.4.0). To
-sign the APK the repository needs the secrets `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `DROPBOX_APP_KEY`;
-`scripts\set-release-secrets.ps1` sets them from `android\local.properties` (needs
-`gh` signed in to GitHub).
+The workflow `.github/workflows/release.yml` builds the APK and the Windows program and
+makes a release with both. To sign the APK the repository needs the secrets
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`DROPBOX_APP_KEY`; `scripts\set-release-secrets.ps1` sets them from
+`android\local.properties` (needs `gh` signed in to GitHub).
 
 </details>
 
 ## ⚠️ Limits
 
 - PDF, comics, reading aloud, DRM and complex CSS in EPUB are not supported.
-- FB2 and TXT files must be in UTF-8; old files in windows-1251 do not open yet.
 - Bookmarks and notes of Moon+ are not taken over, only the place.
 - The exchange runs while the app is open or being left; there is no background
   service.

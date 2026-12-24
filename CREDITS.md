@@ -5,13 +5,20 @@ or connected to Moon+ Reader or its developer; "Moon+ Reader" is a trademark of
 its owner and is named here only to describe compatibility with its reading
 position files.
 
-The application ships no third-party book text, logos or artwork. Covers and
-prose in the screenshots are demo material written for this project.
+The application ships no third-party book text, logos or artwork. The books and
+covers of the example shelf and of the screenshots were made for this project.
 
 ## Libraries
 
-Windows app and shared core (Rust): eframe/egui, serde, reqwest, sha2, zip,
-roxmltree, html2text, rfd, image, webbrowser, keyring, UniFFI.
+Shared core (Rust): serde, reqwest, sha2, zip, roxmltree, html2text, encoding_rs,
+UniFFI.
+
+Windows app (Rust): GPUI and the crates it stands on, image, resvg, hypher,
+unicode-segmentation, unicode-bidi. All of them with the full text of their
+licenses: [desktop/LICENCES.txt](desktop/LICENCES.txt), which also lies in the
+Windows archive of every release. tiny-skia, which resvg draws with, lies in
+`desktop/vendor/tiny-skia`: version 0.12.0 with one line changed, so that a broken
+drawing in a book cannot end the program.
 
 Android app: Kotlin, Jetpack Compose, AndroidX, kotlinx.coroutines, JNA.
 
@@ -19,10 +26,9 @@ Each library is used under its own open-source license.
 
 ## Fonts
 
-The Android app carries **Spectral** (Production Type) and **Sofia Sans** with
-**Sofia Sans Extra Condensed** shapes in its narrow cut (Lettersoup), both under
-the SIL Open Font License 1.1. The text of the license is in the app (settings,
-"О программе") and in `android/app/src/main/res/raw/ofl.txt`.
-
-Reading fonts on Windows are taken from the fonts installed in the system; none
-are bundled there.
+Both apps carry **Spectral** (Production Type) and **Sofia Sans** with **Sofia
+Sans Extra Condensed** shapes in its narrow cut (Lettersoup). The Windows app
+also carries **Literata** (TypeTogether), **Ysabeau Office** (Catharsis Fonts),
+**Unbounded** (NaN) and **Yeseva One** (Jovanny Lemonad). All of them are under the
+SIL Open Font License 1.1; its text is in both apps ("О программе"), in
+`android/app/src/main/res/raw/ofl.txt` and in `desktop/LICENCES.txt`.

@@ -1,7 +1,7 @@
 # The version of Orbit Reader, one for Windows and Android. The build of the APK, the release
 # workflow and a test of desktop/ read it here.
 [workspace.package]
-version = "0.7.0"
+version = "0.7.1"
 
 [workspace]
 members = ["core", "android/rust"]

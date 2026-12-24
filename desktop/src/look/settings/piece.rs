@@ -94,12 +94,13 @@ impl Link for OneChapter {
     fn count(&self, _: usize, _: Read, _: &mut App) {}
 }
 
-/// Its text: a chapter of a book of the shelf.
-struct FromShelf(Texts, usize);
+/// Its text: a chapter of a book of the shelf, and whether that has a title there.
+struct FromShelf(Texts, usize, bool);
 
 impl Store for FromShelf {
     fn chapter(&self, _: usize) -> Result<StoredChapter, String> {
-        self.0.chapter(self.1)
+        let stored = self.0.chapter(self.1)?;
+        Ok(if self.2 { stored } else { StoredChapter { title: String::new(), ..stored } })
     }
 
     fn picture(&self, file: &str) -> Result<Vec<u8>, String> {
@@ -217,15 +218,17 @@ impl Piece {
     pub fn open(&mut self, kit: &Kit, cx: &mut Context<Settings>) {
         let (found, shelf) = (Self::place(kit, cx), kit.model.read(cx).shelf());
         let found = found.and_then(|(index, place)| {
-            let (book, texts) = (&shelf.books[index], kit.model.read(cx).texts(index)?);
-            Some((book.id.clone(), place, book.chapters.get(place.chapter)?.clone(), texts))
+            let (book, texts, reader) = (&shelf.books[index], kit.model.read(cx).texts(index)?, kit.reader.read(cx));
+            let chapter = book.chapters.get(place.chapter)?.clone();
+            let titled = reader.book() != Some(index) || reader.begins(place.chapter, &chapter.heading.title());
+            Some((book.id.clone(), place, chapter, texts, titled))
         });
         let mut toc = Vec::new();
         let (of, heading, chars, words, store): (Of, _, _, _, Arc<dyn Store>) = match found {
-            Some((id, place, chapter, texts)) => {
+            Some((id, place, chapter, texts, titled)) => {
                 let own = texts.toc.iter().filter(|line| line.chapter == place.chapter);
                 toc.extend(own.map(|line| TocEntry { chapter: 0, ..line.clone() }));
-                let store = Arc::new(FromShelf(texts, place.chapter));
+                let store = Arc::new(FromShelf(texts, place.chapter, titled));
                 ((id, place), chapter.heading, chapter.chars, chapter.words, store)
             }
             None => {

@@ -403,12 +403,17 @@ impl Desk {
         let waits = shelf.unsure_pages();
         // When a book was opened or a page turned here last.
         let mut acted = shelf.last_opened_at();
+        // The core notes a place of Moon+ Reader as one of its own, though somebody has read there.
+        let is_own = |record: &Progress| {
+            let link = shelf.moon_links().get(&record.book_id);
+            let from_moon = link.is_some_and(|link| !link.by_orbit && link.agreed == Some(record.updated_at));
+            record.device == shelf.device() && !from_moon
+        };
         for (index, &i) in order.iter().enumerate() {
             let (told, lies) = std::mem::take(&mut told[i]);
             // A page that was read here later than the place on the disk still waits for an answer: the window begins there, and asks again.
-            let from_elsewhere = |left: &&Left| {
-                shelf.last_record(&books[index].id).is_some_and(|there| there.device != shelf.device() && left.read_at > there.updated_at)
-            };
+            let from_elsewhere =
+                |left: &&Left| shelf.last_record(&books[index].id).is_some_and(|there| !is_own(there) && left.read_at > there.updated_at);
             let waits_here =
                 left.get(&books[index].id).filter(|left| left.revision == told.revision && books[index].here()).filter(from_elsewhere);
             if let Some(left) = waits_here {
@@ -424,7 +429,7 @@ impl Desk {
                 places.asks(index, Elsewhere { place, share: book.measure.share(place), from, at: record.updated_at }, left.read_at);
             } else if book.here() {
                 places.know(index, book.place);
-                if let Some(own) = shelf.last_record(&book.id).filter(|record| record.device == shelf.device()) {
+                if let Some(own) = shelf.last_record(&book.id).filter(|record| is_own(record)) {
                     let read_at = waits.get(&book.id).copied().unwrap_or(own.updated_at);
                     acted = acted.max(read_at);
                     places.read(index, read_at);
@@ -464,7 +469,7 @@ impl Desk {
         // He comes with the book that he read last on another device, unless something was done here since.
         let newer = |index: usize| {
             let record = shelf.last_record(&books[index].id).filter(|_| books[index].here() && books[index].state == State::Reading)?;
-            (record.device != shelf.device() && record.updated_at > acted).then_some((record.updated_at, index))
+            (!is_own(record) && record.updated_at > acted).then_some((record.updated_at, index))
         };
         let newer = (0..books.len()).filter_map(newer).max().map(|(_, index)| index);
         let last = || shelf.last_book().and_then(|id| ledger.index(id));
@@ -1692,6 +1697,40 @@ mod tests {
         // It is back at its old index, and so is another file under the name of one that was there.
         assert!(desk.lie(vec![away("b", "3", None), away("a", "1", None)], &both));
         assert_eq!((states(&desk), desk.ledger.learn("next")), (vec![(State::Gone, None), dropbox_book, dropbox_book], 3));
+    }
+
+    /// One book was read here, then another one in Moon+ Reader, whose place the core notes as one of its own: the window begins with that.
+    #[test]
+    fn a_book_that_was_read_last_in_moon_reader_is_the_one_to_go_on_with() {
+        let folder = Folder::new("moon");
+        let ids = {
+            let mut desk = folder.open();
+            let books = [add(&mut desk, "golden.epub", &golden::epub()), add(&mut desk, "golden.txt", &golden::txt())];
+            desk.go(books[1], (0, 9).into());
+            desk.go(books[0], (1, 5).into());
+            desk.flush();
+            books.map(|book| desk.shelf().books[book].id.clone())
+        };
+        let begins_with = || {
+            let desk = folder.open();
+            let shelf = desk.shelf();
+            shelf.books[shelf.current].id.clone()
+        };
+        assert_eq!(begins_with(), ids[0]);
+        // What a round leaves behind that has found a newer place in the file of Moon+ Reader.
+        let mut reading: serde_json::Value = serde_json::from_slice(&fs::read(folder.0.join("reading.json")).unwrap()).unwrap();
+        let later = reading["progress"][&ids[0]]["updated_at"].as_u64().unwrap() + 600;
+        reading["progress"][&ids[1]]["updated_at"] = later.into();
+        reading["moon_links"][&ids[1]] =
+            serde_json::json!({ "revision": "5f", "chapter": 0, "offset": 9, "agreed": later, "writer": "1761302579746" });
+        folder.write("reading.json", &reading.to_string());
+        assert_eq!(begins_with(), ids[1]);
+        // One that an Orbit device has written there says nothing about Moon+ Reader.
+        reading["moon_links"][&ids[1]]["by_orbit"] = true.into();
+        reading["progress"][&ids[0]]["updated_at"] = (later + 60).into();
+        reading["last_book"] = ids[0].clone().into();
+        folder.write("reading.json", &reading.to_string());
+        assert_eq!(begins_with(), ids[0]);
     }
 
     #[test]

@@ -395,6 +395,8 @@ impl Cloud {
                     Ok(()) => this.signed_in(cx),
                     Err(error) => {
                         let (account, why) = not_signed_in(&error);
+                        // Pages of somebody who was in go on waiting for the others.
+                        let account = if account == Account::Out && this.kept.signed.is_some() { Account::Refused } else { account };
                         (this.account, this.trouble) = (account, Some(why));
                     }
                 }
@@ -407,6 +409,8 @@ impl Cloud {
     fn signed_in(&mut self, cx: &mut Context<Self>) {
         (self.account, self.trouble, self.login) = (Account::In, None, None);
         self.kept.signed = Some(app_key(&prefs(cx).cloud));
+        // It may be another account, where nobody has seen the folder of the last one.
+        self.kept.root.clear();
         self.rounds.forget_failures();
         self.write(t("cloud.journal.in"), cx);
         cx.emit(CloudEvent::SignedIn);

@@ -489,6 +489,7 @@ private fun OpenBook(
                 selection = it
             },
             height = scrolledBy,
+            lamp = Color(signColor).takeIf { auto && settings.autoLamp && !settings.eink },
         ) else
         Canvas(
             Modifier
@@ -704,6 +705,19 @@ private fun OpenBook(
             }
         }
 
+        // Paper of electronic ink would be drawn anew without an end for it.
+        val glow = Color(signColor).takeIf { auto && settings.autoLamp && !settings.eink }
+        if (glow != null && current != null && !settings.scrollMode) {
+            val way = remember(current) { LampWay(List(current.columns) { current.chapter.lampLines(current.left + it) }) }
+            AutoLamp(glow) {
+                // While the page turns there is no line to go along.
+                way.at(autoState.ring).takeIf { slide.value == 0f && autoState.screen === current }?.let { spot ->
+                    val left = leftPx + spot.column * (current.chapter.style.pageWidth + gutterPx)
+                    spot.copy(left = left + spot.left, x = left + spot.x, y = topPx + spot.y)
+                }
+            }
+        }
+
         if (current == null) {
             val failure = controller.error
             if (failure == null) {
@@ -772,7 +786,11 @@ private fun OpenBook(
 
         // Automatic turns: the time of a screen is its words at the reading speed.
         LaunchedEffect(settings.scrollMode) { if (!settings.scrollMode) controller.returnToPages() }
-        LaunchedEffect(current, settings.scrollMode) { if (!settings.scrollMode) autoState.ring = 0f }
+        LaunchedEffect(current, settings.scrollMode) {
+            if (settings.scrollMode) return@LaunchedEffect
+            autoState.ring = 0f
+            autoState.screen = current
+        }
         val held = autoPaused || covered || dragging || away || asking || controller.offered != null ||
             selecting || selection != null || noted != null
         LaunchedEffect(auto, held, current, autoSpeed, settings.scrollMode) {

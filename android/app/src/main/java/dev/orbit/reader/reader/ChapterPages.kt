@@ -374,6 +374,32 @@ class ChapterPages private constructor(
         return path
     }
 
+    // ---- The lamp of automatic reading ----------------------------------------
+
+    /** A line as the lamp sees it, heights counted from `top`; null for one without a word: an empty one, a picture. */
+    private fun lampLine(line: Int, top: Int): LampLine? {
+        val letters = (layout.getLineStart(line) until layout.getLineVisibleEnd(line)).count { layout.text[it].let { c -> !c.isWhitespace() && c != '\uFFFC' && c != '\u00AD' } }
+        if (letters == 0) return null
+        val right = if (wider(line) != 0f) style.pageWidth.toFloat() else layout.getLineRight(line)
+        // Under the letters that reach below the line, and never in the next one.
+        val foot = min(layout.getLineBaseline(line) + style.textSize * 0.34f, layout.getLineBottom(line) - 1f)
+        return LampLine(layout.getLineLeft(line), right, foot - top, letters)
+    }
+
+    /** The lines of a page for the lamp, in the pixels of the page. */
+    fun lampLines(page: Int): List<LampLine> {
+        if (page !in 0 until pageCount) return emptyList()
+        val lines = breaks[page] until if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount
+        return lines.mapNotNull { lampLine(it, layout.getLineTop(lines.first)) }
+    }
+
+    /** Where the lamp is when the text is read to this height of the chapter; between two paragraphs it waits at the next one. */
+    fun lampAt(y: Float): LampSpot? {
+        val under = layout.getLineForVertical(y.toInt().coerceIn(0, height))
+        lampLine(under, 0)?.let { return it.at((y - layout.getLineTop(under)) / (layout.getLineBottom(under) - layout.getLineTop(under)).coerceAtLeast(1)) }
+        return (under + 1 until min(under + 9, layout.lineCount)).firstNotNullOfOrNull { lampLine(it, 0) }?.at(0f)
+    }
+
     // ---- Selection ----------------------------------------------------------
 
     /** Index in the displayed text under a point of a page, or null outside the text. */

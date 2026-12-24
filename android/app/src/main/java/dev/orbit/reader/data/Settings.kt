@@ -171,6 +171,7 @@ class Settings(context: Context) {
     private val skyWords = Words(SKY, "")
     private val gridFlag = Flag("shelf_grid", false)
     private val bookLineFlag = Flag("book_line", true)
+    private val autoLampFlag = Flag("auto_lamp", true)
     private val turnChoice = Choice("turn_style", TurnStyle.entries, TurnStyle.Curl)
     private val leftChoice = Choice("tap_left", TapAction.entries, TapAction.Back)
     private val rightChoice = Choice("tap_right", TapAction.entries, TapAction.Forward)
@@ -283,6 +284,11 @@ class Settings(context: Context) {
     var autoEndSeconds: Int
         get() = endPauseNumber.value
         set(value) = endPauseNumber.set(value)
+
+    /** While the book reads itself a lamp goes along under the line that is read now. */
+    var autoLamp: Boolean
+        get() = autoLampFlag.value
+        set(value) = autoLampFlag.set(value)
 
     /** The screen stays upright or sideways however the device is held. */
     var screenLock: ScreenLock

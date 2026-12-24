@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
@@ -62,6 +63,8 @@ import kotlinx.coroutines.launch
 class AutoState {
     /** How full the ring is: the way to the turn of the page or to the end of the chapter. */
     var ring by mutableFloatStateOf(0f)
+    /** The screen the ring counts for: just after a turn it is still full, and belongs to the page before. */
+    var screen by mutableStateOf<Screen?>(null)
     /** Words on the screen as the speed counts them; 0 while unknown. */
     var words by mutableIntStateOf(0)
     /** Seconds until the next chapter opens, while scrolling waits at the end of one. */
@@ -117,6 +120,8 @@ fun ScrollReader(
     /** How far the chapter is scrolled, in pixels: what lies over chosen words moves with them. */
     height: MutableFloatState = remember { mutableFloatStateOf(0f) },
     modifier: Modifier = Modifier,
+    /** The colour of the lamp that goes along under the line where the eyes are; null without it. */
+    lamp: Color? = null,
 ) {
     val scope = rememberCoroutineScope()
     var chapter by remember { mutableStateOf<ChapterPages?>(null) }
@@ -366,6 +371,12 @@ fun ScrollReader(
         }
     }
     val pages = chapter
+    if (pages != null && lamp != null) AutoLamp(lamp, Modifier.padding(top = with(LocalDensity.current) { topPx.toDp() }).height(with(LocalDensity.current) { heightPx.toDp() }).clipToBounds()) {
+        // At the end of a chapter the text stands still, and the eyes go on to its last line.
+        val read = if (autoState.hold == null) line.y else line.y + (pages.height - line.y) * autoState.ring
+        val top = y
+        pages.lampAt(read.coerceAtLeast(top))?.let { it.copy(left = leftPx + it.left, x = leftPx + it.x, y = it.y - top) }
+    }
     if (pages != null) {
         // The text may move with every frame: where it ends and begins is asked only while placing.
         fun pulled() = -(pull.coerceIn(-heightPx, heightPx) * 0.25f).let { if (abs(it) < 1f) 0f else it }

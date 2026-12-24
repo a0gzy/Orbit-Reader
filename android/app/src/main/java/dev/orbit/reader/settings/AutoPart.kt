@@ -98,6 +98,12 @@ internal fun AutoControls(settings: Settings, pace: Int, two: Boolean, changed: 
                     }
                 }
             },
+            {
+                Toggle(
+                    "Лампа под строкой", settings.autoLamp && !settings.eink, Modifier.padding(top = 10.dp),
+                    hint = if (settings.eink) "На e-ink её нет" else "Идёт по странице с этой скоростью", enabled = !settings.eink,
+                ) { settings.autoLamp = it }
+            },
         ),
         listOf(
             {

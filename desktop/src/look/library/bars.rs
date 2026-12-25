@@ -1,4 +1,4 @@
-//! The two lines of tools: the bar of the window with search, new books and the sign of Dropbox; and at the foot groups, places,
+//! The two lines of tools: the bar of the window with search, new books and the sign of the clouds; and at the foot groups, places,
 //! states and the order.
 use super::{shelf::hollow, *};
 
@@ -35,7 +35,7 @@ fn only(view: &mut View, which: usize) {
 }
 
 impl Library {
-    /// Search with the number of books it found, new books, the sign of Dropbox.
+    /// Search with the number of books it found, new books, the sign of the clouds.
     pub(super) fn head(&self, c: &Night, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let kit = self.kit.clone();
         let adding = self.kit.model.read(cx).adding() > 0;
@@ -55,7 +55,7 @@ impl Library {
                 .child(say(600., 14., 18., words).text_color(c.quiet).whitespace_nowrap())
                 .child(round_button("clear", CROSS, 24., c).mr(px(-7.)).on_click(clear))
         });
-        // The sign of Dropbox stands at the same place on every screen.
+        // The sign of the clouds stands at the same place on every screen.
         vec![
             search_pill(self.search.clone(), 220., c).children(found).into_any_element(),
             pill("add", t(if adding { "ui.adding" } else { "ui.add" }), c)
@@ -66,7 +66,7 @@ impl Library {
         ]
     }
 
-    /// Groups, books only in Dropbox, states with their numbers, the order.
+    /// Groups, books that are only elsewhere, states with their numbers, the order.
     pub(super) fn tools(&self, sort: Option<Frame>, c: &Night, cx: &mut Context<Self>) -> Div {
         let (view, counts) = (self.shelf.view().clone(), self.shelf.counts);
         let groups = GROUPS.map(|(key, group)| {
@@ -83,7 +83,7 @@ impl Library {
         let in_cloud = (counts.cloud > 0 || cloud).then(|| {
             let choose = move |view: &mut View| view.place = if cloud { Where::Everywhere } else { Where::Cloud };
             let sign = self.books.books.iter().find(|book| book.state == State::Cloud).map_or(CLOUD, fetch::place_sign);
-            self.chip("cloud", self.away_words(), glyph(sign, 19.).into_any_element(), counts.cloud, cloud, c)
+            self.chip("cloud", self.away_words(cx), glyph(sign, 19.).into_any_element(), counts.cloud, cloud, c)
                 .on_click(cx.listener(move |this, _, _, cx| this.view_as(choose, cx)))
         });
         let state = |key: &'static str, sign: AnyElement, count: usize, which: usize| {
@@ -138,7 +138,7 @@ impl Library {
                     .tooltip(hint(t(if self.grid.on { "library.shelf" } else { "library.grid" }), c))
                     .on_click(cx.listener(|this, _, _, cx| this.open_grid(!this.grid.on, cx))),
             );
-        // It answers also while the list of the orders is open, or the layer of Dropbox.
+        // It answers also while the list of the orders is open, or the layer of the clouds.
         at(MARGIN - 13., room().bottom(861.)).w(px(room().w - 2. * MARGIN + 13.)).h(px(34.)).child(awake(row))
     }
 

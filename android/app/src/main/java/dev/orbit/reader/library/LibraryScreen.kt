@@ -83,7 +83,7 @@ private fun rememberFrame(width: Float, height: Float): Frame {
     return remember(width, height, edges, density.fontScale) { frameOf(width, height, edges, density.fontScale) }
 }
 
-/** `coming`: books on their way out of Dropbox. */
+/** `coming`: books on their way out of the clouds. */
 @Composable
 fun LibraryScreen(state: LibraryState, view: LibraryView, hands: Hands, passage: Passage, coming: Set<String>) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val look = LocalLook.current
@@ -170,7 +170,7 @@ fun LibraryScreen(state: LibraryState, view: LibraryView, hands: Hands, passage:
     }
 
     val why = unseenBecause(state.query, settings.shelfGroup, state.books.values.any { it.liked })
-    val name = shelfName(settings, state.onlyCloud)
+    val name = shelfName(settings, state.onlyCloud, state.shelf.counts.where)
     // The goal can be changed on other pages, too.
     val wanted = settings.dailyGoal
     val today = remember(state.today, wanted) { state.today.copy(goal = wanted) }
@@ -180,7 +180,7 @@ fun LibraryScreen(state: LibraryState, view: LibraryView, hands: Hands, passage:
     ToolsBar(frame, state.shelf, settings, ground, onlyCloud = state.onlyCloud, showCloud = { state.onlyCloud = it })
     UpperBar(
         frame, state.shelf, settings, mine, ground, state.query, { state.query = it },
-        exchange = exchangeOf(cloud.signedIn, cloud.syncing, cloud.refused, cloud.failed), status = cloud.status, busy = state.adding > 0,
+        exchange = exchangeOf(cloud.signedIn, cloud.syncing, cloud.worst?.refused == true, cloud.failed), status = cloud.status, busy = state.adding > 0,
         onlyCloud = state.onlyCloud, showCloud = { state.onlyCloud = it },
     )
     Canvas(Modifier.fillMaxSize()) {

@@ -55,6 +55,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.orbit.reader.core.DayTotal
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -156,9 +159,9 @@ internal fun Forecast(
 ) {
     val tones = rememberTones()
     if (left <= ONE_SITTING) {
-        Section("Когда дочитаете", modifier) {
-            ForecastWords("за один раз", tones)
-            Facts("осталось всего *${duration(left * 60.0)}*", style = MaterialTheme.typography.bodyLarge)
+        Section(t("app.stats.forecast"), modifier) {
+            ForecastWords(t("app.stats.forecast.once"), tones)
+            Facts(t("app.stats.forecast.once.left", "time" to duration(left * 60.0)), style = MaterialTheme.typography.bodyLarge)
         }
         return
     }
@@ -167,24 +170,23 @@ internal fun Forecast(
     // Large letters leave no room for it beside the title.
     val beside = LocalDensity.current.fontScale <= 1.3f
     Column(modifier.fillMaxWidth()) {
-        Section("Когда дочитаете", aside = {
-            if (beside) Text("осталось ${roughDuration(left)}", style = MaterialTheme.typography.bodyMedium, color = tones.quiet, maxLines = 1)
+        Section(t("app.stats.forecast"), aside = {
+            if (beside) Text(t("app.stats.forecast.left", "time" to roughDuration(left)), style = MaterialTheme.typography.bodyMedium, color = tones.quiet, maxLines = 1)
         }) { ForecastAnswer(state, today, tones) }
         Spacer(Modifier.height(8.dp))
         ForecastDays(state, days, today, tones)
         Spacer(Modifier.height(10.dp))
         ForecastSlider(state, own, goal, today, tones)
         Spacer(Modifier.height(6.dp))
-        val now = "${duration(own.roundToInt().coerceAtLeast(1) * 60.0)} в${NBSP}день"
-        Remark(
-            (if (beside) "" else "Осталось ${roughDuration(left)}. ") + when {
-                own >= 1f && ofBook -> "Сейчас вы читаете её около $now."
-                own >= 1f -> "Сейчас вы читаете около $now."
-                // Nobody knows the tempo of this reader yet.
-                else -> "Пока считаем по${NBSP}" + (if (goal > 0) "вашей цели" else "${duration(start * 60.0)} в${NBSP}день") +
-                    ". Через несколько дней возьмём ваш обычный темп."
-            }
-        )
+        val now = duration(own.roundToInt().coerceAtLeast(1) * 60.0)
+        val pace = when {
+            own >= 1f && ofBook -> t("app.stats.forecast.now.book", "time" to now)
+            own >= 1f -> t("app.stats.forecast.now", "time" to now)
+            // Nobody knows the tempo of this reader yet.
+            goal > 0 -> t("app.stats.forecast.by.goal")
+            else -> t("app.stats.forecast.by.time", "time" to duration(start * 60.0))
+        }
+        Remark(if (beside) pace else t("app.stats.forecast.left.sentence", "time" to roughDuration(left)) + " " + pace)
     }
 }
 
@@ -207,10 +209,10 @@ private fun ForecastWords(text: String, tones: BookTones, modifier: Modifier = M
 internal fun forecastDay(wait: Int, today: Int): String {
     val finish = addDays(today, wait)
     return when {
-        wait == 1 -> "завтра"
+        wait == 1 -> t("ui.tomorrow")
         wait < 300 -> dayMonth(finish, finish)
         wait < 3650 -> dayMonth(finish, 0)
-        else -> "в ${finish / 10000} году"
+        else -> t("app.stats.forecast.far", "year" to finish / 10000)
     }
 }
 
@@ -221,10 +223,16 @@ private fun ForecastAnswer(state: ForecastState, today: Int, tones: BookTones) {
     val finish = addDays(today, wait)
     // Against the present tempo in as few words as possible: a second line would push the chart from under the finger.
     val usual = if (state.moved) daysToFinish(state.left, state.start) else wait
+    val weekday = onWeekday(finish)
     ForecastWords(forecastDay(wait, today), tones)
-    Facts("если читать по${NBSP}*${duration(state.minutes * 60.0)}* в${NBSP}день", style = MaterialTheme.typography.bodyLarge)
+    Facts(t("app.stats.forecast.if", "time" to duration(state.minutes * 60.0)), style = MaterialTheme.typography.bodyLarge)
     Text(
-        onWeekday(finish) + (if (wait > 1) ", через${NBSP}${days(wait)}" else "") + if (usual != wait) " вместо${NBSP}${grouped(usual.toLong())}" else "",
+        when {
+            wait > 1 && usual != wait -> many("app.stats.forecast.in.instead", wait, "weekday" to weekday, "usual" to grouped(usual.toLong()))
+            wait > 1 -> many("app.stats.forecast.in", wait, "weekday" to weekday)
+            usual != wait -> t("app.stats.forecast.tomorrow.instead", "weekday" to weekday, "usual" to grouped(usual.toLong()))
+            else -> weekday
+        },
         style = MaterialTheme.typography.bodyMedium, color = tones.quiet,
         minLines = if (LocalDensity.current.fontScale > 1.3f) 2 else 1, maxLines = 2
     )
@@ -293,7 +301,7 @@ private class ForecastPainter(
     /** The days behind and the usual tempo fit in any case; more minutes than that push the scale. */
     private val usual = maxOf(10f, state.start * 1.6f, min(read.max(), state.start * 4f) * 1.04f)
 
-    private val now = measurer.measure("сегодня", style.copy(color = tones.text), maxLines = 1)
+    private val now = measurer.measure(t("ui.today"), style.copy(color = tones.text), maxLines = 1)
     private val nowAt = inside(x(0) + (pitch - now.size.width) / 2, now)
     /** Where the months begin; of a long time only the quarters, and of years only these, whatever has room. */
     private val months = (-field.behind..field.ahead).map { it to addDays(today, it) }
@@ -398,9 +406,9 @@ private fun ForecastSlider(state: ForecastState, own: Float, goal: Int, today: I
     val measurer = rememberTextMeasurer(20)
     val style = axisStyle().copy(color = tones.quiet)
     val words = MaterialTheme.typography.labelSmall.copy(color = tones.quiet)
-    val names = remember(stops, measurer, style) { stops.map { measurer.measure(if (it < 60) "$it" else "${short(it / 60.0)}${NBSP}ч", style, maxLines = 1) } }
-    val now = remember(measurer, words) { measurer.measure("сейчас", words.copy(color = tones.text), maxLines = 1) }
-    val aim = remember(measurer, words) { measurer.measure("цель", words, maxLines = 1) }
+    val names = remember(stops, measurer, style) { stops.map { measurer.measure(if (it < 60) "$it" else t("ui.h", "h" to decimal(it / 60.0)), style, maxLines = 1) } }
+    val now = remember(measurer, words) { measurer.measure(t("app.stats.forecast.mark.now"), words.copy(color = tones.text), maxLines = 1) }
+    val aim = remember(measurer, words) { measurer.measure(t("app.stats.forecast.mark.goal"), words, maxLines = 1) }
     val density = LocalDensity.current
     val line = names[0].size.height.toFloat()
     val scope = rememberCoroutineScope()
@@ -416,8 +424,8 @@ private fun ForecastSlider(state: ForecastState, own: Float, goal: Int, today: I
             .height(with(density) { (line * 2).toDp() } + 62.dp)
             .systemGestureExclusion()
             .semantics {
-                contentDescription = "Минут в день"
-                stateDescription = "${duration(state.minutes * 60.0)} в день, дочитаете ${forecastDay(state.wait, today)}"
+                contentDescription = t("app.stats.forecast.minutes.spoken")
+                stateDescription = t("app.stats.forecast.chosen.spoken", "time" to duration(state.minutes * 60.0), "day" to forecastDay(state.wait, today))
                 progressBarRangeInfo = ProgressBarRangeInfo(state.minutes.toFloat(), stops.first().toFloat()..stops.last().toFloat(), 0)
                 setProgress { value ->
                     // A step of the screen reader goes to the next mark, whatever its size.

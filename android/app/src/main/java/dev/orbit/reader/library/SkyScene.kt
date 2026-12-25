@@ -35,13 +35,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.look.ANSWER_MILLIS
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.LocalTints
 import dev.orbit.reader.look.TURN_MILLIS
 import dev.orbit.reader.look.Weighty
 import dev.orbit.reader.look.answering
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.pieces
 import dev.orbit.reader.stats.progress
 import dev.orbit.reader.stats.rememberTicks
@@ -137,7 +138,7 @@ fun SkyScene(frame: Frame, sky: Sky?, today: Today, hands: Hands, state: SkyStat
             val at = frame.placeOf(under).run { Rect(Offset(left, top) * density, Size(width, height) * density).translate(places.inWindow) }
             if (book != null) state.menu?.invoke(book, at)
         },
-        dropbox = hands.dropbox, add = hands.add, home = { state.spot = null },
+        clouds = hands.clouds, toClouds = hands.toClouds, add = hands.add, home = { state.spot = null },
     )
     val label = rememberLabel(frame, shown, path, state)
     val inPlace = answer.takeIf { !wide }
@@ -181,7 +182,7 @@ fun SkyScene(frame: Frame, sky: Sky?, today: Today, hands: Hands, state: SkyStat
 internal class SkyActs(
     val read: () -> Unit, val about: () -> Unit, val lift: (Book) -> Unit, /** What lies at this place of the horizon, in dp. */ val ask: (Float) -> Unit,
     /** The answer has been heard. */ val hush: () -> Unit, /** Where the answer leads. */ val answer: () -> Unit, /** The goal of the day. */ val today: () -> Unit,
-    val menu: (Under) -> Unit, val dropbox: () -> Unit,
+    val menu: (Under) -> Unit, val clouds: List<CloudKind>, val toClouds: () -> Unit,
     val add: () -> Unit, /** The lamp goes back to the place of the reader. */ val home: () -> Unit,
 )
 
@@ -203,10 +204,10 @@ private fun Hanging(touch: SkyTouch, sky: Sky?, last: OrbitPath?, letters: SkyLe
         val book = rider.book
         val open = rider.seat == 0
         val under = if (open) Under.Middle else if (rider.seat < 0) Under.Before else Under.After
-        val does = if (open) actOf(book, away, coming = book.id in state.coming) else "Показать в${NBSP}небе"
+        val does = if (open) actOf(book, away, coming = book.id in state.coming) else t("app.library.sky.show.spoken")
         SkyCover(
             rider, frame, state, { if (state.pressed == under) state.press else 0f },
-            said = if (open) "${book.name}, обложка" else saidOf(book), does = does,
+            said = if (open) t("app.library.sky.cover.spoken", "title" to book.name) else saidOf(book), does = does,
             act = { if (open) acts.read() else round.send(rider.seat, touch.scope, touch.look)?.let(acts.lift) }, menu = if (state.menu == null) null else ({ acts.menu(under) }),
         )
     }
@@ -241,7 +242,8 @@ private fun OrbitSlider(frame: Frame, path: OrbitPath, state: SkyState) {
     val at by remember(path) { derivedStateOf { state.spot?.chapter ?: path.chapter } }
     Spacer(
         Modifier.absoluteOffset((frame.x - frame.r).dp, (frame.y - frame.r).dp).size((frame.r * 2).dp).semantics {
-            contentDescription = "Путь по${NBSP}книге: ${path.title(at)}, ${path.percent(state.spot?.let(path::share) ?: path.home)}$NBSP%"
+            val percent = t("ui.percent", "n" to path.percent(state.spot?.let(path::share) ?: path.home))
+            contentDescription = t("app.library.sky.orbit.spoken", "chapter" to path.title(at), "percent" to percent)
             pieces(path.count, at) { state.spot = if (it == path.chapter) null else Spot(it) }
         }
     )

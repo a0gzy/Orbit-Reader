@@ -14,7 +14,7 @@ pub use claim::{Claim, claim, given, hear, leave};
 
 use crate::{
     model,
-    prefs::{Columns, Page, Prefs, Turn},
+    prefs::{Columns, Page, Prefs, Tongue, Turn},
     ui::win32,
 };
 use gpui::App;
@@ -30,8 +30,8 @@ use std::{
 };
 
 /// Options of the command line that are followed by a value: what comes after one of them is no file to open.
-const VALUES: [&str; 11] =
-    ["--data", "--shelf", "--screen", "--size", "--at", "--play", "--out", "--now", "--fill", "--moon-check", "--server"];
+const VALUES: [&str; 12] =
+    ["--data", "--shelf", "--screen", "--size", "--at", "--play", "--out", "--now", "--fill", "--moon-check", "--server", "--language"];
 /// Size of the letters in the old program that nobody had changed.
 const OLD_FONT: f32 = 21.;
 
@@ -63,6 +63,23 @@ pub fn wants_example() -> bool {
     static WANTS: LazyLock<bool> =
         LazyLock::new(|| std::env::args().skip_while(|arg| arg != "--shelf").nth(1).is_some_and(|shelf| shelf != "mine"));
     *WANTS
+}
+
+/// What this start settles about the language: `--language en` of a trial, and that a library which begins now follows Windows. None: what was
+/// chosen before stays, and a library that is older than the choice goes on in Russian until somebody chooses.
+pub fn tongue(prefs: &Prefs, own_shelf: &Path, data: &Path) -> Option<Tongue> {
+    let asked = std::env::args().skip_while(|arg| arg != "--language").nth(1).filter(|_| is_trial());
+    if let Some(name) = asked {
+        let known = Tongue::try_from(name);
+        return known.map_err(|error| eprintln!("--language: {error}")).ok();
+    }
+    (prefs.language.is_none() && !is_trial() && is_new(own_shelf, data)).then_some(Tongue::System)
+}
+
+/// Nobody has a book here yet, and none waits in the library of the old program.
+fn is_new(own_shelf: &Path, data: &Path) -> bool {
+    let has_books = std::fs::read_dir(own_shelf.join("books")).is_ok_and(|mut folders| folders.next().is_some());
+    !has_books && !has_old_program(data)
 }
 
 /// `Documents/Orbit Reader`: everything of the program that a person may want to find.
@@ -122,7 +139,8 @@ fn mark(file: &Path) -> Result<String, String> {
     }
     let mark = Shelf::new_mark();
     std::fs::create_dir_all(file.parent().unwrap_or(file)).map_err(|error| error.to_string())?;
-    write_atomic(file, mark.as_bytes()).map(|()| mark)
+    write_atomic(file, mark.as_bytes())?;
+    Ok(mark)
 }
 
 /// Where book files lie that come from Dropbox, and where new ones are looked for.
@@ -270,6 +288,27 @@ mod tests {
         assert_eq!(books_folder_of(&prefs, Path::new("D:/Trial")), PathBuf::from("D:/Trial/Book files"));
         prefs.books.folder = Some("D:/Books".into());
         assert_eq!((books_folder(&prefs), books_folder_of(&prefs, Path::new("D:/Trial"))), ("D:/Books".into(), "D:/Books".into()));
+    }
+
+    #[test]
+    fn only_a_library_that_begins_now_follows_windows() {
+        let folder = std::env::temp_dir().join(format!("orbit-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let data = folder.join("Library");
+        assert!(is_new(&data, &data));
+        // It was opened once, and nobody has put a book there.
+        std::fs::create_dir_all(data.join("books")).unwrap();
+        assert!(is_new(&data, &data));
+        std::fs::create_dir_all(data.join("books").join("one")).unwrap();
+        assert!(!is_new(&data, &data));
+        // The books of the old program will come over in a moment.
+        let other = folder.join("Other").join("Library");
+        std::fs::create_dir_all(folder.join("Other").join("Data")).unwrap();
+        std::fs::write(folder.join("Other").join("Data").join("state.json"), "{}").unwrap();
+        assert!(!is_new(&other, &other));
+        std::fs::remove_dir_all(folder).unwrap();
+        // A trial speaks Russian unless it is asked for something else.
+        assert_eq!(tongue(&Prefs::default(), Path::new("D:/None"), Path::new("D:/None")), None);
     }
 
     #[test]

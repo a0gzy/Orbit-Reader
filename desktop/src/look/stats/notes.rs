@@ -156,7 +156,7 @@ impl Stats {
             notes.push(self.noted(Under::Record, plural("stats.row", count as u64), lines, c, cx));
         }
         if let Some((month, seconds)) = strongest_month(&self.whole) {
-            let lines = vec![t("stats.best.month"), words::inside(&numbers::month_title(month * 100 + 1))];
+            let lines = vec![t("stats.best.month"), numbers::month_year(month * 100 + 1)];
             notes.push(self.noted(Under::Month(month), numbers::span(minutes(f64::from(seconds))), lines, c, cx));
         }
         // They stand where they will stay: the pile leaves this place to them.

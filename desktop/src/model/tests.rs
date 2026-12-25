@@ -1,7 +1,7 @@
 //! The model as an entity: what happens behind the window and comes back into it.
 use super::*;
 use crate::{
-    cloud::{Account, Cloud},
+    cloud::{Account, Cloud, Kind},
     prefs::{self, prefs},
     samples::{self, check, clear, headless, model},
 };
@@ -86,7 +86,7 @@ fn the_library_of_the_old_program_comes_over_once_with_its_settings() {
             );
             let (size, root) = cx.update(|cx| (prefs(cx).page.size, prefs(cx).cloud.root.clone()));
             check!((size, root.as_str()) == (21.5, "/Apps/Mine"), "start {start}: {size} {root}");
-            check!(cx.update(|cx| cloud.read(cx).account()) == Account::In, "start {start}: nobody is signed in");
+            check!(cx.update(|cx| cloud.read(cx).account(Kind::Dropbox)) == Account::In, "start {start}: nobody is signed in");
             check!(until(&model, cx, |_| !library.join("carried.json").exists()).await, "the settings are still waiting");
         }
         check!(fs::read(place.join("Data/state.json")).unwrap() == old, "the old library was touched");
@@ -95,12 +95,6 @@ fn the_library_of_the_old_program_comes_over_once_with_its_settings() {
     clear(&folder);
     // The empty shelf that was seen meanwhile.
     clear(&store::nowhere());
-}
-
-#[test]
-fn trouble_with_a_file_is_the_end_of_a_sentence() {
-    assert_eq!(reason("Not saved: D:/x.json: Access is denied. (os error 5)"), "access is denied");
-    assert_eq!((reason("The disk is full"), reason("")), ("the disk is full".to_owned(), String::new()));
 }
 
 #[test]
@@ -218,7 +212,8 @@ fn a_book_that_was_taken_off_comes_back_as_it_was() {
                     if lies_there {
                         let away =
                             CloudBook { file: "golden.epub".into(), id: Some(id.clone()), title: "Golden".into(), ..CloudBook::default() };
-                        model.lie(vec![away], &[Away::Dropbox], cx);
+                        let away = away.settled();
+                        model.lie(vec![away], Away::of([Kind::Dropbox]), cx);
                     }
                 })
             });

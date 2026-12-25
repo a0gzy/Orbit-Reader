@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.orbit.reader.data.told
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -77,7 +78,7 @@ class Fetches(private val scope: CoroutineScope, private val bring: suspend (Boo
                 wish?.invoke(it)
             }.onFailure {
                 missed++
-                failed = failed + (id to (it.message ?: it.toString()))
+                failed = failed + (id to told(it))
             }
         }
     }

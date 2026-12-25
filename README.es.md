@@ -28,14 +28,13 @@
 **Orbit Reader** es un lector de libros electrónicos para Android y Windows. Empieza
 un capítulo en la tableta, sigue en el PC y el libro se abrirá en el mismo párrafo.
 Tu posición, los marcadores y las estadísticas viajan a través de tu propio Dropbox,
-y con **Moon+ Reader** la posición se sincroniza en ambos sentidos.
+de Google Drive o de ambos a la vez. Con **Moon+ Reader**, la posición se sincroniza a
+través de Dropbox, en ambos sentidos.
 
 Las dos versiones comparten un mismo núcleo escrito en Rust, así que el texto se
-procesa igual en todos los dispositivos y la posición coincide hasta el párrafo.
-
-> [!NOTE]
-> Por ahora, la interfaz de ambos programas está en ruso. Los libros pueden estar en
-> cualquier idioma.
+procesa igual en todos los dispositivos y la posición coincide hasta el párrafo. La
+interfaz está disponible en siete idiomas: ruso, inglés, alemán, español, francés,
+portugués de Brasil y chino simplificado. Los libros pueden estar en cualquier idioma.
 
 <p align="center">
   <img src="docs/screenshots/android-library.png" alt="La página principal en una tableta: el libro abierto flota en su órbita y los demás están en el estante" width="100%">
@@ -53,9 +52,9 @@ procesa igual en todos los dispositivos y la posición coincide hasta el párraf
     </td>
     <td width="33%" valign="top">
       <h3>🔄 Una sola posición</h3>
-      Dropbox guarda la posición, los marcadores y las estadísticas de todos los
-      dispositivos. Orbit también lee y escribe la posición de Moon+ Reader, así que
-      puedes usar los dos.
+      Dropbox, Google Drive o ambos a la vez guardan la posición, los marcadores y las
+      estadísticas de todos los dispositivos. Orbit también lee y escribe la posición de
+      Moon+ Reader (a través de Dropbox), así que puedes usar las dos aplicaciones.
     </td>
     <td width="33%" valign="top">
       <h3>🎨 La luz de tu libro</h3>
@@ -138,7 +137,7 @@ programa con una guía breve y las licencias.
   hay una cuadrícula de portadas.
 - **Orden en el estante:** series (el número del tomo también se reconoce en el
   título), autores, etiquetas, favoritos, valoración, formato, ordenación, filtros y
-  búsqueda; «Abrir con» para EPUB y FB2. Los libros que solo están en Dropbox también
+  búsqueda; «Abrir con» para EPUB y FB2. Los libros que solo están en la nube también
   aparecen ahí, con el contorno discontinuo, y se descargan con un toque.
 - **Lectura** por páginas (una, o dos en una tableta) o con desplazamiento; las
   páginas se curvan, se deslizan, se funden o cambian al instante; toques en los
@@ -179,7 +178,9 @@ programa con una guía breve y las licencias.
   puedes empezar a leer (y volver), los días y las horas con ese libro y una previsión
   de cuándo lo terminarás, que puedes arrastrar con el dedo. Mientras tengas pocos
   días de lectura, un ejemplo muestra cómo serán las estadísticas.
-- **Exportación e importación de los ajustes** mediante un archivo o Dropbox.
+- **Idioma de la aplicación:** ruso, inglés, alemán, español, francés, portugués
+  (Brasil), chino (simplificado) o el del sistema.
+- **Exportación e importación de los ajustes** mediante un archivo o la nube.
 - **Actualizaciones:** al iniciarse, la aplicación te avisa si hay una versión nueva en
   GitHub, la descarga y abre el instalador (la comprobación se puede desactivar).
 
@@ -194,7 +195,7 @@ programa con una guía breve y las licencias.
   con el ratón y toda la ventana cambiará de colores. También hay una cuadrícula de
   portadas.
 - **Orden en el estante:** series, autores, etiquetas, favoritos, valoraciones, filtros
-  y búsqueda. Los libros que solo están en Dropbox o en tu carpeta de libros aparecen
+  y búsqueda. Los libros que solo están en la nube o en tu carpeta de libros aparecen
   ahí con el contorno discontinuo, y los traes con un clic. Suelta un archivo en la
   ventana o usa «Abrir con».
 - **Lectura** en página simple o doble, con el ratón, la rueda o el teclado, y también
@@ -216,6 +217,8 @@ programa con una guía breve y las licencias.
   rachas y récords.
 - **Luz del programa:** la de la portada del libro abierto o una fija para siempre: mar,
   bosque, crepúsculo, lila, brasas. Tema oscuro, claro o como en Windows, y fondo negro.
+- **Idioma del programa:** cualquiera de los mismos siete o el de Windows; cambia al
+  instante.
 - **Exportación e importación:** posiciones, marcadores y horas de lectura en un solo
   archivo.
 - **Actualizaciones:** el programa te avisa si hay una versión nueva en GitHub (la
@@ -223,20 +226,31 @@ programa con una guía breve y las licencias.
 
 </details>
 
+### Actualizar el archivo de un libro
+
+Elige **Actualizar archivo…** en los detalles del libro en Windows o en su menú en Android.
+Comprueba el título, el tamaño y los cambios de texto antes de confirmar. Si ya
+cambiaste el archivo en Dropbox, elige **Revisar Dropbox**. La copia de Google Drive
+no cambia. Algunos textos todavía aparecen en inglés.
+
 ## 🔄 Sincronización
 
 ```mermaid
 flowchart LR
-    A["📱 Orbit en Android"] <--> D[("☁️ Dropbox<br/>/Apps/Books")]
-    W["💻 Orbit en Windows"] <--> D
-    M["🌙 Moon+ Reader"] <--> D
+    D[("☁️ Dropbox<br/>/Apps/Books")] <--> A["📱 Orbit en Android"] <--> G[("☁️ Google Drive<br/>carpeta Orbit Reader")]
+    D <--> W["💻 Orbit en Windows"] <--> G
+    D <--> M["🌙 Moon+ Reader"]
 ```
 
+- **Basta con una nube, aunque también puedes usar las dos.** En ese caso, la posición,
+  los marcadores y las estadísticas son los mismos en ambas, pero los libros no se
+  copian solos de una a otra.
 - **La posición, los marcadores, las estadísticas, las series y las etiquetas** se
-  guardan en el archivo `orbit-progress-v1.json`, en la carpeta de tus libros
-  (`/Apps/Books` por defecto).
-- **La posición de Moon+ Reader** pasa por sus archivos `.po` en la misma carpeta, con
-  precisión de párrafo y en ambos sentidos.
+  guardan junto a los libros: en Dropbox, en el archivo `orbit-progress-v1.json` (la
+  carpeta es `/Apps/Books` por defecto); en Google Drive, en la carpeta «Orbit Reader»,
+  con un archivo de ese tipo por cada dispositivo.
+- **La posición de Moon+ Reader** pasa por sus archivos `.po` en la carpeta de libros de
+  Dropbox, con precisión de párrafo y en ambos sentidos. Por Google Drive no pasa.
 - **Las estadísticas se suman, nunca se sobrescriben:** cada dispositivo lleva la
   cuenta de sus horas de lectura, y el total es la suma de todas. Lo que lees sin
   conexión llega con la siguiente sincronización, sea cual sea el orden en que se
@@ -245,18 +259,28 @@ flowchart LR
   dispositivos no se pierden, y el que quitas desaparece en todas partes. Entre dos
   posiciones gana la última leída.
 - En Android, cada página se guarda al momento en el dispositivo; el intercambio con
-  Dropbox se hace al iniciar la aplicación o volver a ella, al abrir o cerrar un libro,
+  la nube se hace al iniciar la aplicación o volver a ella, al abrir o cerrar un libro,
   al abrir las estadísticas, al salir de la aplicación o al apagar la pantalla, y la
   aplicación te lo indica.
 
-### Conectar Dropbox
+### Conectar la nube
 
-En la aplicación: **Настройки → Войти в Dropbox** (Ajustes → Iniciar sesión en
-Dropbox). Se abre la página de Dropbox: permite el acceso, copia el código y pégalo en
-la aplicación. Las versiones de Releases ya incluyen la clave de la aplicación de
-Dropbox, así que no hace falta introducirla. Basta con iniciar sesión una sola vez: la
-aplicación renueva el acceso por su cuenta. Si aun así Dropbox vuelve a pedirlo, en los
-ajustes aparece «Войти заново» (iniciar sesión de nuevo).
+En la aplicación: **Ajustes → Nube**. Basta con iniciar sesión una sola vez: la
+aplicación renueva el acceso por su cuenta. Si aun así Dropbox o Google vuelven a
+pedirlo, en los ajustes aparece «Iniciar sesión de nuevo». Las versiones de Releases ya
+incluyen todas las claves, así que no hace falta introducirlas.
+
+- **Dropbox:** en la página que se abre, permite el acceso, copia el código y pégalo en
+  la aplicación. Los libros que pongas en `/Apps/Books` aparecerán solos en el estante.
+- **Google Drive:** en la página que se abre, elige tu cuenta y permite el acceso. En
+  Android, la aplicación muestra antes un código corto: introdúcelo en
+  google.com/device, en el mismo dispositivo o en otro. Para eso no hacen falta los
+  servicios de Google Play.
+
+> [!NOTE]
+> Google solo muestra al programa lo que el propio Orbit Reader ha subido a Drive. Un
+> libro que hayas puesto allí desde el navegador no aparecerá en el estante: añádelo al
+> programa y súbelo a Drive desde ahí.
 
 <details>
 <summary>Tu propia clave de aplicación de Dropbox</summary>
@@ -272,14 +296,15 @@ Crea una aplicación en la [Dropbox App Console](https://www.dropbox.com/develop
 | Qué | Dónde |
 |---|---|
 | Biblioteca, posiciones, marcadores, horas de lectura, ajustes | `Documents\Orbit Reader\Library` |
-| Libros de Dropbox | `Documents\Orbit Reader\Books` (la carpeta se puede cambiar) |
-| Inicio de sesión en Dropbox | Administrador de credenciales de Windows |
+| Libros de la nube | `Documents\Orbit Reader\Books` (la carpeta se puede cambiar) |
+| Inicio de sesión en Dropbox y Google | Administrador de credenciales de Windows |
 
 ## 🛠 Compilar desde el código fuente
 
 ```
 core/          el núcleo en Rust (orbit-core): EPUB/FB2/TXT, posiciones, estadísticas,
-               Dropbox, la biblioteca en disco
+               Dropbox y Google Drive, la biblioteca en el dispositivo
+text/          los textos de ambos programas, una carpeta por idioma
 desktop/       la aplicación de Windows (Rust, GPUI)
 android/rust/  la interfaz del núcleo para Kotlin (orbit-ffi, UniFFI)
 android/       la aplicación de Android (Kotlin, Jetpack Compose)
@@ -300,7 +325,9 @@ cargo build --release --locked
 El resultado es `desktop\target\release\orbit-desktop.exe`. Necesitas Rust estable
 (MSVC) y el SDK de Windows, que incluye el compilador de shaders `fxc.exe`. La clave de
 la aplicación de Dropbox se pasa a la compilación mediante la variable
-`DROPBOX_APP_KEY`; sin ella, la clave se introduce en los ajustes. En
+`DROPBOX_APP_KEY`; sin ella, la clave se introduce en los ajustes. El cliente OAuth de
+Google (de tipo «Desktop app») se toma de las variables `GOOGLE_CLIENT_ID` y
+`GOOGLE_CLIENT_SECRET`; sin ellas, el programa no ofrece Google Drive. En
 [desktop/README.md](desktop/README.md) se explica cómo está hecho el programa (en ruso).
 
 </details>
@@ -317,11 +344,15 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 `android\build.ps1` compila un APK de depuración en `dist\`,
 `-Install -Device host:port` lo instala en un dispositivo o emulador y `-Release`
-compila la versión firmada. La clave de firma y la de Dropbox se toman de
-`android\local.properties` (no está en git):
+compila la versión firmada. La clave de firma, la de Dropbox y el cliente OAuth de
+Google se toman de `android\local.properties` (no está en git). Ese cliente debe ser del
+mismo proyecto de Google Cloud que el de Windows, pero de tipo «TVs and Limited Input
+devices»; sin él, la aplicación no ofrece Google Drive:
 
 ```properties
 dropbox.appKey=...
+google.deviceClientId=...
+google.deviceClientSecret=...
 signing.storeFile=C:/path/to/release.jks
 signing.storePassword=...
 signing.keyAlias=...
@@ -332,10 +363,10 @@ signing.keyAlias=...
 > no, Android no instalará la versión nueva sobre la anterior. Guarda una copia en otro
 > lugar.
 
-Para hacer pruebas sin un Dropbox real hay un sustituto local:
-`cargo run -p orbit-core --example mock_dropbox -- <carpeta> 8787` (en una compilación
+Para hacer pruebas sin Dropbox ni Google Drive reales hay un sustituto local de ambos:
+`cargo run -p orbit-core --example mock_clouds -- <carpeta> 8787` (en una compilación
 de depuración de la aplicación de Android, su dirección se introduce en los ajustes de
-Dropbox; el código de inicio de sesión es `mock-code`).
+la nube; el código de inicio de sesión de Dropbox es `mock-code`).
 
 </details>
 
@@ -349,17 +380,18 @@ Android la toma de ahí (versionCode = mayor·10000 + menor·100 + parche).
 2. `git tag v0.7.0` y `git push origin main --tags`.
 
 El workflow `.github/workflows/release.yml` compila el APK y el programa de Windows y
-crea una release con ambos. Para firmar el APK, el repositorio necesita los secretos
-`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y
-`DROPBOX_APP_KEY`; `scripts\set-release-secrets.ps1` los configura a partir de
-`android\local.properties` (requiere `gh` con la sesión iniciada en GitHub).
+crea una release con ambos. El repositorio necesita los secretos
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`DROPBOX_APP_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_DEVICE_CLIENT_ID`
+y `GOOGLE_DEVICE_CLIENT_SECRET`. Configura los cuatro valores de Google por separado en GitHub Actions.
 
 </details>
 
 ## ⚠️ Limitaciones
 
 - No se admiten PDF, cómics, lectura en voz alta, DRM ni CSS complejo en EPUB.
-- Los marcadores y las notas de Moon+ no se importan, solo la posición.
+- Los marcadores y las notas de Moon+ no se importan, solo la posición, y solo a través
+  de Dropbox.
 - El intercambio funciona mientras la aplicación está abierta o al salir de ella; no
   hay ningún servicio en segundo plano.
 

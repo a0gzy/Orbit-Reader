@@ -47,6 +47,7 @@ import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlinx.coroutines.CancellationException
@@ -407,11 +408,18 @@ private fun BoxScope.Neighbours(
     val above by remember(pages, high, before) { derivedStateOf { before && start() - gap > 0f } }
     Box(Modifier.align(Alignment.TopCenter).padding(top = with(density) { top.toDp() }).fillMaxWidth().height(with(density) { high.toDp() }).clipToBounds()) {
         if (below) NeighbourButton(
-            (if (further) "Читать дальше" else "Следующая глава") + hold()?.let { " через ${countdown(it)}" }.orEmpty(), +1,
+            nextTold(further, hold()), +1,
             Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (end() + gap).toInt()) }, step,
         )
-        if (above) NeighbourButton(if (within) "Предыдущие страницы" else "Предыдущая глава", -1, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (start() - gap - tall).toInt()) }, step)
+        if (above) NeighbourButton(if (within) t("app.reader.pages.before.button") else t("app.reader.chapter.before"), -1, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (start() - gap - tall).toInt()) }, step)
     }
+}
+
+/** What the button under the text says; `after`: so many seconds, and the text goes on by itself. */
+private fun nextTold(further: Boolean, after: Int?): String = when {
+    after == null -> if (further) t("app.reader.pages.next.button") else t("app.reader.chapter.next")
+    further -> t("app.reader.pages.next.after.button", "time" to countdown(after))
+    else -> t("app.reader.chapter.next.after.button", "time" to countdown(after))
 }
 
 private val NEIGHBOUR = 48.dp
@@ -432,7 +440,7 @@ private const val REPORT_SECONDS = 15f
 
 /** "12 с", "1 мин 45 с". */
 internal fun countdown(seconds: Int): String =
-    if (seconds < 100) "$seconds с" else "${seconds / 60} мин ${seconds % 60} с"
+    if (seconds < 100) t("app.reader.after.seconds", "n" to seconds) else t("app.reader.after.minutes", "m" to seconds / 60, "s" to seconds % 60)
 
 /**
  * Where the eyes are while the text moves by itself. A chapter is read from its

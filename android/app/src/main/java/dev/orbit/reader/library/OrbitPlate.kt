@@ -30,7 +30,7 @@ import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sheet
 import dev.orbit.reader.look.soft
 import dev.orbit.reader.look.titleLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 
 /** How high over a finger its plate stands: a fingertip covers what is nearer. */
@@ -84,8 +84,9 @@ internal fun OrbitPlate(frame: Frame, state: SkyState, path: OrbitPath) {
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.widthIn(min = 90.dp)) {
-                Words(name.ifEmpty { "Глава$NBSP$number" }, titleLetters(17f), maxLines = 1)
-                Words("$percent$NBSP%, на${NBSP}главу ${span(path.minutes(chapter))}", sayLetters(13f, FontWeight.SemiBold), maxLines = 1) { quiet }
+                Words(name.ifEmpty { t("app.library.sky.chapter", "n" to number) }, titleLetters(17f), maxLines = 1)
+                val takes = t("app.library.sky.chapter.takes", "percent" to t("ui.percent", "n" to percent), "time" to span(path.minutes(chapter)))
+                Words(takes, sayLetters(13f, FontWeight.SemiBold), maxLines = 1) { quiet }
             }
         }
     }

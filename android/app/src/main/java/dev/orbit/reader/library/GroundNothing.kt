@@ -34,14 +34,26 @@ import dev.orbit.reader.look.SoftButton
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.t
 
 // A shelf that shows no book: because nothing fits, or because there is none yet.
 
 /** Why there is nothing to be seen, and what somebody can do about it. */
-enum class Unseen(internal val title: String, internal val words: String) {
-    Search("Ничего не нашлось", "Поиск смотрит в названия, авторов, серии и теги. Хватит и части слова"),
-    Favorites("В избранном пока пусто", "Нажмите на книгу и подержите: в меню есть сердце"),
-    Filters("Здесь таких книг нет", "Их скрывает фильтр"),
+enum class Unseen {
+    Search, Favorites, Filters;
+
+    internal val title: String
+        get() = when (this) {
+            Search -> t("app.library.nothing.search")
+            Favorites -> t("ui.no.favorites")
+            Filters -> t("app.library.nothing.filter")
+        }
+    internal val words: String
+        get() = when (this) {
+            Search -> t("app.library.nothing.search.how")
+            Favorites -> t("app.library.nothing.favorites.how")
+            Filters -> t("app.library.nothing.filter.how")
+        }
 }
 
 /**
@@ -60,7 +72,7 @@ internal fun NothingFits(why: Unseen, left: Float, top: Float, wide: Float, high
     // On a low shelf with large letters the way out is needed more than the reason.
     if (high >= 68f * LocalDensity.current.fontScale + 62f) Words(why.words, sayLetters(15f, FontWeight.Medium), align = TextAlign.Center, maxLines = 3) { quiet }
     Spacer(Modifier.height(12.dp))
-    SoftButton("Показать все", action = showAll)
+    SoftButton(t("app.library.tools.show.all"), action = showAll)
 }
 
 /** Heights of the books that will stand here, as parts of the tallest. */
@@ -81,7 +93,7 @@ internal fun PromisedBooks(frame: Frame, state: ShelfState, add: () -> Unit) {
             .graphicsLayer { alpha = state.risen(frame.x, frame) }
             .clip(RoundedCornerShape(6.dp))
             .clickable(role = Role.Button, onClick = add)
-            .semantics { contentDescription = "Добавить книгу" },
+            .semantics { contentDescription = t("ui.add") },
         contentAlignment = Alignment.BottomCenter
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -96,6 +108,6 @@ internal fun PromisedBooks(frame: Frame, state: ShelfState, add: () -> Unit) {
         }
         // On a small phone the lower end of this place lies under the edge of the screen.
         val under = (frame.floor + SIGNS + NAMES - (frame.height - frame.edges.bottom)).coerceAtLeast(0f)
-        Words("Здесь встанут ваши книги", sayLetters(15f), Modifier.padding(bottom = maxOf(14f, 4f + under).dp), maxLines = 1) { quiet }
+        Words(t("app.library.shelf.promised"), sayLetters(15f), Modifier.padding(bottom = maxOf(14f, 4f + under).dp), maxLines = 1) { quiet }
     }
 }

@@ -1,5 +1,6 @@
 package dev.orbit.reader.stats
 
+import dev.orbit.reader.say.many
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -76,14 +77,13 @@ fun speedSentence(points: List<SpeedPoint>): String {
     val third = (points.size / 3).coerceAtLeast(1)
     val change = mean(points.takeLast(third)) / mean(points.take(third)) - 1
     val number = Math.round(all)
-    val usual = "*${counted(number, "слово", "слова", "слов")}* в${NBSP}минуту"
     val low = points.minOf { it.speed }
     val high = points.maxOf { it.speed }
     return when {
-        abs(change) < 0.04 && high - low < all * 0.08 -> "Ровная, около${NBSP}*${counted(number, "слова", "слов", "слов")}* в${NBSP}минуту"
-        abs(change) < 0.04 -> "Обычно $usual, от${NBSP}*$low* до${NBSP}*$high*"
-        change > 0 -> "Обычно $usual, под${NBSP}конец на${NBSP}*${percent(change)}* быстрее, чем в${NBSP}начале"
-        else -> "Обычно $usual, под${NBSP}конец на${NBSP}*${percent(-change)}* медленнее, чем в${NBSP}начале"
+        abs(change) < 0.04 && high - low < all * 0.08 -> many("app.stats.speed.even", number)
+        abs(change) < 0.04 -> many("app.stats.speed.between", number, "low" to low, "high" to high)
+        change > 0 -> many("app.stats.speed.faster", number, "share" to percent(change))
+        else -> many("app.stats.speed.slower", number, "share" to percent(-change))
     }
 }
 

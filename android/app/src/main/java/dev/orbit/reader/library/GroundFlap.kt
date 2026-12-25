@@ -53,11 +53,10 @@ import dev.orbit.reader.look.drawSign
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.NBSP
-import dev.orbit.reader.stats.counted
-import dev.orbit.reader.stats.progress
 import dev.orbit.reader.stats.roughDuration
-import java.util.Locale
 import kotlin.math.floor
 
 // The flap of the jacket of a book that is pulled out: its name, how far it is, read it, about it. It unfolds with the cover, and it has
@@ -65,11 +64,8 @@ import kotlin.math.floor
 
 /** "49 глав, 19 ч"; of a book that nobody has opened here yet how large its file is. */
 internal fun lengthOf(book: Book, minutes: Int? = null): String = when {
-    book.file != null -> String.format(Locale.forLanguageTag("ru"), "%.1f", book.file.size.toDouble() / 1_000_000) + "${NBSP}МБ"
-    else -> listOfNotNull(
-        if (book.chapters > 0) counted(book.chapters.toLong(), "глава", "главы", "глав") else null,
-        minutes?.takeIf { it > 0 }?.let(::roughDuration),
-    ).joinToString(", ")
+    book.file != null -> sizeOf(book.file)
+    else -> listed(listOfNotNull(if (book.chapters > 0) many("ui.chapters", book.chapters) else null, minutes?.takeIf { it > 0 }?.let(::roughDuration)))
 }
 
 /** Margins of the words on a flap. */
@@ -134,7 +130,7 @@ private fun heightsOf(book: Book, length: String, inner: Float, measurer: TextMe
     fun high(words: String, letters: TextStyle, lines: Int = 9) = measurer.measure(words, letters, constraints = room, maxLines = lines).size.height / density.density
     val longest = book.name.split(' ', NBSP[0]).maxOfOrNull(serif.width) ?: 0f
     return FlapHeights(
-        button = high("Читать", sayLetters(15.5f, FontWeight.Bold), 1), state = { high("Не начата", figureLetters(it), 1) },
+        button = high(t("ui.read"), sayLetters(15.5f, FontWeight.Bold), 1), state = { high(t("app.library.book.unread"), figureLetters(it), 1) },
         length = if (length.isEmpty()) 0f else high(length, sayLetters(LESSER), 2), author = if (book.author.isEmpty()) 0f else 2f + high(book.author, sayLetters(LESSER), 1),
     ) { size ->
         // A little less than the room: letters are drawn a hair wider than they are measured.
@@ -200,8 +196,7 @@ internal fun BookFlap(frame: Frame, state: ShelfState, slot: RowSlot, art: Spine
             if (plan.author) Told(book.author, sayLetters(LESSER), if (goal.eink) own.text else own.quiet, 1, Modifier.padding(top = 2.dp))
         }
         if (plan.state > 0f) Row(verticalAlignment = Alignment.CenterVertically) {
-            val far = if (book.way == Way.Reading) "${progress(book.percent)}$NBSP%" else wayOf(book)
-            Told(far, figureLetters(plan.state), own.text, 1, Modifier.weight(1f, fill = false))
+            Told(stateOf(book), figureLetters(plan.state), own.text, 1, Modifier.weight(1f, fill = false))
             if (book.stars > 0) Stars(book.stars, own, plan.state * 0.78f)
             if (book.liked) Mark(Signs.HEART, own.soft, plan.state * 0.7f, Modifier.padding(start = 7.dp))
         }
@@ -214,14 +209,14 @@ internal fun BookFlap(frame: Frame, state: ShelfState, slot: RowSlot, art: Spine
 /** Read it, and about it: both in words where there is room for them, or the second one as a sign. */
 @Composable
 private fun FlapButtons(book: Book, own: Night, width: (String) -> Float, inner: Float, letters: Float, comes: Boolean, hands: Hands, places: FlapPlaces) {
-    val first = if (book.here) "Читать" else "Скачать"
-    val about = "О${NBSP}книге"
+    val first = if (book.here) t("ui.read") else t("ui.download")
+    val about = t("ui.about")
     // Letters of the button are bold, a little wider than those that are measured.
     val long = width(first) * 1.04f * 15.5f * letters
     val fits = long + width(about) * 14.5f * letters + 28f + 4f + 16f <= inner
     val pad = if (fits || !book.here) 14f else ((inner - long - FLAP_BUTTON - 4f) / 2).coerceIn(7f, 14f)
     Row(Modifier.fillMaxWidth().heightIn(min = FLAP_BUTTON.dp), Arrangement.Start, Alignment.CenterVertically) {
-        if (comes) Told("Скачивается…", sayLetters(15f), own.soft, 1)
+        if (comes) Told(t("app.library.book.coming"), sayLetters(15f), own.soft, 1)
         else BookButton(first, own, Modifier.onPlaced { places.buttons[0] = it }, pad = pad) { if (book.here) hands.read(book, null) else hands.fetch(book, false) }
         if (book.here) Row(
             Modifier
@@ -231,7 +226,7 @@ private fun FlapButtons(book: Book, own: Night, width: (String) -> Float, inner:
                 .clickable(role = Role.Button) { hands.about(book) }
                 .defaultMinSize(minWidth = FLAP_BUTTON.dp, minHeight = FLAP_BUTTON.dp)
                 .padding(horizontal = if (fits) 8.dp else 0.dp)
-                .semantics { contentDescription = "О книге" },
+                .semantics { contentDescription = about },
             Arrangement.Center, Alignment.CenterVertically
         ) { if (fits) Told(about, sayLetters(14.5f), own.quiet, 1) else Mark(Signs.ABOUT, own.quiet, 23f, filled = false) }
     }

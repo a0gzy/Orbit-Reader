@@ -146,8 +146,7 @@ impl Settings {
             let line = ((LINES.0 + share * (LINES.1 - LINES.0)) * 20.).round() / 20.;
             Self::set_page(cx, |page| page.line = line);
         });
-        let shown = format!("{:.2}", page.line).trim_end_matches('0').trim_end_matches('.').replace('.', ",");
-        let lines = div().flex().items_center().gap(px(12.)).child(lines).child(number(shown.into()));
+        let lines = div().flex().items_center().gap(px(12.)).child(lines).child(number(numbers::decimals(page.line, 2)));
         let paragraphs = self.choice("paragraphs", page.indent, &PARAGRAPHS, c, cx, |_, indent, cx| {
             Self::set_page(cx, |page| (page.indent, page.space) = (indent, if indent { 0. } else { SPACE }));
         });

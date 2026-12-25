@@ -3,21 +3,23 @@ package dev.orbit.reader.library
 import androidx.compose.runtime.Immutable
 import dev.orbit.reader.core.BookCard
 import dev.orbit.reader.core.BookMap
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.core.RemoteBook
 import dev.orbit.reader.core.RemotePeek
+import dev.orbit.reader.core.ShelfGroup
 import dev.orbit.reader.data.titleOf
 import dev.orbit.reader.look.BookFace
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.DONE
-import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.bookName
-import dev.orbit.reader.stats.short
 
 // What the library shows, as its screens know it: LibraryState.kt makes these from the answers of the core.
 
 /** How far a book is, as the signs under the spines and the filters tell it. */
-enum class Way { Unread, Reading, Finished, /** Only in Dropbox. */ Cloud }
+enum class Way { Unread, Reading, Finished, /** Only in a cloud. */ Cloud }
 
-/** A book on this device, or one that lies only in Dropbox. */
+/** A book on this device, or one that lies only in a cloud. */
 @Immutable
 class Book(
     val id: String,
@@ -28,9 +30,9 @@ class Book(
     /** Its number in the series: "2", "2,5" or nothing. */
     val number: String,
     val coverPath: String?, val way: Way, val percent: Float, val stars: Int, val liked: Boolean, val chapters: Int,
-    /** What the core knows about it; null for one that is only in Dropbox. */
+    /** What the core knows about it; null for one that is only in a cloud. */
     val card: BookCard?,
-    /** Its file in Dropbox, for one that is only there. */
+    /** Where it lies, for one that is only there. */
     val file: RemoteBook?,
 ) {
     /** The name without its series and number: those have places of their own. */
@@ -42,8 +44,21 @@ class Book(
     fun of(series: String, number: String): Book =
         if (series == this.series && number == this.number) this else Book(id, title, author, series, number, coverPath, way, percent, stars, liked, chapters, card, file)
 
+    /** "«Хроники побережья», книга 1"; empty when it belongs to none. */
+    val inSeries: String
+        get() = when {
+            series.isEmpty() -> ""
+            number.isEmpty() -> t("app.library.book.series", "series" to series)
+            else -> t("app.library.book.series.volume", "series" to series, "n" to number)
+        }
+
     /** "Лев Островский. «Хроники побережья», книга 1". */
-    val origin: String get() = listOf(author, if (series.isEmpty()) "" else "«$series»" + if (number.isEmpty()) "" else ", книга$NBSP$number").filter { it.isNotBlank() }.joinToString(". ")
+    val origin: String
+        get() = when {
+            author.isBlank() -> inSeries
+            series.isEmpty() -> author
+            else -> t("app.library.book.author.series", "author" to author, "series" to inSeries)
+        }
 
     override fun equals(other: Any?) = other is Book && id == other.id && title == other.title && author == other.author && series == other.series && number == other.number &&
         coverPath == other.coverPath && way == other.way && percent == other.percent && stars == other.stars && liked == other.liked && chapters == other.chapters && card == other.card && file == other.file
@@ -51,23 +66,31 @@ class Book(
 }
 
 fun bookOf(card: BookCard): Book = Book(
-    card.id, card.title, card.author, card.series.orEmpty(), card.seriesIndex?.let { short(it.toDouble()) }.orEmpty(), card.coverPath,
+    card.id, card.title, card.author, card.series.orEmpty(), card.seriesIndex?.let { decimal(it.toDouble()) }.orEmpty(), card.coverPath,
     if (card.percent >= DONE) Way.Finished else if (card.started) Way.Reading else Way.Unread, card.percent, card.rating.toInt(), card.favorite, card.chapters.toInt(), card, null,
 )
 
-/** One that lies only in Dropbox; as long as nobody has looked into the file its name has to do. */
+/** One that lies only in a cloud; as long as nobody has looked into the file its name has to do. */
 fun bookOf(file: RemoteBook, peek: RemotePeek?): Book = Book(
-    "cloud:" + file.name, peek?.title ?: titleOf(file.name), peek?.author.orEmpty(), peek?.series.orEmpty(),
-    peek?.seriesIndex?.let { short(it.toDouble()) }.orEmpty(), peek?.coverPath, Way.Cloud, 0f, 0, false, 0, null, file,
+    "cloud:" + file.key, peek?.title ?: titleOf(file.name), peek?.author.orEmpty(), peek?.series.orEmpty(),
+    peek?.seriesIndex?.let { decimal(it.toDouble()) }.orEmpty(), peek?.coverPath, Way.Cloud, 0f, 0, false, 0, null, file,
 )
 
 /** Books that stand together under one name; the name is empty when the shelf is not divided. */
 @Immutable
-data class Group(val name: String, val books: List<Book>)
+data class Group(
+    val name: String, val books: List<Book>,
+    /** They belong to none of the others: books without a series, without tags, without stars. They stand last and have no name, only the words of [groupName]. */
+    val rest: Boolean = false,
+    /** How the shelf is divided: that says what they are without. */
+    val by: ShelfGroup = ShelfGroup.ALL,
+)
 
 /** How many books there are of each kind, whatever the filters say. */
 @Immutable
-data class Counts(val unread: Int = 0, val reading: Int = 0, val finished: Int = 0, val cloud: Int = 0) {
+data class Counts(
+    val unread: Int = 0, val reading: Int = 0, val finished: Int = 0, val cloud: Int = 0, /** The clouds in which those lie that are not here. */ val where: Set<CloudKind> = setOf(CloudKind.DROPBOX),
+) {
     val here: Int get() = unread + reading + finished
 }
 
@@ -113,15 +136,21 @@ data class Hands(
     val edit: (Book) -> Unit = {},
     val like: (Book) -> Unit = {},
     val remove: (Book) -> Unit = {},
-    /** Brings its file into Dropbox; null as long as nobody is signed in. */
-    val upload: ((Book) -> Unit)? = null,
-    /** Takes it out of Dropbox onto this device, and opens it when asked to. */
+    /** The clouds where somebody is signed in. */
+    val clouds: List<CloudKind> = listOf(CloudKind.DROPBOX),
+    /** The clouds that the file of a book can still be brought into: those where somebody is signed in and where it does not lie yet. */
+    val shores: (Book) -> List<CloudKind> = { emptyList() },
+    /** Brings it into one of them. */
+    val upload: (Book, CloudKind) -> Unit = { _, _ -> },
+    val update: (Book, Boolean) -> Unit = { _, _ -> },
+    val hasUpdate: (Book) -> Boolean = { false },
+    /** Takes it out of its cloud onto this device, and opens it when asked to. */
     val fetch: (Book, Boolean) -> Unit = { _, _ -> },
     val add: () -> Unit = {},
     val stats: () -> Unit = {},
     val settings: () -> Unit = {},
-    /** All files in Dropbox, and how the exchange goes. */
-    val dropbox: () -> Unit = {},
+    /** All files in the clouds, and how the exchange goes. */
+    val toClouds: () -> Unit = {},
     val lockScreen: () -> Unit = {},
     /** Minutes a day. */
     val goal: (Int) -> Unit = {},

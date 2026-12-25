@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.BookMap
 import dev.orbit.reader.look.SoftButton
 import dev.orbit.reader.look.mix
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -191,7 +193,7 @@ internal fun ChapterMap(
     val go = { chapter: Int -> cursor.glide(scope, chapter, tones.eink) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val room = constraints.maxWidth.toFloat()
-        Section("Карта глав", aside = { if (cursor.chosen != null) MapHome(tones) { go(cursor.home) } }) {
+        Section(t("app.charts.map"), aside = { if (cursor.chosen != null) MapHome(tones) { go(cursor.home) } }) {
             MapReading(map, names, cursor, tones, room)
             Spacer(Modifier.height(10.dp))
             MapRows(map, names, cursor, tones, scope, room, bleed)
@@ -215,7 +217,7 @@ private fun MapHome(tones: BookTones, home: () -> Unit) {
         Canvas(Modifier.size(18.dp)) { drawLamp(center, 4.5f.dp.toPx(), tones.glow, tones.inks) }
         Spacer(Modifier.width(6.dp))
         Text(
-            if (LocalDensity.current.fontScale > 1.3f) "К месту" else "К месту чтения",
+            if (LocalDensity.current.fontScale > 1.3f) t("app.charts.map.home.button.short") else t("app.charts.map.home.button"),
             style = MaterialTheme.typography.labelLarge, color = tones.inks.link, maxLines = 1
         )
     }
@@ -263,17 +265,17 @@ internal fun chapterLines(map: BookMap, chapter: Int, name: String): Pair<String
     val count = map.chapters[chapter].words.toLong()
     val speed = map.wordsPerMinute
     val minutes = readingMinutes(count, speed)
-    val length = if (minutes > 0) "${duration(minutes * 60.0)}, ${words(count)}" else words(count)
+    val length = if (minutes > 0) saidTogether(listOf(duration(minutes * 60.0), words(count))) else words(count)
     val here = map.chapter.toInt()
     val finished = here == map.chapters.lastIndex && map.within >= 0.995f
     val state = when {
-        chapter < here || finished -> "прочитана"
+        chapter < here || finished -> t("app.charts.map.chapter.finished.in")
         chapter == here -> {
             val left = readingMinutes(map.wordsLeftHere(), speed)
             if (map.within <= 0f || left <= 0) "" else return (name.ifEmpty { length }) to
-                "осталось ${if (minutes < 60) "$left" else duration(left * 60.0)} из$NBSP${duration(minutes * 60.0)}"
+                t("app.charts.map.chapter.left.in", "left" to if (minutes < 60) "$left" else duration(left * 60.0), "time" to duration(minutes * 60.0))
         }
-        else -> readingMinutes(map.wordsUntil(chapter), speed).let { if (it > 0) "до неё ${roughDuration(it)}" else "" }
+        else -> readingMinutes(map.wordsUntil(chapter), speed).let { if (it > 0) t("app.charts.map.chapter.until.in", "time" to roughDuration(it)) else "" }
     }
     return if (name.isEmpty()) length to state else name to listOf(length, state).filter { it.isNotEmpty() }.joinToString(DOT)
 }
@@ -286,23 +288,24 @@ private fun MapSteps(map: BookMap, count: Int, cursor: ChapterCursor, onRead: ((
         Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 52.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        Step(-1, "Предыдущая глава", Modifier.offset(x = (-14).dp), if (chapter > 0) ({ go(chapter - 1) }) else null)
+        Step(-1, t("app.charts.map.before.spoken"), Modifier.offset(x = (-14).dp), if (chapter > 0) ({ go(chapter - 1) }) else null)
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (cursor.chosen != null && onRead != null) {
-                SoftButton(if (LocalDensity.current.fontScale > 1.3f) "Читать отсюда" else "Читать с этой главы", high = 46.dp) { onRead(chapter) }
-            } else if (hint && cursor.chosen == null) Hint("Проведите пальцем по${NBSP}главам")
+                SoftButton(if (LocalDensity.current.fontScale > 1.3f) t("app.charts.map.read.button.short") else t("app.charts.map.read.button"), high = 46.dp) { onRead(chapter) }
+            } else if (hint && cursor.chosen == null) Hint(t("app.charts.map.hint"))
             else {
-                val held = map.chapters.sumOf { it.bookmarks.toLong() }
                 Text(
-                    counted(count.toLong(), "глава", "главы", "глав") +
-                        if (held > 0) ", " + counted(held, "закладка", "закладки", "закладок") else "",
+                    saidTogether(listOf(many("ui.chapters", count), bookmarksTold(map.chapters.sumOf { it.bookmarks.toLong() }))),
                     style = MaterialTheme.typography.bodyMedium, color = LocalInks.current.quiet, textAlign = TextAlign.Center
                 )
             }
         }
-        Step(1, "Следующая глава", Modifier.offset(x = 14.dp), if (chapter < cursor.scale.count - 1) ({ go(chapter + 1) }) else null)
+        Step(1, t("app.charts.map.after.spoken"), Modifier.offset(x = 14.dp), if (chapter < cursor.scale.count - 1) ({ go(chapter + 1) }) else null)
     }
 }
+
+/** "3 закладки", and nothing where there are none. */
+private fun bookmarksTold(count: Long): String = if (count > 0) many("ui.bookmarks", count) else ""
 
 @Composable
 private fun MapRows(
@@ -333,13 +336,12 @@ private fun MapRows(
             .systemGestureExclusion { place -> Rect(0f, painter.border, place.size.width.toFloat(), place.size.height.toFloat()) }
             .semantics {
                 val chapter = cursor.chapter
-                contentDescription = "Карта глав"
+                contentDescription = t("app.charts.map")
                 val (first, second) = chapterLines(map, chapter, names[chapter].name)
-                val held = map.chapters[chapter].bookmarks.toLong()
-                stateDescription = listOf(
-                    if (names[chapter].number.isEmpty()) "" else "Глава ${names[chapter].number}", first, second,
-                    if (held > 0) counted(held, "закладка", "закладки", "закладок") else ""
-                ).filter { it.isNotEmpty() }.joinToString(", ")
+                val number = names[chapter].number
+                stateDescription = saidTogether(
+                    listOf(if (number.isEmpty()) "" else t("app.charts.map.chapter.spoken", "n" to number), first, second, bookmarksTold(map.chapters[chapter].bookmarks.toLong()))
+                )
                 if (chapters > 1) {
                     progressBarRangeInfo = ProgressBarRangeInfo(chapter.toFloat(), 0f..(chapters - 1).toFloat(), chapters - 2)
                     setProgress { value ->

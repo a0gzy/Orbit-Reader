@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.sp
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.soft
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.progress
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -45,13 +45,14 @@ internal class OrbitLabel(
     }
     private val bounds = Box(
         if (frame.centred) frame.edges.left + 8f else (frame.words.right + 6f).coerceAtMost(frame.x - frame.r),
-        frame.bar.bottom - if (frame.scene == Scene.Wide) 26f else 4f,
+        // On a wide screen the field for the search is not as high as the bar.
+        frame.bar.bottom - if (frame.scene == Scene.Wide) 16f else 4f,
         // Beside the words it would be read as one of them: "38 % до конца главы". With too little air there it goes between cover and orbit.
         if (frame.scene == Scene.Low) frame.words.left - 20f else frame.width - frame.edges.right - 8f,
         if (frame.centred) frame.words.top - 2f else frame.horizon.top - 4f,
     )
 
-    fun words(share: Float): String = "${path?.percent(share) ?: sky?.book?.let { progress(it.percent) } ?: 0}$NBSP%"
+    fun words(share: Float): String = t("ui.percent", "n" to (path?.percent(share) ?: sky?.book?.let { progress(it.percent) } ?: 0))
 
     /** Its box in dp, while the lamp is not in a hand; a book that is not begun has none. */
     val box: Box? by derivedStateOf {

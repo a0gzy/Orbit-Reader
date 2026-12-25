@@ -51,7 +51,8 @@ import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.reader.Fonts
 import dev.orbit.reader.reader.countWords
 import dev.orbit.reader.reader.pageLook
-import dev.orbit.reader.stats.plural
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -84,48 +85,51 @@ internal fun AutoControls(settings: Settings, pace: Int, two: Boolean, changed: 
     Twins(
         two,
         listOf(
-            { Figure("$speed", plural(speed.toLong(), "слово", "слова", "слов") + " в минуту") },
+            { Figure(speedTold(speed), speed) },
             {
-                Pick(listOf(true to OWN_PACE, false to "Своя скорость"), settings.autoFollowsPace) { follows ->
+                Pick(listOf(true to t("app.settings.auto.pace"), false to t("app.settings.auto.own")), settings.autoFollowsPace) { follows ->
                     if (follows != settings.autoFollowsPace) settings.chooseAutoSpeed(if (follows) null else (pace / 10f).roundToInt() * 10)
                     changed()
                 }
             },
             {
                 Opening(!settings.autoFollowsPace) {
-                    Slide("Скорость", speedTold(speed), speed.toFloat(), speeds(speed), Modifier.padding(top = 8.dp), holds = { if (!it) changed() }, head = false) {
+                    Slide(t("app.settings.auto.speed.spoken"), speedTold(speed), speed.toFloat(), speeds(speed), Modifier.padding(top = 8.dp), holds = { if (!it) changed() }, head = false) {
                         settings.chooseAutoSpeed(it.roundToInt())
                     }
                 }
             },
             {
                 Toggle(
-                    "Лампа под строкой", settings.autoLamp && !settings.eink, Modifier.padding(top = 10.dp),
-                    hint = if (settings.eink) "На e-ink её нет" else "Идёт по странице с этой скоростью", enabled = !settings.eink,
+                    t("app.settings.auto.lamp"), settings.autoLamp && !settings.eink, Modifier.padding(top = 10.dp),
+                    hint = if (settings.eink) t("app.settings.auto.lamp.hint.eink") else t("app.settings.auto.lamp.hint"), enabled = !settings.eink,
                 ) { settings.autoLamp = it }
             },
         ),
         listOf(
             {
-                if (settings.autoEndByPace) Figure(null, "в конце главы при прокрутке")
-                else Figure("$seconds", plural(seconds.toLong(), "секунда", "секунды", "секунд") + " в конце главы при прокрутке")
+                if (settings.autoEndByPace) Figure(t("app.settings.auto.end")) else Figure(many("app.settings.auto.end.seconds", seconds), seconds)
             },
-            { Pick(listOf(true to "Дочитать экран", false to "Подождать"), settings.autoEndByPace) { settings.autoEndByPace = it } },
+            { Pick(listOf(true to t("app.settings.auto.end.finish"), false to t("app.settings.auto.end.wait")), settings.autoEndByPace) { settings.autoEndByPace = it } },
             {
                 Opening(!settings.autoEndByPace) {
-                    Slide("Ждать в конце главы", "$seconds с", seconds.toFloat(), WAITS, Modifier.padding(top = 8.dp), head = false) { settings.autoEndSeconds = it.roundToInt() }
+                    Slide(
+                        t("app.settings.auto.wait.spoken"), t("app.settings.auto.wait.seconds.spoken", "n" to seconds), seconds.toFloat(), WAITS, Modifier.padding(top = 8.dp), head = false,
+                    ) { settings.autoEndSeconds = it.roundToInt() }
                 }
             },
         ),
     )
 }
 
-/** A large number with its words, or the words alone where nothing is counted. */
+/** A phrase with the number in it drawn large, or the words alone where nothing is counted. */
 @Composable
-private fun Figure(number: String?, words: String) = Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
-    if (number != null) Words(number, figureLetters(44f), maxLines = 1, softWrap = false) { title }
-    if (number == null) Words(words.replaceFirstChar { it.uppercase() }, sayLetters(15f), Modifier.padding(bottom = 7.dp))
-    else Words(words, sayLetters(15f), Modifier.padding(start = 9.dp, bottom = 7.dp)) { quiet }
+private fun Figure(phrase: String, count: Int? = null) = Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+    if (count == null) return@Row Words(phrase, sayLetters(15f), Modifier.padding(bottom = 7.dp))
+    val (before, number, after) = apart(phrase, count)
+    if (before.isNotEmpty()) Words(before, sayLetters(15f), Modifier.padding(end = 9.dp, bottom = 7.dp)) { quiet }
+    Words(number, figureLetters(44f), maxLines = 1, softWrap = false) { title }
+    if (after.isNotEmpty()) Words(after, sayLetters(15f), Modifier.padding(start = 9.dp, bottom = 7.dp)) { quiet }
 }
 
 private fun speeds(now: Int) = Steps(Settings.MIN_AUTO_SPEED.toFloat(), AUTO_SLIDER_END.coerceAtLeast(now).toFloat(), 10f, DEFAULT_AUTO_SPEED.toFloat())
@@ -167,8 +171,8 @@ private fun ReadingLamp(settings: Settings, sample: Sample?, speed: Int, lines: 
         val shape = RoundedCornerShape(20.dp)
         Spacer(
             Modifier.fillMaxWidth().height(high).clip(shape)
-                .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Показать ещё раз", role = Role.Image, onClick = restart)
-                .semantics { contentDescription = "Так быстро: ${speedTold(speed)}" }
+                .clickable(remember { MutableInteractionSource() }, null, onClickLabel = t("app.settings.auto.again.spoken"), role = Role.Image, onClick = restart)
+                .semantics { contentDescription = t("app.settings.auto.sample.spoken", "speed" to speedTold(speed)) }
                 .drawBehind {
                     val c = look.now
                     val paper = if (follows) c.page else page.paper

@@ -1,5 +1,6 @@
 //! Files that somebody deletes go to the recycle bin of Windows, where he finds them again.
 use crate::start;
+use orbit_core::trouble::{Code, Trouble};
 use std::{ffi::c_void, fs, os::windows::ffi::OsStrExt, path::Path, ptr::null};
 
 /// What Windows wants to know about it, `SHFILEOPSTRUCTW`.
@@ -28,14 +29,14 @@ unsafe extern "system" {
 
 /// Into the recycle bin; Windows itself asks when the disk of the file has none. In a folder for trials the file is simply deleted: the
 /// recycle bin belongs to a person. Only off the main thread.
-pub fn throw_away(file: &Path) -> Result<(), String> {
+pub fn throw_away(file: &Path) -> Result<(), Trouble> {
     if start::is_trial() {
-        return fs::remove_file(file).map_err(|error| error.to_string());
+        return fs::remove_file(file).map_err(|error| Trouble::new(Code::DeleteFile).because(error));
     }
     recycle(file)
 }
 
-fn recycle(file: &Path) -> Result<(), String> {
+fn recycle(file: &Path) -> Result<(), Trouble> {
     const DELETE: u32 = 3;
     const SILENT: u16 = 0x4;
     const NOT_ASKED: u16 = 0x10;
@@ -65,7 +66,11 @@ fn recycle(file: &Path) -> Result<(), String> {
         }
         answer
     };
-    if answer == 0 && operation.aborted == 0 && !file.exists() { Ok(()) } else { Err(format!("Windows: {answer:#x}")) }
+    if answer == 0 && operation.aborted == 0 && !file.exists() {
+        return Ok(());
+    }
+    // It has numbers of its own, for which there are no words.
+    Err(Trouble::new(Code::DeleteFile).because(format!("{answer:#x} (Windows)")))
 }
 
 #[cfg(test)]

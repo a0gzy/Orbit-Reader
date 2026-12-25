@@ -1,0 +1,5 @@
+{
+  "fell.title": "Orbit Reader",
+  "fell.words": "The program has stumbled and is closing. Your books, places and reading hours are safe on the disk, so just start it again.\n\nWhat happened is written in this file:\n{file}\n\nIf it happens again, send the file here:\n{page}",
+  "fell.graphics": "The graphics card is not responding, so the window cannot open. The program needs DirectX 11.\n\nTry updating the graphics driver or restarting the computer.\n\nWhat happened is written in this file:\n{file}"
+}

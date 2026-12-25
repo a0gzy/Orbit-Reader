@@ -2,7 +2,10 @@
 //! heights as they stand in the sketch. The files of `fonts/` are carried inside the program and used from memory;
 //! where one is missing, a font of Windows stands in, scaled to the same height of capitals and moved to the same
 //! baseline, so no number of a screen has to change when the real file comes.
-use super::{px, text::carried_fonts};
+use super::{
+    px,
+    text::{Language, carried_fonts, language},
+};
 use crate::book::letters::may_part;
 use gpui::*;
 use resvg::usvg::{self, fontdb};
@@ -308,6 +311,15 @@ fn font_folder() -> PathBuf {
     PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into())).join("Fonts")
 }
 
+/// Where the letters come from that no carried face has while the program speaks Chinese. Windows would find some by itself, but by the region that
+/// is set there: beside a Russian one they may have the shapes of Japan.
+fn fallbacks() -> Option<FontFallbacks> {
+    thread_local! {
+        static CHINESE: FontFallbacks = FontFallbacks::from_fonts(vec!["Microsoft YaHei UI".to_owned(), "Microsoft YaHei".to_owned()]);
+    }
+    (language() == Language::Zh).then(|| CHINESE.with(Clone::clone))
+}
+
 /// The weight of words that stand out in a text of this family. A family of Windows is asked for its bold cut, and draws one itself when it
 /// has none.
 pub fn bold_of(family: &str) -> f32 {
@@ -326,6 +338,12 @@ thread_local! {
     static AIRS: RefCell<HashMap<(Face, u16, char), f32>> = RefCell::default();
 }
 
+/// Another language may take the letters of another font.
+pub fn forget_widths() {
+    ADVANCES.with_borrow_mut(HashMap::clear);
+    AIRS.with_borrow_mut(HashMap::clear);
+}
+
 impl Face {
     fn index(self) -> usize {
         ALL.iter().position(|face| *face == self).unwrap_or(0)
@@ -340,7 +358,8 @@ impl Face {
     /// The font to ask of gpui. Faces with one weight take that one, whatever is asked.
     pub fn font(self, weight: f32) -> Font {
         let own = self.own();
-        Font { weight: FontWeight(own.weight.map_or(weight, f32::from)), features: lining(), ..font(own.family) }
+        let weight = FontWeight(own.weight.map_or(weight, f32::from));
+        Font { weight, features: lining(), fallbacks: fallbacks(), ..font(own.family) }
     }
 
     pub fn family(self) -> SharedString {
@@ -441,18 +460,42 @@ impl Fitted {
     }
 }
 
-/// Words of a title; a preposition or another short word goes with the next one, no line shall end with it.
-fn together(text: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
+/// A piece of a title that stays in one line.
+#[derive(Clone, Debug, PartialEq)]
+struct Word {
+    text: String,
+    /// A space stands before it, unless it begins a line. Chinese and Japanese have none.
+    apart: bool,
+}
+
+/// Words of a title; a preposition or another short word goes with the next one, no line shall end with it. A script without spaces is cut
+/// behind every sign where a line may end.
+fn together(text: &str) -> Vec<Word> {
+    let mut words: Vec<Word> = Vec::new();
     let mut short = false;
     for word in text.split_whitespace() {
-        match words.last_mut() {
-            Some(last) if short => *last = format!("{last} {word}"),
-            _ => words.push(word.to_owned()),
+        let mut from = 0;
+        let ends = word.char_indices().zip(word.chars().skip(1)).filter(|((_, before), after)| {
+            (is_written_close(*before) || is_written_close(*after)) && may_part(*before, *after)
+        });
+        let ends: Vec<usize> = ends.map(|((at, before), _)| at + before.len_utf8()).chain([word.len()]).collect();
+        let pieces = ends.len();
+        for end in ends {
+            let piece = &word[std::mem::replace(&mut from, end)..end];
+            match words.last_mut() {
+                Some(last) if short => last.text = format!("{} {piece}", last.text),
+                _ => words.push(Word { text: piece.to_owned(), apart: pieces == 1 || piece.len() == end }),
+            }
+            short = false;
         }
-        short = word.chars().count() <= 2;
+        short = pieces == 1 && word.chars().count() <= 2 && !word.chars().any(is_written_close);
     }
     words
+}
+
+/// Letters of the scripts that put no spaces between words: Chinese and Japanese, with their signs.
+fn is_written_close(c: char) -> bool {
+    matches!(c, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{2fa1f}')
 }
 
 /// More characters of a title are never looked at: some files have half of their description in it.
@@ -462,21 +505,29 @@ const LONGEST: usize = 400;
 fn fitted(text: &str, width: f32, steps: &[(f32, f32, usize)], wide: &dyn Fn(&str) -> f32) -> Fitted {
     let short: String = text.chars().take(LONGEST).collect();
     let (space, mut words) = (wide(" "), together(&short));
-    let mut widths: Vec<f32> = words.iter().map(|word| wide(word)).collect();
+    let measured = |words: &[Word]| words.iter().map(|word| (wide(&word.text), if word.apart { space } else { 0. })).collect::<Vec<_>>();
+    let mut widths = measured(&words);
     let step = steps.iter().find(|&&(size, _, most)| {
-        let (ends, whole) = lines_of(&widths, space, width / size);
+        let (ends, whole) = lines_of(&widths, width / size);
         whole && ends.len() <= most
     });
     let &(size, line, most) = step.or(steps.last()).unwrap_or(&(16., 20., 1));
     let room = width / size;
     if step.is_none() {
-        let cut = |(word, &own): (&String, &f32)| if own <= room { vec![word.clone()] } else { pieces(word, room, wide) };
+        let cut = |(word, &(own, _)): (&Word, &(f32, f32))| {
+            let pieces = if own <= room { vec![word.text.clone()] } else { pieces(&word.text, room, wide) };
+            pieces.into_iter().map(|text| Word { text, apart: word.apart }).collect::<Vec<_>>()
+        };
         words = words.iter().zip(&widths).flat_map(cut).collect();
-        widths = words.iter().map(|word| wide(word)).collect();
+        widths = measured(&words);
     }
     let mut from = 0;
-    let ends = lines_of(&widths, space, room).0;
-    let mut lines: Vec<SharedString> = ends.into_iter().map(|to| words[std::mem::replace(&mut from, to)..to].join(" ").into()).collect();
+    let line_of = |words: &[Word]| {
+        let join = |line: String, word: &Word| if line.is_empty() || !word.apart { line + &word.text } else { line + " " + &word.text };
+        words.iter().fold(String::new(), join)
+    };
+    let ends = lines_of(&widths, room).0;
+    let mut lines: Vec<SharedString> = ends.into_iter().map(|to| line_of(&words[std::mem::replace(&mut from, to)..to]).into()).collect();
     if lines.len() > most.max(1) || short.len() < text.len() {
         lines.truncate(most.max(1));
         if let Some(last) = lines.last_mut() {
@@ -534,10 +585,10 @@ fn pieces(word: &str, room: f32, wide: &dyn Fn(&str) -> f32) -> Vec<String> {
     out
 }
 
-/// Where lines end that are filled with words of these widths, and whether every word has room in a line.
-fn lines_of(words: &[f32], space: f32, width: f32) -> (Vec<usize>, bool) {
+/// Where lines end that are filled with words, each with its width and that of the space before it, and whether every word has room in a line.
+fn lines_of(words: &[(f32, f32)], width: f32) -> (Vec<usize>, bool) {
     let (mut ends, mut used) = (Vec::new(), 0.);
-    for (i, &word) in words.iter().enumerate() {
+    for (i, &(word, space)) in words.iter().enumerate() {
         if used > 0. && used + space + word > width {
             ends.push(i);
             used = word;
@@ -546,7 +597,7 @@ fn lines_of(words: &[f32], space: f32, width: f32) -> (Vec<usize>, bool) {
         }
     }
     ends.push(words.len());
-    (ends, words.iter().all(|&word| word <= width))
+    (ends, words.iter().all(|&(word, _)| word <= width))
 }
 
 /// Words in one face, by the numbers of the sketch: `size` and `line` in design units.
@@ -559,12 +610,15 @@ pub trait Typeface: Styled + ParentElement + Sized {
     fn typeface(self, face: Face, weight: f32, size: f32, line: f32) -> Self {
         let own = face.own();
         let raise = own.raise * size;
-        let this = self
+        let mut this = self
             .font_family(own.family.clone())
             .font_weight(FontWeight(own.weight.map_or(weight, f32::from)))
             .font_features(lining())
             .text_size(px(size * own.scale))
             .line_height(px(line));
+        if let Some(fallbacks) = fallbacks() {
+            this.text_style().font_fallbacks = Some(fallbacks);
+        }
         if raise.abs() < 0.05 { this } else { this.relative().top(px(-raise)) }
     }
 }
@@ -598,10 +652,13 @@ mod tests {
 
     #[test]
     fn words_into_lines() {
-        assert_eq!(lines_of(&[3., 3., 3.], 1., 7.), (vec![2, 3], true));
-        assert_eq!(lines_of(&[3., 3., 3.], 1., 11.), (vec![3], true));
-        assert_eq!(lines_of(&[3., 8., 3.], 1., 7.), (vec![1, 2, 3], false));
-        assert_eq!(lines_of(&[], 1., 7.), (vec![0], true));
+        let of = |words: &[f32], width: f32| lines_of(&words.iter().map(|&word| (word, 1.)).collect::<Vec<_>>(), width);
+        assert_eq!(of(&[3., 3., 3.], 7.), (vec![2, 3], true));
+        assert_eq!(of(&[3., 3., 3.], 11.), (vec![3], true));
+        assert_eq!(of(&[3., 8., 3.], 7.), (vec![1, 2, 3], false));
+        assert_eq!(of(&[], 7.), (vec![0], true));
+        // Without spaces.
+        assert_eq!(lines_of(&[(3., 0.); 3], 9.), (vec![3], true));
     }
 
     #[test]
@@ -649,9 +706,28 @@ mod tests {
 
     #[test]
     fn short_words_do_not_end_a_line() {
-        assert_eq!(together("The key to a door is lost"), ["The", "key", "to a door", "is lost"]);
-        assert_eq!(together(" on "), ["on"]);
+        let of = |text: &str| together(text).into_iter().map(|word| word.text).collect::<Vec<_>>();
+        assert_eq!(of("The key to a door is lost"), ["The", "key", "to a door", "is lost"]);
+        assert_eq!(of(" on "), ["on"]);
         assert!(together("").is_empty());
+    }
+
+    /// A Chinese title has one line in the largest type when it has room there, and two when it has not; no line begins with a stop.
+    #[test]
+    fn a_title_without_spaces_is_broken_between_its_signs() {
+        let wide = |text: &str| text.chars().count() as f32;
+        let fit = |text: &str, steps: &[(f32, f32, usize)]| {
+            let found = fitted(text, 100., steps, &wide);
+            (found.size, found.lines.iter().map(|line| line.to_string()).collect::<Vec<_>>())
+        };
+        let steps = [(20., 22., 1), (10., 12., 3)];
+        let (short, long) = ("\u{5317}\u{65b9}\u{706f}\u{5854}", "\u{5317}\u{65b9}\u{706f}\u{5854}\u{548c}\u{5927}\u{6d77}\u{7684}\u{6545}\u{4e8b}\u{3002}\u{4e00}");
+        assert_eq!(fit(short, &steps), (20., vec![short.to_owned()]));
+        let (size, lines) = fit(long, &steps);
+        assert_eq!((size, lines.concat(), lines.len()), (10., long.to_owned(), 2));
+        assert!(!lines[1].starts_with('\u{3002}'), "{lines:?}");
+        // Latin words among them keep their spaces.
+        assert_eq!(fit("Orbit Reader \u{4e66}\u{67b6}", &[(5., 6., 1)]).1, ["Orbit Reader \u{4e66}\u{67b6}"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 package dev.orbit.reader.library
 
 import androidx.compose.runtime.Immutable
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.duration
 import dev.orbit.reader.stats.hourRange
 import kotlin.math.abs
@@ -61,7 +61,7 @@ private fun hoursOf(piece: Piece): String {
 }
 
 /** "19–20 ч, 20 мин" */
-internal fun whenRead(piece: Piece): String = "${hoursOf(piece)}, ${duration(piece.seconds)}"
+internal fun whenRead(piece: Piece): String = t("ui.list", "a" to hoursOf(piece), "b" to duration(piece.seconds))
 
 /** "19:50" */
 internal fun clockText(hour: Float): String = (hour * 60).roundToInt().coerceIn(0, 1440).let { "${it / 60}:${(it % 60).toString().padStart(2, '0')}" }
@@ -70,9 +70,9 @@ internal fun clockText(hour: Float): String = (hour * 60).roundToInt().coerceIn(
 internal fun goalText(today: Today): String {
     val left = today.goal - today.minutes
     return when {
-        today.goal <= 0 -> "Цель на день не поставлена"
-        left <= 0 -> "Цель на сегодня достигнута"
-        else -> "До цели ещё ${span(left)}"
+        today.goal <= 0 -> t("app.library.goal.none")
+        left <= 0 -> t("app.library.goal.reached")
+        else -> t("app.library.goal.left", "time" to span(left))
     }
 }
 
@@ -82,17 +82,19 @@ internal class Answer(val mark: Mark, val about: String, val name: String, val b
 
 /** Null when the piece that was asked about is not there any more. `open`: the book that hangs in the sky already. */
 internal fun answerOf(today: Today, mark: Mark, hour: Float, open: String?, find: (String) -> Book?): Answer? {
-    if (mark == NOW) return Answer(mark, "Сейчас$NBSP${clockText(hour)}", goalText(today), null)
+    if (mark == NOW) return Answer(mark, t("app.library.today.now", "time" to clockText(hour)), goalText(today), null)
     val piece = today.pieceOf(mark) ?: return null
     val book = find(piece.book)
-    return Answer(mark, whenRead(piece), book?.name ?: "Книги больше нет на${NBSP}полке", book?.takeIf { it.id != open })
+    return Answer(mark, whenRead(piece), book?.name ?: t("app.library.today.gone"), book?.takeIf { it.id != open })
 }
 
 /** The whole horizon for those who hear the page: when what was read, and for how long. */
 internal fun dayInWords(today: Today, hour: Float, nameOf: (String) -> String?): String {
-    fun what(piece: Piece) = nameOf(piece.book)?.let { "«$it»" } ?: "книга не${NBSP}на${NBSP}полке"
-    val read = today.pieces.sortedBy { it.from }.joinToString("; ") { "${hoursOf(it)}, ${what(it)}, ${duration(it.seconds)}" }
-    return "Сегодня: ${read.ifEmpty { "ещё не читали" }}. Сейчас ${clockText(hour)}"
+    val pieces = today.pieces.sortedBy { it.from }.map { piece ->
+        val (hours, time) = hoursOf(piece) to duration(piece.seconds)
+        nameOf(piece.book)?.let { t("app.library.today.piece.spoken", "hours" to hours, "title" to it, "time" to time) } ?: t("app.library.today.piece.gone.spoken", "hours" to hours, "time" to time)
+    }
+    return if (pieces.isEmpty()) t("app.library.today.none.spoken", "time" to clockText(hour)) else t("app.library.today.spoken", "pieces" to joined(pieces), "time" to clockText(hour))
 }
 
 /** What stands over the horizon about today: the minutes always, the word "Сегодня" when `named`, the goal when `aimed`. `size` is that of all letters, as a part of the usual one. */

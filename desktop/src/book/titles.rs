@@ -2,7 +2,7 @@
 //! say it only there: a shelf that repeats it under every cover is hard to read. "Chapter 12. The stairs" holds a number and a
 //! name, which every screen shows apart.
 use super::letters::{NOTHING, dressed, fold, fold_char};
-use crate::ui::t;
+use crate::ui::{t, text};
 use gpui::SharedString;
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -27,7 +27,7 @@ impl Heading {
     /// Of a chapter without words. The cover of a book is often one, and some program has given it an English name.
     pub fn of_a_picture(self) -> Self {
         let cover = ["cover", "title page", "titlepage"].iter().any(|name| self.name.eq_ignore_ascii_case(name));
-        if cover { Self { name: t("titles.cover"), ..self } } else { self }
+        if cover { Self { name: t("reader.cover"), ..self } } else { self }
     }
 }
 
@@ -50,7 +50,8 @@ pub struct Parts {
     pub name: String,
 }
 
-/// Words for the parts of a series and for numbers, folded; those with a point are abbreviations.
+/// Words for the parts of a series and for numbers, folded; those with a point are abbreviations. They belong to the books and not to the
+/// language of the program.
 struct Words {
     volume: Vec<String>,
     book: Vec<String>,
@@ -60,15 +61,14 @@ struct Words {
 }
 
 static WORDS: LazyLock<Words> = LazyLock::new(|| {
-    let list = |key| t(key).split(' ').map(fold).collect();
-    let all = t("titles.ordinals");
-    let ordinals = all.split(", ").enumerate();
+    let list = |key| text::list(key).iter().map(|word| fold(word)).collect();
+    let ordinals = text::lists("books.ordinals").iter().zip(1_u8..);
     Words {
-        volume: list("titles.volume"),
-        book: list("titles.book"),
-        chapter: list("titles.chapter"),
-        cycle: list("titles.cycle"),
-        ordinals: ordinals.flat_map(|(i, forms)| forms.split(' ').map(move |form| (fold(form), (i + 1) as f32))).collect(),
+        volume: list("books.volume"),
+        book: list("books.book"),
+        chapter: list("books.chapter"),
+        cycle: list("books.cycle"),
+        ordinals: ordinals.flat_map(|(forms, n)| forms.iter().map(move |form| (fold(form), f32::from(n)))).collect(),
     }
 });
 

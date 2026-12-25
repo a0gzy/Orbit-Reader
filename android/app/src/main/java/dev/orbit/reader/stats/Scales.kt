@@ -1,5 +1,7 @@
 package dev.orbit.reader.stats
 
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.t
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
@@ -27,8 +29,8 @@ fun timeAxis(maximum: Double): Axis {
         ticks.map {
             when {
                 it == 0 -> "0"
-                hours -> "${short(it / 60.0)}${NBSP}ч"
-                else -> "$it${NBSP}мин"
+                hours -> t("ui.h", "h" to decimal(it / 60.0))
+                else -> t("ui.m", "m" to it)
             }
         }
     )
@@ -45,8 +47,8 @@ fun wordsAxis(maximum: Double): Axis {
     return Axis(ticks, ticks.map { value ->
         when {
             value == 0.0 -> "0"
-            top >= 1_000_000 -> "${short(value / 1_000_000)}${NBSP}млн"
-            top >= 10_000 -> "${short(value / 1000)}${NBSP}тыс."
+            top >= million -> t("ui.million.short", "n" to decimal(value / million))
+            top >= 10_000 -> t("ui.thousand.short", "n" to decimal(value / thousand))
             else -> grouped(value.toLong())
         }
     })

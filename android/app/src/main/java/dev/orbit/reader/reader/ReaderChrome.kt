@@ -77,6 +77,7 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sheet
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.settings.brightnessText
 import kotlin.math.PI
 import kotlin.math.abs
@@ -227,8 +228,8 @@ fun BrightnessBadge(value: Float, modifier: Modifier = Modifier) {
             }
         )
         Spacer(Modifier.height(6.dp))
-        Words(brightnessText(value).substringBefore(" ("), figureLetters(24f), maxLines = 1, softWrap = false) { title }
-        Words(if (value < 0f) "темнее экрана" else "яркость", sayLetters(13f, FontWeight.Medium), maxLines = 1, softWrap = false) { quiet }
+        Words(brightnessText(value), figureLetters(24f), maxLines = 1, softWrap = false) { title }
+        Words(if (value < 0f) t("app.reader.brightness.darker.under.number") else t("app.reader.brightness.under.number"), sayLetters(13f, FontWeight.Medium), maxLines = 1, softWrap = false) { quiet }
     }
 }
 
@@ -258,7 +259,7 @@ internal fun BackPill(words: String, why: String?, modifier: Modifier = Modifier
             }
         }
         Box(
-            Modifier.size(44.dp, 40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = forget).semantics { contentDescription = "Остаться здесь" },
+            Modifier.size(44.dp, 40.dp).clip(CircleShape).clickable(role = Role.Button, onClick = forget).semantics { contentDescription = t("app.reader.back.stay.spoken") },
             contentAlignment = Alignment.Center
         ) { Sign(Signs.CROSS, size = 18.dp) }
     }
@@ -281,7 +282,7 @@ internal fun WordBar(modifier: Modifier = Modifier, mark: () -> Unit, copy: () -
     val shape = RoundedCornerShape(20.dp)
     val measurer = rememberTextMeasurer(4)
     val density = LocalDensity.current
-    val names = listOf("В закладки", "Копировать", "Найти", "Поделиться")
+    val names = listOf(t("app.reader.selection.mark.short"), t("app.reader.selection.copy.short"), t("app.reader.selection.find.short"), t("app.reader.selection.share.short"))
     val row = remember(maxWidth, density, measurer) {
         wordRow(names.map { with(density) { measurer.measure(it, sayLetters(12f), softWrap = false).size.width.toDp().value } }, maxWidth.value)
     }
@@ -291,7 +292,7 @@ internal fun WordBar(modifier: Modifier = Modifier, mark: () -> Unit, copy: () -
         WordTool(Signs.SEARCH, names[2], row, action = find)
         WordTool(Signs.SEND, names[3], row, action = share)
         if (row.cross) Box(
-            Modifier.size(42.dp, TOUCH).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = close).semantics { contentDescription = "Снять выделение" },
+            Modifier.size(42.dp, TOUCH).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button, onClick = close).semantics { contentDescription = t("app.reader.selection.close.spoken") },
             contentAlignment = Alignment.Center
         ) { Sign(Signs.CROSS, size = 19.dp) }
     }
@@ -319,7 +320,7 @@ internal fun NoteCard(note: Footnote, modifier: Modifier = Modifier, open: () ->
         Column(Modifier.heightIn(max = high * 0.42f).softEnds(scroll).verticalScroll(scroll).padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp)) {
             for ((at, line) in note.words.split('\n').withIndex()) Words(line, titleLetters(17f).copy(lineBreak = LineBreak.Simple), Modifier.padding(top = if (at == 0) 0.dp else 7.dp))
         }
-        PlainButton("Открыть в книге", Modifier.padding(start = 6.dp, bottom = 4.dp), action = open)
+        PlainButton(t("app.reader.note.open.button"), Modifier.padding(start = 6.dp, bottom = 4.dp), action = open)
     }
 }
 

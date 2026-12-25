@@ -10,6 +10,7 @@ import dev.orbit.reader.core.ShelfGroup
 import dev.orbit.reader.core.ShelfSort
 import dev.orbit.reader.look.LightChoice
 import dev.orbit.reader.look.Theme
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 
 enum class ThemeMode { System, Light, Dark }
@@ -59,6 +60,14 @@ class Settings(context: Context) {
     var lampPalette: Int
         get() = lampNumber.value
         set(value) = lampNumber.set(value)
+
+    private val languageWords = Words("language", "")
+    /** The language of the app by its code; empty: that of the system. */
+    var language: String
+        get() = languageWords.value
+        set(value) = languageWords.set(value)
+    /** False until somebody has chosen one, or the first start has settled it. */
+    val languageKnown: Boolean get() = prefs.contains("language")
 
     /** The book that hangs in the sky of the library when it is not the one that was read last; empty: that one. */
     var skyBook: String
@@ -480,15 +489,15 @@ class Settings(context: Context) {
     /** What an exported file holds, before it is applied. */
     class Exported(val device: String, val saved: Long, val count: Int, internal val values: org.json.JSONObject)
 
-    /** Reads an exported file; throws IllegalArgumentException when it is not one. */
+    /** Reads an exported file; throws IllegalArgumentException when it is not one, with the words for the reader. */
     fun readExport(text: String): Exported {
         val root = try {
             org.json.JSONObject(text)
         } catch (_: org.json.JSONException) {
-            throw IllegalArgumentException("Это не файл настроек Orbit")
+            throw IllegalArgumentException(t("app.reader.import.foreign"))
         }
-        if (root.optString("format") != EXPORT_FORMAT) throw IllegalArgumentException("Это не файл настроек Orbit")
-        val values = root.optJSONObject("values") ?: throw IllegalArgumentException("В файле нет настроек")
+        if (root.optString("format") != EXPORT_FORMAT) throw IllegalArgumentException(t("app.reader.import.foreign"))
+        val values = root.optJSONObject("values") ?: throw IllegalArgumentException(t("app.reader.import.empty"))
         return Exported(root.optString("device"), root.optLong("saved"), values.length(), values)
     }
 
@@ -537,7 +546,7 @@ class Settings(context: Context) {
         private const val LAMP = "lamp_palette"
         private const val SKY = "sky_book"
         /** Settings of this very device: neither exported nor imported. The last one is a leaving of 0.5.0, books take their colours from the covers now. */
-        private val OWN = setOf(ROTATION, STATS_TOUCHED, SHELF_TOUCHED, LAMP, SKY, "book_hues")
+        private val OWN = setOf(ROTATION, STATS_TOUCHED, SHELF_TOUCHED, LAMP, SKY, "language", "book_hues")
         private const val FONT = "font_size"
         private const val THEME = "theme"
         private const val SPREAD = "spread"
@@ -556,18 +565,28 @@ enum class TurnStyle { Curl, Slide, Fade, None }
 /** Whether the screen turns with the device or stays as it is. */
 enum class ScreenLock { Free, Portrait, Landscape }
 
-enum class TapAction(val label: String) {
-    Back("Назад"),
-    Forward("Вперёд"),
-    Menu("Меню"),
-    Off("Ничего"),
+enum class TapAction {
+    Back, Forward, Menu, Off;
+
+    val label: String
+        get() = when (this) {
+            Back -> t("app.reader.tap.back")
+            Forward -> t("app.reader.tap.forward")
+            Menu -> t("app.reader.tap.menu")
+            Off -> t("app.reader.tap.off")
+        }
 }
 
 /** Surface of the page drawn under the text. */
-enum class Texture(val label: String) {
-    None("Гладкая"),
-    Paper("Бумага"),
-    Linen("Ткань"),
+enum class Texture {
+    None, Paper, Linen;
+
+    val label: String
+        get() = when (this) {
+            None -> t("app.reader.own.surface.none.short")
+            Paper -> t("app.reader.own.surface.paper.short")
+            Linen -> t("app.reader.own.surface.linen.short")
+        }
 }
 
 /**
@@ -575,46 +594,69 @@ enum class Texture(val label: String) {
  * app; `Custom` takes the colours chosen by the reader. Stored by name.
  */
 enum class ReaderTheme(
-    val label: String,
     val paper: Long,
     val ink: Long,
     val muted: Long,
     val dark: Boolean,
     val texture: Texture = Texture.None,
 ) {
-    App("Как в приложении", 0, 0, 0, false),
-    Day("День", 0xFFE5E2DD, 0xFF262626, 0xFF6E6A64, false, Texture.Paper),
-    Night("Ночь", 0xFF2A2A2A, 0xFFCCCCCC, 0xFF8C8C8C, true, Texture.Linen),
-    White("Белая", 0xFFFFFFFF, 0xFF1A1A1A, 0xFF6B6B6B, false),
-    Beige("Бежевая", 0xFFD9C7A3, 0xFF3A2E1C, 0xFF6F5E43, false, Texture.Paper),
-    Light("Светлая", 0xFFDBD7D1, 0xFF222222, 0xFF625F5A, false),
-    Black("Чёрная (AMOLED)", 0xFF000000, 0xFFB8B8B8, 0xFF707070, true),
-    Slate("Сланец", 0xFF3A434A, 0xFFD2D8DC, 0xFF97A1A8, true),
-    Graphite("Графит", 0xFF3A3A3A, 0xFFD4D4D4, 0xFF9A9A9A, true),
-    Paper("Бумага", 0xFFF8F7F2, 0xFF29312C, 0xFF646D65, false),
-    Sepia("Сепия", 0xFFF4E8D0, 0xFF4A3B28, 0xFF8A7458, false, Texture.Paper),
-    Green("Мятная", 0xFFDCEBDD, 0xFF1F3324, 0xFF5B7360, false),
-    Gray("Серая", 0xFFD9D9D6, 0xFF222222, 0xFF5F5F5C, false),
-    Forest("Хвойная ночь", 0xFF1B1F1C, 0xFFD8D6CE, 0xFF8E978F, true),
-    Blue("Ночная синяя", 0xFF141B26, 0xFFC9D3E0, 0xFF7C8899, true),
-    Brown("Ночная тёплая", 0xFF22190F, 0xFFD9C4A3, 0xFF8F7B60, true),
-    Custom("Своя", 0, 0, 0, false),
+    App(0, 0, 0, false),
+    Day(0xFFE5E2DD, 0xFF262626, 0xFF6E6A64, false, Texture.Paper),
+    Night(0xFF2A2A2A, 0xFFCCCCCC, 0xFF8C8C8C, true, Texture.Linen),
+    White(0xFFFFFFFF, 0xFF1A1A1A, 0xFF6B6B6B, false),
+    Beige(0xFFD9C7A3, 0xFF3A2E1C, 0xFF6F5E43, false, Texture.Paper),
+    Light(0xFFDBD7D1, 0xFF222222, 0xFF625F5A, false),
+    Black(0xFF000000, 0xFFB8B8B8, 0xFF707070, true),
+    Slate(0xFF3A434A, 0xFFD2D8DC, 0xFF97A1A8, true),
+    Graphite(0xFF3A3A3A, 0xFFD4D4D4, 0xFF9A9A9A, true),
+    Paper(0xFFF8F7F2, 0xFF29312C, 0xFF646D65, false),
+    Sepia(0xFFF4E8D0, 0xFF4A3B28, 0xFF8A7458, false, Texture.Paper),
+    Green(0xFFDCEBDD, 0xFF1F3324, 0xFF5B7360, false),
+    Gray(0xFFD9D9D6, 0xFF222222, 0xFF5F5F5C, false),
+    Forest(0xFF1B1F1C, 0xFFD8D6CE, 0xFF8E978F, true),
+    Blue(0xFF141B26, 0xFFC9D3E0, 0xFF7C8899, true),
+    Brown(0xFF22190F, 0xFFD9C4A3, 0xFF8F7B60, true),
+    Custom(0, 0, 0, false);
+
+    /** One short word: it stands under a small picture of the page. For the others [dev.orbit.reader.settings.paperTold] has a word of its own, their label is never seen. */
+    val label: String
+        get() = when (this) {
+            Day -> t("app.reader.paper.day.short")
+            Night -> t("app.reader.paper.night.short")
+            White -> t("app.reader.paper.white.short")
+            Beige -> t("app.reader.paper.beige.short")
+            Light -> t("app.reader.paper.pale.short")
+            Slate -> t("app.reader.paper.slate.short")
+            Graphite -> t("app.reader.paper.graphite.short")
+            Paper -> t("app.reader.paper.paper.short")
+            Sepia -> t("app.reader.paper.sepia.short")
+            Green -> t("app.reader.paper.mint.short")
+            Gray -> t("app.reader.paper.gray.short")
+            Custom -> t("app.reader.paper.own.short")
+            App, Black, Forest, Blue, Brown -> name
+        }
 }
 
 /** A button of the reading menu; the reader picks which and in what order. */
-enum class ToolButton(val label: String) {
-    DayNight("День/Ночь"),
-    Chapters("Главы"),
-    Bookmarks("Закладки"),
-    Search("Поиск"),
-    Pictures("Картинки"),
-    Auto("Авточтение"),
-    Look("Текст"),
-    Themes("Темы"),
-    Control("Управление"),
-    Filter("Тёплый свет"),
-    Eink("E-ink"),
-    Scroll("Прокрутка"),
-    Rotation("Поворот"),
-    Sync("Синхронизация"),
+enum class ToolButton {
+    DayNight, Chapters, Bookmarks, Search, Pictures, Auto, Look, Themes, Control, Filter, Eink, Scroll, Rotation, Sync;
+
+    /** Its name in a list; most of them stand under its sign in the bar, too. */
+    val label: String
+        get() = when (this) {
+            DayNight -> t("app.reader.tool.daynight")
+            Chapters -> t("app.reader.tool.chapters.short")
+            Bookmarks -> t("app.reader.tool.marks.short")
+            Search -> t("app.reader.tool.search.short")
+            Pictures -> t("app.reader.tool.pictures.short")
+            Auto -> t("app.reader.tool.auto")
+            Look -> t("app.reader.tool.text.short")
+            Themes -> t("app.reader.tool.themes.short")
+            Control -> t("app.reader.tool.control.short")
+            Filter -> t("app.reader.tool.warm")
+            Eink -> t("app.reader.tool.eink.short")
+            Scroll -> t("app.reader.tool.scroll.short")
+            Rotation -> t("app.reader.tool.rotation.short")
+            Sync -> t("app.reader.tool.exchange")
+        }
 }

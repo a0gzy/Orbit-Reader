@@ -44,6 +44,7 @@ import dev.orbit.reader.core.BookEdit
 import dev.orbit.reader.core.BookInfo
 import dev.orbit.reader.core.BookReport
 import dev.orbit.reader.core.OrbitLibrary
+import dev.orbit.reader.data.told
 import dev.orbit.reader.library.asEdit
 import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
@@ -54,6 +55,9 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.grouped
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -98,7 +102,7 @@ internal class BookNote(
                 val done = turn.withLock { withContext(Dispatchers.IO) { runCatching { library.editBook(id, edit) } } }
                 done.onSuccess { changed() }.onFailure {
                     info = was
-                    failed("Не удалось сохранить: ${it.message ?: it}")
+                    failed(t("app.charts.book.not.saved", "why" to told(it)))
                 }
             }
         }
@@ -106,7 +110,7 @@ internal class BookNote(
 }
 
 /** The words of the button that leads into a book, the same as in the library. */
-internal fun readingWords(percent: Float): String = if (percent >= DONE) "Читать снова" else if (percent > 0f) "Читать дальше" else "Начать читать"
+internal fun readingWords(percent: Float): String = if (percent >= DONE) t("ui.again") else if (percent > 0f) t("ui.go.on") else t("ui.begin")
 
 /** The last page is never left, so a finished book stands a little before its end, as on the shelf. */
 internal val BookReport.finished: Boolean get() = percent >= DONE
@@ -161,7 +165,7 @@ private fun NoteRow(note: BookNote, modifier: Modifier) {
 /** Stars to be pressed: the one that is pressed and all before it light up. Each has the room of a finger, or its fifth of what there is. */
 @Composable
 internal fun Stars(rating: Int, modifier: Modifier = Modifier, size: Dp = 27.dp, set: (Int) -> Unit) {
-    Row(modifier.semantics { stateDescription = if (rating == 0) "Без оценки" else "Оценка $rating из 5" }) {
+    Row(modifier.semantics { stateDescription = if (rating == 0) t("app.charts.stars.none.spoken") else t("app.charts.stars.spoken", "n" to rating) }) {
         for (star in 1..5) {
             val on = star <= rating
             Box(
@@ -169,8 +173,8 @@ internal fun Stars(rating: Int, modifier: Modifier = Modifier, size: Dp = 27.dp,
                     .weight(1f, fill = false)
                     .size(TOUCH)
                     .clip(CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = if (star == rating) "Снять оценку" else "Поставить $star") { set(star) }
-                    .semantics { contentDescription = "Звезда $star" },
+                    .clickable(role = Role.Button, onClickLabel = if (star == rating) t("app.charts.stars.off.spoken") else t("app.charts.stars.set.spoken", "n" to star)) { set(star) }
+                    .semantics { contentDescription = t("app.charts.stars.one.spoken", "n" to star) },
                 contentAlignment = Alignment.Center
             ) { Sign(Signs.STAR, size = size, line = 1.7f, filled = on) { if (on) soft else if (eink) text else quiet.copy(alpha = 0.6f) } }
         }
@@ -184,8 +188,8 @@ internal fun Heart(on: Boolean, press: () -> Unit) {
         Modifier
             .size(48.dp)
             .clip(CircleShape)
-            .clickable(role = Role.Checkbox, onClickLabel = if (on) "Убрать из избранного" else "Добавить в избранное", onClick = press)
-            .semantics { contentDescription = "Избранное"; stateDescription = if (on) "в избранном" else "не в избранном" },
+            .clickable(role = Role.Checkbox, onClickLabel = if (on) t("ui.favorite.off") else t("app.charts.favorite.add.spoken"), onClick = press)
+            .semantics { contentDescription = t("ui.group.favorites"); stateDescription = if (on) t("app.charts.favorite.is.spoken") else t("app.charts.favorite.not.spoken") },
         contentAlignment = Alignment.Center
     ) { Sign(Signs.HEART, size = 27.dp, line = 1.7f, filled = on) { if (on) lamp else if (eink) text else quiet.copy(alpha = 0.75f) } }
 }
@@ -203,13 +207,16 @@ internal fun bookFacts(book: BookReport, chapters: Int, whole: Int, left: Int): 
     val read = book.seconds >= 60
     val days = book.activeDays.toInt()
     // Reading from before the days were counted has no days: "in 8 days" would be too few.
-    if (read) add(BookFact(duration(book.seconds), if (days > 0 && book.undatedSeconds < 60) "за${NBSP}${days(days)}" else "прочитано"))
-    if (!book.finished && left > 0 && (read || book.percent > 0f)) add(BookFact(roughDuration(left), "осталось"))
-    if (chapters > 1 && (!read || book.finished)) add(BookFact("$chapters", plural(chapters.toLong(), "глава", "главы", "глав")))
-    if (whole > 0 && !read && book.percent <= 0f) add(BookFact(roughDuration(whole), "на${NBSP}всю книгу"))
+    if (read) add(BookFact(duration(book.seconds), if (days > 0 && book.undatedSeconds < 60) many("app.charts.over.days", days) else t("ui.done")))
+    if (!book.finished && left > 0 && (read || book.percent > 0f)) add(BookFact(roughDuration(left), t("ui.left")))
+    if (chapters > 1 && (!read || book.finished)) add(countedFact(many("ui.chapters", chapters), chapters))
+    if (whole > 0 && !read && book.percent <= 0f) add(BookFact(roughDuration(whole), t("app.charts.book.time.whole")))
     val speed = toldSpeed(book.seconds, book.wordsPerMinute)
-    if (speed > 0) add(BookFact(counted(speed.toLong(), "слово", "слова", "слов"), "в${NBSP}минуту"))
+    if (speed > 0) add(BookFact(many("ui.words", speed), t("app.charts.book.words.minute")))
 }.take(3)
+
+/** "34 главы" taken apart: the number is the strong one, and its word tells what it counts. */
+private fun countedFact(said: String, count: Int): BookFact = BookFact("$count", said.replaceFirst(grouped(count.toLong()), "").trim())
 
 /** The numbers of a book in a row under its button, or in a column beside its orbit. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -239,14 +246,14 @@ internal fun BookAbout(card: BookCard, edit: (() -> Unit)?) {
     if (text.isEmpty() && card.tags.isEmpty()) return
     var whole by rememberSaveable(card.id) { mutableStateOf(false) }
     var long by remember(card.id, text) { mutableStateOf(false) }
-    Section("О${NBSP}чём книга") {
+    Section(t("app.charts.book.about")) {
         if (text.isNotEmpty()) {
             val letters = sayLetters(16f, FontWeight.Medium, 24f)
             Text(
                 text, Modifier.widthIn(max = 680.dp), style = letters, color = LocalInks.current.text, maxLines = if (whole) Int.MAX_VALUE else SHORT,
                 overflow = TextOverflow.Ellipsis, onTextLayout = { if (!whole) long = it.hasVisualOverflow }
             )
-            if (long && !whole) SignWords(Signs.DOWN, "Читать целиком", Modifier.offset(x = (-8).dp)) { whole = true }
+            if (long && !whole) SignWords(Signs.DOWN, t("app.charts.book.about.whole.button"), Modifier.offset(x = (-8).dp)) { whole = true }
         }
         if (card.tags.isNotEmpty()) FlowRow(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
             for (tag in card.tags) Tag(tag, edit)
@@ -262,7 +269,7 @@ private fun Tag(words: String, press: (() -> Unit)?) {
         Modifier
             .ground(shape) { if (eink) room else well.copy(alpha = 0.7f) }
             .clip(shape)
-            .then(if (press == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Изменить", onClick = press))
+            .then(if (press == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = t("app.charts.book.tag.edit.spoken"), onClick = press))
             .padding(horizontal = 13.dp, vertical = 6.dp),
     ) { Words(words, sayLetters(14f), maxLines = 1) { if (eink) text else soft } }
 }

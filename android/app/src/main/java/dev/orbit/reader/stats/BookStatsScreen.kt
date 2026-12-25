@@ -50,6 +50,7 @@ import dev.orbit.reader.look.RoundButton
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.rememberHalo
 import dev.orbit.reader.look.sky
+import dev.orbit.reader.say.t
 
 /** The page of one book on its own, as it opens from the shelf and from the reader. */
 @Composable
@@ -150,7 +151,7 @@ internal fun BookStats(
     var editing by remember { mutableStateOf(false) }
     InTheLightOf(id.takeIf { it in tints.known }, settings.look) {
         BookFrame(exchange, view.scroll, loaded, note, if (note.card == null) null else ({ editing = true }), close) { answer, look ->
-            if (answer.page == null) Remark("Об${NBSP}этой книге пока ничего не${NBSP}известно")
+            if (answer.page == null) Remark(t("app.charts.book.unknown"))
             else BookContent(library, settings, answer.page, answer.devices, look, sample, byWords, showWords, open, openAt, openDay, view) { editing = true }
         }
         if (editing) BookInfoDialog(library, id, { editing = false }) {
@@ -179,8 +180,8 @@ private fun BookFrame(
         LettersFor(room) {
             Column(Modifier.fillMaxSize().clearOfBars(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(Modifier.widthIn(max = PAGE_WIDTH).padding(horizontal = side)) {
-                    TopLine("О${NBSP}книге", close) {
-                        if (edit != null) RoundButton(Signs.PEN, "Изменить сведения о${NBSP}книге", signSize = 24.dp, action = edit)
+                    TopLine(t("app.charts.book"), close) {
+                        if (edit != null) RoundButton(Signs.PEN, t("app.charts.book.edit.spoken"), signSize = 24.dp, action = edit)
                     }
                 }
                 if (answer == null) return@Column

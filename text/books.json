@@ -1,0 +1,21 @@
+{
+  "books.volume": ["том", "тома", "томе", "т.", "vol", "vol.", "volume", "band", "bd", "bd.", "volumen", "tome", "tomo"],
+  "books.book": ["книга", "книги", "книге", "кн", "кн.", "book", "часть", "части", "ч.", "part", "выпуск", "вып.", "buch", "teil", "livre", "partie", "libro", "livro", "parte"],
+  "books.chapter": ["глава", "гл.", "chapter", "ch.", "kapitel", "kap.", "chapitre", "chap.", "capítulo", "capitulo", "cap."],
+  "books.cycle": ["цикл", "серия", "series"],
+  "books.ordinals": [["первый", "первая", "первое", "first", "one"], ["второй", "вторая", "второе", "second", "two"], ["третий", "третья", "третье", "third", "three"], ["четвёртый", "четвёртая", "четвёртое", "fourth", "four"], ["пятый", "пятая", "пятое", "fifth", "five"], ["шестой", "шестая", "шестое", "sixth", "six"], ["седьмой", "седьмая", "седьмое", "seventh", "seven"], ["восьмой", "восьмая", "восьмое", "eighth", "eight"], ["девятый", "девятая", "девятое", "ninth", "nine"], ["десятый", "десятая", "десятое", "tenth", "ten"], ["одиннадцатый", "одиннадцатая", "одиннадцатое", "eleventh", "eleven"], ["двенадцатый", "двенадцатая", "двенадцатое", "twelfth", "twelve"]],
+  "books.words.numbered": ["глава", "часть", "книга", "том", "раздел", "chapter", "part", "book", "volume", "kapitel", "teil", "band", "buch", "chapitre", "partie", "tome", "livre", "capítulo", "capitulo", "parte", "tomo", "libro", "livro"],
+  "books.words.last": ["последняя", "последний", "последнее", "last"],
+  "books.words.alone": ["пролог", "эпилог", "интерлюдия", "послесловие", "предисловие", "вступление", "prologue", "epilogue", "interlude", "foreword", "afterword", "prolog", "epilog", "vorwort", "nachwort", "épilogue", "préface", "postface", "prólogo", "epílogo", "prefacio", "prefácio", "epílogo", "posfácio"],
+  "books.words.lean": ["без", "для", "при", "про", "над", "под", "или", "как", "что", "the", "and"],
+  "books.words.follow": ["же", "ж", "бы", "б", "ли", "ль"],
+  "books.words.abbreviations": ["г.", "гл.", "стр.", "рис.", "им.", "ул.", "св.", "mr.", "Mr.", "Mrs.", "Dr."],
+  "books.words.second_abbreviations": ["е.", "д.", "п.", "к.", "н."],
+  "books.words.end_a_sentence": ["г.", "д."],
+  "books.words.notes": ["примечани", "сноск", "комментари", "notes", "footnotes", "endnotes", "anmerkungen", "fußnoten", "endnoten", "notas"],
+  "books.words.behind": ["примечани", "сноск", "комментари", "источник", "иллюстраци", "библиографи", "глоссари", "указател", "оглавлени", "содержани", "notes", "footnotes", "endnotes", "illustrations", "sources", "bibliography", "glossary", "index", "contents", "credits", "anmerkungen", "fußnoten", "endnoten", "quellenverzeichnis", "literaturverzeichnis", "inhaltsverzeichnis", "glossar", "glosario", "bibliographi", "bibliograf", "notas", "índice", "sumário", "sommaire", "matières"],
+  "books.words.units": ["км", "см", "мм", "дм", "км/ч", "м/с", "km", "cm", "mm", "ft"],
+  "books.keys.latin": "qwertyuiop[]asdfghjkl;'zxcvbnm,.",
+  "books.keys.russian": "йцукенгшщзхъфывапролджэячсмитьбю",
+  "books.languages": ["Русский", "English", "Deutsch", "Español", "Français", "Português", "中文"]
+}

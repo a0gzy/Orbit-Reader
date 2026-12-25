@@ -31,7 +31,7 @@ impl Folder {
         fs::write(self.old().join(name), serde_json::to_vec_pretty(value).unwrap()).unwrap();
     }
 
-    fn take(&self) -> Result<Carried, String> {
+    fn take(&self) -> Result<Carried, Trouble> {
         take_over(&self.old(), &self.new_library(), &mut |_, _| {})
     }
 
@@ -351,7 +351,8 @@ fn an_old_library_without_books_comes_once() {
     assert!(waits(&old, &new) && carried(&new).is_some());
     assert_eq!(folder.take().unwrap().books, 0);
     forget(&new);
-    assert!(!waits(&old, &new) && carried(&new).is_none() && folder.take().is_err());
+    assert!(!waits(&old, &new) && carried(&new).is_none());
+    assert_eq!(folder.take().unwrap_err().code, Code::OldAlready);
     // The file could not be deleted: it is worth nothing any more.
     fs::write(new.join(CARRIED), "{}").unwrap();
     assert!(carried(&new).is_none());
@@ -374,7 +375,7 @@ fn a_file_that_is_held_is_waited_for_and_never_left_out() {
     let hold = |name: &str| fs::OpenOptions::new().read(true).share_mode(0).open(folder.old().join(name)).unwrap();
     for name in [STATE, READING] {
         let held = hold(name);
-        assert!(folder.take().is_err_and(|error| error.contains("занят")), "{name}");
+        assert_eq!(folder.take().unwrap_err().code, Code::OldHeld, "{name}");
         drop(held);
         assert!(folder.untouched() && waits(&folder.old(), &folder.new_library()), "{name}");
     }
@@ -393,13 +394,13 @@ fn a_file_that_is_held_is_waited_for_and_never_left_out() {
 fn a_damaged_library_is_left_alone_with_a_word_about_it() {
     let folder = Folder::new();
     assert!(!waits(&folder.old(), &folder.new_library()));
-    assert!(folder.take().unwrap_err().contains("не читается"));
+    assert_eq!(folder.take().unwrap_err().code, Code::OldUnreadable);
     let (_, mut state) = library(&folder);
     let whole = serde_json::to_vec(&state).unwrap();
     // Cut off in the middle of a book, at the end, and a book without its text.
     for damaged in [&whole[..whole.len() / 3], &whole[..whole.len() - 1]] {
         fs::write(folder.old().join(STATE), damaged).unwrap();
-        assert!(folder.take().unwrap_err().contains("осталась как была"));
+        assert_eq!(folder.take().unwrap_err().code, Code::OldUnreadable);
         assert!(folder.untouched());
     }
     state["books"][2].as_object_mut().unwrap().remove("chapters");

@@ -1,0 +1,5 @@
+{
+  "fell.title": "Orbit Reader",
+  "fell.words": "O programa tropeçou e vai fechar. Seus livros, posições e horas de leitura estão no disco, basta abri-lo de novo.\n\nO que aconteceu está escrito neste arquivo:\n{file}\n\nSe acontecer de novo, envie o arquivo para cá:\n{page}",
+  "fell.graphics": "A placa de vídeo não responde, por isso a janela não abre. O programa precisa do DirectX 11.\n\nTente atualizar o driver da placa de vídeo ou reiniciar o computador.\n\nO que aconteceu está escrito neste arquivo:\n{file}"
+}

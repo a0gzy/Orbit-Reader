@@ -1,62 +1,56 @@
+//! Dropbox: signing in, its files, and what it is as a `Partner`. All devices write the places into one file there, so a write says which
+//! revision it replaces. The `.po` files of Moon+ Reader are here too, beside the trait: no other cloud has them.
 use crate::{
+    books, cloud,
     http,
     moon::{BookVersion, Offered, Position},
-    progress, Snapshot,
+    partner::{self, epoch, Contents, Heard, Kind, Partner, Reply, Told},
+    progress,
+    session::{json as json_of, Renewing, Service, Session, BUSY_PAUSE},
+    trouble::{Code, Trouble},
+    Snapshot,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::RngCore;
 use reqwest::{
-    blocking::{Client, RequestBuilder, Response},
+    blocking::{RequestBuilder, Response},
     StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    fmt::Display,
     io::Read,
-    sync::Mutex,
-    time::{Duration, SystemTime},
+    sync::Arc,
+    time::Duration,
 };
 
 const API: &str = "https://api.dropboxapi.com";
 const CONTENT: &str = "https://content.dropboxapi.com";
 const SCOPES: &str = "files.metadata.read files.content.read files.content.write";
 const SNAPSHOT_FILE: &str = "orbit-progress-v1.json";
+const EDITIONS: &str = "orbit-editions-v1.json";
 const SNAPSHOT_LIMIT: u64 = 8_000_000;
 const APP_FILE_LIMIT: u64 = 1_000_000;
 pub const BOOK_LIMIT: u64 = crate::books::MAX_BYTES;
-/// How long an access token works when Dropbox does not say (four hours).
-const TOKEN_LIFETIME: u64 = 14_400;
-/// An access token is renewed this long before it expires.
-const TOKEN_MARGIN: Duration = Duration::from_secs(300);
-/// Dropbox cannot be reached: nothing is wrong here, another time it will do.
-pub const OFFLINE: &str = "Нет связи с Dropbox";
-/// It can be reached, but gave no answer.
-pub const LATE: &str = "Dropbox не ответил вовремя";
-/// A download was stopped by whoever listened to its progress.
-pub const STOPPED: &str = "Загрузка остановлена";
-/// A download came to no end, however often it was taken up again.
-pub const BROKEN_OFF: &str = "Загрузка из Dropbox оборвалась";
-/// The book was deleted or moved in Dropbox since the list was read.
-pub const VANISHED: &str = "Книга исчезла из Dropbox";
-/// Nobody has said which app of Dropbox this is.
-pub const NO_KEY: &str = "Введите App Key Dropbox";
-/// So begin messages that go on with more: trouble at Dropbox itself, a folder that is not there,
-/// a progress file that another device has just written, another file under the name of a book.
-pub const BUSY: &str = "Dropbox временно недоступен";
-pub const NO_FOLDER: &str = "В Dropbox нет папки";
-pub const RIVAL: &str = "Не удалось сохранить прогресс Dropbox";
-pub const OTHER_FILE: &str = "В Dropbox уже есть другой файл";
 /// The slowest upload still waited for, in bytes a second: half a megabit.
 const SLOWEST_UPLOAD: u64 = 60_000;
-/// A download that broke off is taken up again so many times in a row without getting further,
-const RESUMES: u32 = 6;
-/// after this pause, and twice as long each time: a quarter of a minute in all.
-const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 2 } else { 250 });
-/// The refresh token itself is refused: nothing but a new sign-in helps.
-pub const SIGNED_OUT: &str =
-    "Dropbox больше не принимает вход этого устройства. Войдите в Dropbox заново в настройках.";
+
+pub fn trouble(code: Code) -> Trouble {
+    Kind::Dropbox.trouble(code)
+}
+
+/// An answer that is not what it should be.
+fn strange(why: impl Display) -> Trouble {
+    trouble(Code::Strange).because(why)
+}
+
+/// An answer that began and came to no end.
+fn broken_off(why: impl Display) -> Trouble {
+    trouble(Code::BrokenOff).because(why)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,10 +84,10 @@ impl Default for Config {
     }
 }
 
-fn checked_key(key: &str) -> Result<&str, String> {
+fn checked_key(key: &str) -> Result<&str, Trouble> {
     let key = key.trim();
     if key.is_empty() {
-        return Err(NO_KEY.into());
+        return Err(trouble(Code::NoKey));
     }
     Ok(key)
 }
@@ -106,7 +100,7 @@ pub struct Login {
     pub verifier: String,
 }
 
-pub fn begin_login(key: &str) -> Result<Login, String> {
+pub fn begin_login(key: &str) -> Result<Login, Trouble> {
     begin_login_with(&Config {
         app_key: key.into(),
         ..Config::default()
@@ -114,7 +108,7 @@ pub fn begin_login(key: &str) -> Result<Login, String> {
 }
 
 /// `begin_login` for a configuration, which may name a local test server.
-pub fn begin_login_with(config: &Config) -> Result<Login, String> {
+pub fn begin_login_with(config: &Config) -> Result<Login, Trouble> {
     let mut login = begin_login_at(&config.app_key)?;
     if let Some(base) = test_base(config)? {
         login.url = login.url.replacen("https://www.dropbox.com", &base, 1);
@@ -122,7 +116,7 @@ pub fn begin_login_with(config: &Config) -> Result<Login, String> {
     Ok(login)
 }
 
-fn begin_login_at(key: &str) -> Result<Login, String> {
+fn begin_login_at(key: &str) -> Result<Login, Trouble> {
     let key = checked_key(key)?;
     let mut random = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut random);
@@ -145,7 +139,7 @@ fn begin_login_at(key: &str) -> Result<Login, String> {
 
 /// Exchanges the code for a refresh token. The caller keeps the token in the
 /// secure storage of its platform; the core never stores it.
-pub fn finish_login(key: &str, verifier: &str, code: &str) -> Result<String, String> {
+pub fn finish_login(key: &str, verifier: &str, code: &str) -> Result<String, Trouble> {
     finish_login_with(
         &Config {
             app_key: key.into(),
@@ -157,110 +151,72 @@ pub fn finish_login(key: &str, verifier: &str, code: &str) -> Result<String, Str
 }
 
 /// `finish_login` for a configuration, which may name a local test server.
-pub fn finish_login_with(config: &Config, verifier: &str, code: &str) -> Result<String, String> {
-    let key = &config.app_key;
-    let reply = token_request(
-        &http::client()?,
-        test_base(config)?.as_deref(),
-        &[
-            ("client_id", checked_key(key)?),
-            ("grant_type", "authorization_code"),
-            ("code_verifier", verifier),
-            ("code", code.trim()),
-        ],
-    )?;
+pub fn finish_login_with(config: &Config, verifier: &str, code: &str) -> Result<String, Trouble> {
+    let form = [("grant_type", "authorization_code"), ("code_verifier", verifier), ("code", code.trim())];
+    let reply = service(config)?.ask(&http::client()?, &form)?;
+    // Trouble at Dropbox itself is an error before this: it has not looked at the code then, and that one is still good.
+    let reply = reply.map_err(|no| trouble(Code::CodeRefused).with("status", no.status).because(no.detail))?;
     reply["refresh_token"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| "Dropbox не вернул refresh token".into())
+        .ok_or_else(|| strange("no refresh token"))
+}
+
+/// Who gives out the tokens, for this configuration.
+fn service(config: &Config) -> Result<Service, Trouble> {
+    let address = format!("{}/oauth2/token", test_base(config)?.as_deref().unwrap_or(API));
+    Ok(Service { cloud: Kind::Dropbox, address, client_id: checked_key(&config.app_key)?.to_owned(), client_secret: None })
 }
 
 /// The local test server of a configuration; anything but a loopback address
 /// is refused, so a stored setting can never send tokens elsewhere.
-pub fn test_base(config: &Config) -> Result<Option<String>, String> {
+pub fn test_base(config: &Config) -> Result<Option<String>, Trouble> {
     let Some(server) = config.test_server.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let url = reqwest::Url::parse(server).map_err(|e| e.to_string())?;
+    let url = reqwest::Url::parse(server).map_err(strange)?;
     if url.scheme() != "http" || !matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")) {
-        return Err("Тестовый сервер Dropbox должен быть на этом устройстве (http://127.0.0.1:…)".into());
+        return Err(strange("the test server has to be on this device, http://127.0.0.1:..."));
     }
     Ok(Some(server.trim_end_matches('/').to_owned()))
 }
 
-/// Sends a request. Why it did not get through (no network, a time-out, a hotel
-/// Wi-Fi that wants a sign-in) and the address say nothing to a reader.
-fn reach(request: RequestBuilder) -> Result<Response, String> {
-    request.send().map_err(|e| {
-        if e.is_builder() {
-            e.to_string()
-        } else if e.is_timeout() && !e.is_connect() {
-            LATE.into()
-        } else {
-            OFFLINE.into()
-        }
-    })
-}
-
-fn token_request(client: &Client, base: Option<&str>, form: &[(&str, &str)]) -> Result<Value, String> {
-    let r = reach(client.post(format!("{}/oauth2/token", base.unwrap_or(API))).form(form))?;
-    if !r.status().is_success() {
-        let status = r.status().as_u16();
-        return Err(if !form.contains(&("grant_type", "refresh_token")) {
-            format!("Вход в Dropbox: HTTP {status}. Проверьте App Key или повторите вход.")
-        } else if matches!(status, 400 | 401) {
-            SIGNED_OUT.into()
-        } else {
-            // Trouble at Dropbox itself: signing in anew would not help, and would fail too.
-            format!("{BUSY} (HTTP {status}), повторим позже.")
-        });
-    }
-    r.json().map_err(|e| e.to_string())
-}
-
+/// A file as Dropbox tells of it. Everybody else knows it as `partner::File`.
 #[derive(Clone, Deserialize, Debug)]
-pub struct File {
-    pub name: String,
+struct File {
     #[serde(default)]
-    pub path_display: String,
+    id: String,
+    name: String,
     #[serde(default)]
-    pub size: u64,
+    path_display: String,
     #[serde(default)]
-    pub rev: String,
+    size: u64,
     #[serde(default)]
-    pub server_modified: String,
+    rev: String,
     #[serde(default)]
-    pub content_hash: Option<String>,
+    server_modified: String,
+    #[serde(default)]
+    content_hash: Option<String>,
 }
 
-/// An access token and the time it is good for, by the wall clock: a monotonic
-/// clock stands still while an Android device sleeps.
-struct Token {
-    access: String,
-    issued: SystemTime,
-    renew_at: SystemTime,
-}
-
-impl Token {
-    fn new(access: String, issued: SystemTime, lifetime: Duration) -> Self {
-        let margin = TOKEN_MARGIN.min(lifetime / 2);
-        Self { access, issued, renew_at: issued + (lifetime - margin) }
-    }
-
-    /// A clock set back to before the token was issued says nothing about its
-    /// age, so such a token is not trusted either.
-    fn fresh(&self, now: SystemTime) -> bool {
-        (self.issued..self.renew_at).contains(&now)
+impl File {
+    fn known(self) -> partner::File {
+        partner::File {
+            cloud: Kind::Dropbox,
+            key: if self.id.is_empty() { self.name.clone() } else { self.id },
+            name: self.name,
+            size: self.size,
+            version: self.rev,
+            contents: Contents { sha256: None, dropbox: self.content_hash },
+            modified: epoch(&self.server_modified).unwrap_or(0),
+        }
     }
 }
 
 /// A session of one sign-in. It renews its access token itself, so it can be
 /// kept for as long as the app runs.
 pub struct Dropbox {
-    client: Client,
-    app_key: String,
-    refresh_token: String,
-    token: Mutex<Token>,
+    session: Session,
     root: String,
     /// Base address of a local test server instead of Dropbox.
     mock_base: Option<String>,
@@ -269,11 +225,11 @@ pub struct Dropbox {
 /// What came of writing the progress file.
 pub enum SnapshotWrite {
     Saved,
-    /// Another device wrote in between; the message is for the reader.
-    Conflict(String),
+    /// Another device wrote in between: that, if nobody tries again.
+    Conflict(Trouble),
 }
 
-fn checked_root(root: &str) -> Result<&str, String> {
+fn checked_root(root: &str) -> Result<&str, Trouble> {
     let root = root.trim().trim_end_matches('/');
     if !root.starts_with('/')
         || root.split('/').skip(1).any(|v| {
@@ -284,7 +240,7 @@ fn checked_root(root: &str) -> Result<&str, String> {
                 || v.chars().any(char::is_control)
         })
     {
-        return Err("Путь к книгам Dropbox должен начинаться с /, например /Apps/Books".into());
+        return Err(trouble(Code::BadFolder));
     }
     Ok(root)
 }
@@ -314,21 +270,11 @@ fn header_arg(value: &Value) -> String {
     ascii
 }
 
-/// The book is another one since the list was read.
-pub const CHANGED: &str = "Книга изменилась в Dropbox. Обновите список и попробуйте снова.";
-
-/// What is here of a book that is being downloaded, and what Dropbox says about the whole of it.
-struct Arriving {
-    bytes: Vec<u8>,
-    size: u64,
-    hash: Option<String>,
-}
-
 /// The description of a file that comes with its contents.
-fn file_of(reply: &Response) -> Result<File, String> {
-    let header = reply.headers().get("Dropbox-API-Result").ok_or("Dropbox не вернул метаданные файла")?;
+fn file_of(reply: &Response) -> Result<File, Trouble> {
+    let header = reply.headers().get("Dropbox-API-Result").ok_or_else(|| strange("a file without a description"))?;
     let known = header.to_str().ok().and_then(|text| serde_json::from_str(text).ok());
-    known.ok_or_else(|| "Неверные метаданные файла Dropbox".into())
+    known.ok_or_else(|| strange("the description of a file cannot be read"))
 }
 
 struct ApiError {
@@ -349,9 +295,22 @@ impl ApiError {
     fn conflict(&self) -> bool {
         self.status == StatusCode::CONFLICT && self.summary.starts_with("path/conflict")
     }
+}
 
-    fn message(&self) -> String {
-        format!("Dropbox HTTP {} · {}", self.status.as_u16(), self.summary)
+impl From<ApiError> for Trouble {
+    /// A no that nobody has an answer for, by the names Dropbox gives to its reasons.
+    fn from(error: ApiError) -> Self {
+        let says = |names: &[&str]| names.iter().any(|name| error.summary.contains(name));
+        let status = error.status.as_u16();
+        let code = match status {
+            _ if says(&["insufficient_space"]) => Code::Full,
+            403 => Code::NoRight,
+            _ if says(&["missing_scope", "no_permission", "no_write_permission"]) => Code::NoRight,
+            429 | 500.. => Code::Busy,
+            _ if says(&["too_many_"]) => Code::Busy,
+            _ => Code::CloudRefused,
+        };
+        trouble(code).with("status", status).because(error.summary)
     }
 }
 
@@ -361,11 +320,15 @@ fn checked(r: Response) -> Result<Response, ApiError> {
         return Ok(r);
     }
     let error = r.json::<Value>().unwrap_or_default();
-    let summary = error["error_summary"].as_str().unwrap_or("запрос отклонён");
+    let summary = error["error_summary"].as_str().unwrap_or("no reason was given");
     Err(ApiError {
         status,
         summary: summary.chars().take(240).collect(),
     })
+}
+
+fn refusal(reply: Response) -> Trouble {
+    checked(reply).map_or_else(Trouble::from, |_| strange("a yes that was taken for a no"))
 }
 
 pub fn content_hash(bytes: &[u8]) -> String {
@@ -377,70 +340,22 @@ pub fn content_hash(bytes: &[u8]) -> String {
 }
 
 impl Dropbox {
-    /// Opens a session with the refresh token obtained by `finish_login`.
-    pub fn connect(config: &Config, refresh_token: &str) -> Result<Self, String> {
+    /// A session with the refresh token obtained by `finish_login`. Nothing is asked for before the first call, so there is one also without
+    /// a network.
+    pub fn open(config: &Config, refresh_token: &str) -> Result<Self, Trouble> {
         let root = checked_root(&config.root)?.to_owned();
-        let client = http::client()?;
         let mock_base = test_base(config)?;
-        let app_key = checked_key(&config.app_key)?.to_owned();
-        let token = Self::new_token(&client, mock_base.as_deref(), &app_key, refresh_token)?;
-        Ok(Self {
-            client,
-            app_key,
-            refresh_token: refresh_token.to_owned(),
-            token: Mutex::new(token),
-            root,
-            mock_base,
-        })
+        let access = Arc::new(Renewing::new(service(config)?, refresh_token)?);
+        // The local server is not a crowd that has to be spared.
+        let pause = if mock_base.is_none() { BUSY_PAUSE } else { Duration::from_millis(20) };
+        Ok(Self { session: Session::new(Kind::Dropbox, access, refusal, pause)?, root, mock_base })
     }
 
-    fn new_token(client: &Client, base: Option<&str>, app_key: &str, refresh_token: &str) -> Result<Token, String> {
-        // Taken before the request: the token cannot be older than this.
-        let issued = SystemTime::now();
-        let reply = token_request(
-            client,
-            base,
-            &[
-                ("client_id", app_key),
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_token),
-            ],
-        )?;
-        let access = reply["access_token"].as_str().ok_or("Dropbox не вернул access token")?;
-        let lifetime = reply["expires_in"].as_u64().unwrap_or(TOKEN_LIFETIME).min(TOKEN_LIFETIME);
-        Ok(Token::new(access.into(), issued, Duration::from_secs(lifetime)))
-    }
-
-    /// The access token to send: the current one while it is good, else a new
-    /// one. `refused` is a token Dropbox has just answered with 401. The lock is
-    /// held during the renewal, so threads refused together renew only once:
-    /// the later ones find another token than the one that failed them.
-    fn access(&self, refused: Option<&str>) -> Result<String, String> {
-        let mut token = self.token.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let usable = match refused {
-            Some(refused) => token.access != refused,
-            None => token.fresh(SystemTime::now()),
-        };
-        if !usable {
-            *token = Self::new_token(&self.client, self.mock_base.as_deref(), &self.app_key, &self.refresh_token)?;
-        }
-        Ok(token.access.clone())
-    }
-
-    /// Sends a request with a valid access token; every call to the files API
-    /// goes through here. A 401 renews the token and repeats the request once.
-    fn send(&self, request: RequestBuilder) -> Result<Response, String> {
-        // Bodies are shared between the copies, a big book is not duplicated.
-        let again = request.try_clone();
-        let token = self.access(None)?;
-        let response = reach(request.bearer_auth(&token))?;
-        match again {
-            Some(again) if response.status() == StatusCode::UNAUTHORIZED => {
-                let token = self.access(Some(&token))?;
-                reach(again.bearer_auth(token))
-            }
-            _ => Ok(response),
-        }
+    /// `open`, and a first access token: whether Dropbox takes this sign-in is known then.
+    pub fn connect(config: &Config, refresh_token: &str) -> Result<Self, Trouble> {
+        let opened = Self::open(config, refresh_token)?;
+        opened.session.enter()?;
+        Ok(opened)
     }
 
     fn endpoint(&self, host: &str, method: &str) -> String {
@@ -450,199 +365,74 @@ impl Dropbox {
         format!("{host}/2/files/{method}")
     }
 
-    fn rpc(&self, method: &str, args: Value) -> Result<Response, String> {
-        self.send(self.client.post(self.endpoint(API, method)).json(&args))
+    fn rpc(&self, method: &str, args: Value) -> Result<Response, Trouble> {
+        self.session.send(self.session.client.post(self.endpoint(API, method)).json(&args))
     }
 
-    fn list(&self, path: &str) -> Result<Option<Vec<File>>, String> {
+    fn list(&self, path: &str) -> Result<Option<Vec<File>>, Trouble> {
         let res = self.rpc("list_folder", json!({"path":path,"recursive":false}))?;
         let mut page: Value = match checked(res) {
-            Ok(r) => r.json().map_err(|e| e.to_string())?,
+            Ok(r) => json_of(Kind::Dropbox, r)?,
             Err(e) if e.not_found() => return Ok(None),
-            Err(e) => return Err(e.message()),
+            Err(e) => return Err(e.into()),
         };
         let mut files = Vec::new();
         loop {
             let entries = page["entries"]
                 .as_array()
-                .ok_or("Dropbox вернул список в неизвестном формате")?;
+                .ok_or_else(|| strange("a list without entries"))?;
             for entry in entries.iter().filter(|v| v[".tag"] == "file") {
-                files.push(serde_json::from_value(entry.clone()).map_err(|e| e.to_string())?);
+                files.push(serde_json::from_value(entry.clone()).map_err(strange)?);
             }
             if page["has_more"] != true {
                 return Ok(Some(files));
             }
             let cursor = page["cursor"]
                 .as_str()
-                .ok_or("Dropbox не вернул курсор списка")?;
-            page = checked(self.rpc("list_folder/continue", json!({"cursor":cursor}))?)
-                .map_err(|e| e.message())?
-                .json()
-                .map_err(|e| e.to_string())?;
+                .ok_or_else(|| strange("a list that goes on without a cursor"))?;
+            page = json_of(Kind::Dropbox, checked(self.rpc("list_folder/continue", json!({"cursor":cursor}))?)?)?;
         }
     }
 
-    pub fn books(&self) -> Result<Vec<File>, String> {
+    /// Everything in the folder of the books.
+    fn folder(&self) -> Result<Vec<File>, Trouble> {
         self.list(&self.root)?
-            .ok_or_else(|| format!("{NO_FOLDER} {}", self.root))
+            .ok_or_else(|| trouble(Code::NoFolder).with("folder", &self.root))
     }
 
-    fn download(&self, path: &str, limit: u64) -> Result<Option<(Vec<u8>, File)>, String> {
-        let res = self.send(
-            self.client
-                .post(self.endpoint(CONTENT, "download"))
-                .header("Dropbox-API-Arg", header_arg(&json!({"path":path}))),
-        )?;
-        let res = match checked(res) {
+    /// The request for the contents of a file.
+    fn asks_for(&self, path: &str) -> RequestBuilder {
+        self.session.client.post(self.endpoint(CONTENT, "download")).header("Dropbox-API-Arg", header_arg(&json!({"path":path})))
+    }
+
+    fn download(&self, path: &str, limit: u64) -> Result<Option<(Vec<u8>, File)>, Trouble> {
+        let res = match checked(self.session.send(self.asks_for(path))?) {
             Ok(r) => r,
             Err(e) if e.not_found() => return Ok(None),
-            Err(e) => return Err(e.message()),
+            Err(e) => return Err(e.into()),
         };
         let meta = file_of(&res)?;
         if meta.size > limit {
-            return Err("Файл Dropbox слишком большой".into());
+            return Err(trouble(Code::CloudTooLarge));
         }
         let mut bytes = Vec::new();
         res.take(limit + 1)
             .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
+            .map_err(broken_off)?;
         if bytes.len() as u64 != meta.size {
-            return Err("Загруженный файл Dropbox имеет неверный размер".into());
+            return Err(strange(format!("{} bytes instead of {}", bytes.len(), meta.size)));
         }
         Ok(Some((bytes, meta)))
     }
 
-    /// Bytes `start..start + len` of a book file as it is at `file.rev`: enough
-    /// to read the cover of an EPUB without downloading the whole book.
-    pub fn read_range(&self, file: &File, start: u64, len: u64) -> Result<Vec<u8>, String> {
-        if start >= file.size || len == 0 {
-            return Ok(Vec::new());
-        }
-        let end = (start + len).min(file.size) - 1;
-        let res = self.send(
-            self.client
-                .post(self.endpoint(CONTENT, "download"))
-                .header(
-                    "Dropbox-API-Arg",
-                    header_arg(&json!({"path": format!("{}/{}", self.root, file.name)})),
-                )
-                .header("Range", format!("bytes={start}-{end}")),
-        )?;
-        let res = checked(res).map_err(|e| e.message())?;
-        let partial = res.status() == StatusCode::PARTIAL_CONTENT;
-        let rev = res
-            .headers()
-            .get("Dropbox-API-Result")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| serde_json::from_str::<File>(s).ok())
-            .map(|meta| meta.rev);
-        if rev.is_some_and(|rev| rev != file.rev) {
-            return Err("Книга изменилась в Dropbox. Обновите список.".into());
-        }
-        let mut bytes = Vec::new();
-        if partial {
-            res.take(end - start + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        } else {
-            // A server that ignores ranges sends the file from its start.
-            res.take(end + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            bytes.drain(..(start as usize).min(bytes.len()));
-        }
-        Ok(bytes)
-    }
-
-    pub fn download_book(&self, file: &File) -> Result<Vec<u8>, String> {
-        self.download_book_with(file, &mut |_, _| true)
-    }
-
-    /// `download_book` that tells how it goes on: `told` hears how many bytes of how many are
-    /// here, from 0 to the last one, and stops the download by answering false; the error is
-    /// `STOPPED` then. A connection that breaks off is taken up again where it was.
-    pub fn download_book_with(&self, file: &File, told: &mut dyn FnMut(u64, u64) -> bool) -> Result<Vec<u8>, String> {
-        let mut arriving = Arriving { bytes: Vec::new(), size: file.size, hash: None };
-        let mut failures = 0;
-        loop {
-            let before = arriving.bytes.len();
-            let broken = match self.receive(file, &mut arriving, told)? {
-                None => break,
-                Some(broken) => broken,
-            };
-            // Nothing came at all: that is no broken download, and the reader hears it at once.
-            failures = if arriving.bytes.len() > before { 0 } else { failures + 1 };
-            if arriving.bytes.is_empty() || failures == RESUMES {
-                return Err(broken);
-            }
-            for _ in 0..1 << failures {
-                std::thread::sleep(PAUSE);
-                if !told(arriving.bytes.len() as u64, arriving.size) {
-                    return Err(STOPPED.into());
-                }
-            }
-        }
-        if arriving.hash.is_some_and(|hash| hash != content_hash(&arriving.bytes)) {
-            return Err(CHANGED.into());
-        }
-        Ok(arriving.bytes)
-    }
-
-    /// Asks for what is still missing of a book and reads it as far as it comes. None when
-    /// everything is here, otherwise why it broke off. An error is final.
-    fn receive(
-        &self, file: &File, arriving: &mut Arriving, told: &mut dyn FnMut(u64, u64) -> bool,
-    ) -> Result<Option<String>, String> {
-        let here = arriving.bytes.len();
-        if !told(here as u64, arriving.size) {
-            return Err(STOPPED.into());
-        }
-        let path = format!("{}/{}", self.root, file.name);
-        let mut request = self.client.post(self.endpoint(CONTENT, "download")).header("Dropbox-API-Arg", header_arg(&json!({"path":path})));
-        if here > 0 {
-            request = request.header("Range", format!("bytes={here}-"));
-        }
-        let reply = match self.send(request) {
-            Ok(reply) => reply,
-            Err(error) => return Ok(Some(error)),
-        };
-        let mut reply = match checked(reply) {
-            Ok(reply) => reply,
-            Err(e) if e.not_found() => return Err(VANISHED.into()),
-            Err(e) => return Err(e.message()),
-        };
-        let meta = file_of(&reply)?;
-        if meta.rev != file.rev {
-            return Err(CHANGED.into());
-        }
-        if meta.size > BOOK_LIMIT {
-            return Err("Файл Dropbox слишком большой".into());
-        }
-        if reply.status() != StatusCode::PARTIAL_CONTENT {
-            // The beginning, or a server that knows no ranges and begins anew.
-            arriving.bytes.clear();
-        }
-        (arriving.size, arriving.hash) = (meta.size, meta.content_hash);
-        let size = meta.size as usize;
-        arriving.bytes.reserve_exact(size.saturating_sub(arriving.bytes.len()));
-        let mut piece = [0; 64 * 1024];
-        while arriving.bytes.len() < size {
-            match reply.read(&mut piece) {
-                Ok(0) => return Ok(Some(BROKEN_OFF.into())),
-                Ok(count) => arriving.bytes.extend_from_slice(&piece[..count.min(size - arriving.bytes.len())]),
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => return Ok(Some(OFFLINE.into())),
-            }
-            if !told(arriving.bytes.len() as u64, meta.size) {
-                return Err(STOPPED.into());
-            }
-        }
-        Ok(None)
-    }
-
-    fn upload(&self, path: &str, mode: Value, bytes: Vec<u8>) -> Result<Response, String> {
+    fn upload(&self, path: &str, mode: Value, bytes: Vec<u8>) -> Result<Response, Trouble> {
         let arg = json!({"path":path,"mode":mode,"autorename":false,"strict_conflict":true});
         // The usual time-out covers the sending of the body too: a book of many
         // megabytes would never get through a slow connection.
         let patience = Duration::from_secs(25 + bytes.len() as u64 / SLOWEST_UPLOAD);
-        self.send(
-            self.client
+        self.session.send(
+            self.session
+                .client
                 .post(self.endpoint(CONTENT, "upload"))
                 .timeout(patience)
                 .header("Content-Type", "application/octet-stream")
@@ -651,58 +441,96 @@ impl Dropbox {
         )
     }
 
-    pub fn upload_book(&self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+    pub fn upload_book(&self, name: &str, bytes: Vec<u8>) -> Result<(), Trouble> {
         if !filename(name) {
-            return Err("Недопустимое имя файла книги".into());
+            return Err(trouble(Code::BadName).with("name", name));
         }
         let path = format!("{}/{name}", self.root);
         let hash = content_hash(&bytes);
         match checked(self.upload(&path, json!("add"), bytes)?) {
             Ok(_) => Ok(()),
             Err(e) if e.file_exists() => {
-                let meta: File = checked(self.rpc("get_metadata", json!({"path":path}))?)
-                    .map_err(|e| e.message())?
-                    .json()
-                    .map_err(|e| e.to_string())?;
+                let meta: File = json_of(Kind::Dropbox, checked(self.rpc("get_metadata", json!({"path":path}))?)?)?;
                 if meta.content_hash.as_deref() == Some(hash.as_str()) {
                     Ok(())
                 } else {
-                    Err(format!("{OTHER_FILE} «{name}». Выберите уникальное имя исходного файла."))
+                    Err(trouble(Code::OtherFile).with("name", name))
                 }
             }
-            Err(e) => Err(e.message()),
+            Err(e) => Err(e.into()),
         }
     }
 
-    /// A small file of the app itself (such as exported settings) in the
-    /// books folder, or None when there is none. Only names starting with
-    /// "orbit-" are allowed, so books and Moon+ files are never touched.
-    pub fn read_app_file(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        let path = self.app_file_path(name)?;
-        Ok(self.download(&path, APP_FILE_LIMIT)?.map(|(data, _)| data))
-    }
-
-    /// Saves a small file of the app in the books folder, replacing the old one.
-    pub fn write_app_file(&self, name: &str, bytes: Vec<u8>) -> Result<(), String> {
-        let path = self.app_file_path(name)?;
-        if bytes.len() as u64 > APP_FILE_LIMIT {
-            return Err("Файл слишком большой для Dropbox".into());
+    /// A replacement must still have the revision the reader agreed to replace.
+    pub(crate) fn replace_book(&self, file: &partner::File, bytes: Vec<u8>) -> Result<(), Trouble> {
+        if !filename(&file.name) || file.version.is_empty() || file.cloud != Kind::Dropbox {
+            return Err(trouble(Code::Changed));
         }
-        checked(self.upload(&path, json!("overwrite"), bytes)?).map_err(|e| e.message())?;
+        let path = format!("{}/{}", self.root, file.name);
+        let mode = json!({".tag":"update","update":file.version});
+        let expected = content_hash(&bytes);
+        let reply = match checked(self.upload(&path, mode, bytes)?) {
+            Err(error) if error.conflict() => return Err(trouble(Code::Changed)),
+            other => other?,
+        };
+        let saved: File = json_of(Kind::Dropbox, reply)?;
+        if saved.content_hash.as_deref() != Some(&expected) {
+            return Err(trouble(Code::Changed));
+        }
         Ok(())
     }
 
-    fn app_file_path(&self, name: &str) -> Result<String, String> {
+    fn editions(&self) -> Result<(BTreeMap<String, String>, Option<String>), Trouble> {
+        let Some((bytes, file)) = self.download(&self.app_file_path(EDITIONS)?, APP_FILE_LIMIT)? else {
+            return Ok((BTreeMap::new(), None));
+        };
+        let versions: BTreeMap<String, String> = serde_json::from_slice(&bytes).map_err(|e| strange(e.to_string()))?;
+        if versions.iter().flat_map(|(a, b)| [a, b]).any(|hash| hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit())) {
+            return Err(strange("invalid book edition"));
+        }
+        Ok((versions, Some(file.rev)))
+    }
+
+    /// Independent of progress-v1: an older client cannot erase these links. A retry
+    /// after a lost response either sees our link or adds it to the latest catalogue.
+    pub(crate) fn link_edition(&self, id: &str, digest: &str) -> Result<(), Trouble> {
+        for _ in 0..4 {
+            let (mut versions, rev) = self.editions()?;
+            if versions.get(id).is_some_and(|owner| owner != id) || versions.get(digest).is_some_and(|owner| owner != id) {
+                return Err(trouble(Code::Changed));
+            }
+            if versions.contains_key(digest) {
+                return Ok(());
+            }
+            versions.insert(id.to_owned(), id.to_owned());
+            versions.insert(digest.to_owned(), id.to_owned());
+            let body = serde_json::to_vec(&versions).map_err(|e| strange(e.to_string()))?;
+            if body.len() as u64 > APP_FILE_LIMIT {
+                return Err(trouble(Code::CloudTooLarge));
+            }
+            let mode = rev.map_or(json!("add"), |rev| json!({".tag":"update","update":rev}));
+            match checked(self.upload(&self.app_file_path(EDITIONS)?, mode, body)?) {
+                Ok(_) => return Ok(()),
+                Err(e) if e.conflict() => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(trouble(Code::Rival))
+    }
+
+    fn app_file_path(&self, name: &str) -> Result<String, Trouble> {
         if !filename(name) || !name.starts_with("orbit-") || name == SNAPSHOT_FILE {
-            return Err("Недопустимое имя файла приложения".into());
+            return Err(trouble(Code::BadName).with("name", name));
         }
         Ok(format!("{}/{name}", self.root))
     }
 
-    pub fn read_snapshot(&self) -> Result<(Option<Snapshot>, Option<String>), String> {
-        let Some((data, file)) =
-            self.download(&format!("{}/{SNAPSHOT_FILE}", self.root), SNAPSHOT_LIMIT)?
-        else {
+    fn snapshot_file(&self) -> Result<Option<(Vec<u8>, File)>, Trouble> {
+        self.download(&format!("{}/{SNAPSHOT_FILE}", self.root), SNAPSHOT_LIMIT)
+    }
+
+    pub fn read_snapshot(&self) -> Result<(Option<Snapshot>, Option<String>), Trouble> {
+        let Some((data, file)) = self.snapshot_file()? else {
             return Ok((None, None));
         };
         Ok((Some(progress::decode_snapshot(&data)?), Some(file.rev)))
@@ -712,10 +540,10 @@ impl Dropbox {
         &self,
         snapshot: &Snapshot,
         expected: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Trouble> {
         match self.try_write_snapshot(snapshot, expected)? {
             SnapshotWrite::Saved => Ok(()),
-            SnapshotWrite::Conflict(message) => Err(message),
+            SnapshotWrite::Conflict(rival) => Err(rival),
         }
     }
 
@@ -725,26 +553,26 @@ impl Dropbox {
         &self,
         snapshot: &Snapshot,
         expected: Option<String>,
-    ) -> Result<SnapshotWrite, String> {
+    ) -> Result<SnapshotWrite, Trouble> {
+        self.replace_snapshot(serde_json::to_vec(snapshot).map_err(|e| e.to_string())?, expected)
+    }
+
+    fn replace_snapshot(&self, body: Vec<u8>, expected: Option<String>) -> Result<SnapshotWrite, Trouble> {
         let mode = match expected {
             Some(rev) => json!({".tag":"update","update":rev}),
             None => json!("add"),
         };
-        let body = serde_json::to_vec(snapshot).map_err(|e| e.to_string())?;
         if body.len() as u64 > SNAPSHOT_LIMIT {
-            return Err("Данные синхронизации Dropbox превышают 8 МБ".into());
+            return Err(trouble(Code::CloudTooLarge));
         }
         match checked(self.upload(&format!("{}/{SNAPSHOT_FILE}", self.root), mode, body)?) {
             Ok(_) => Ok(SnapshotWrite::Saved),
-            Err(e) if e.conflict() => Ok(SnapshotWrite::Conflict(format!(
-                "{RIVAL}. Обновите данные и повторите обмен. {}",
-                e.message()
-            ))),
-            Err(e) => Err(e.message()),
+            Err(e) if e.conflict() => Ok(SnapshotWrite::Conflict(trouble(Code::Rival).because(e.summary))),
+            Err(e) => Err(e.into()),
         }
     }
 
-    fn moon_files(&self) -> Result<(Option<String>, BTreeMap<String, File>), String> {
+    fn moon_files(&self) -> Result<(Option<String>, BTreeMap<String, File>), Trouble> {
         let mut first_cache = None;
         let mut latest: BTreeMap<String, File> = BTreeMap::new();
         for folder in [".Moon%2B", ".Moon+"] {
@@ -779,7 +607,7 @@ impl Dropbox {
         &self,
         names: &BTreeMap<String, BookVersion>,
         seen: &BTreeMap<String, String>,
-    ) -> Result<Vec<MoonPosition>, String> {
+    ) -> Result<Vec<MoonPosition>, Trouble> {
         if names.is_empty() {
             return Ok(vec![]);
         }
@@ -795,7 +623,7 @@ impl Dropbox {
             return Ok(vec![]);
         }
         let available: BTreeMap<_, _> = self
-            .books()?
+            .folder()?
             .into_iter()
             .map(|file| (file.name.to_lowercase(), file))
             .collect();
@@ -804,11 +632,11 @@ impl Dropbox {
             if let Some((bytes, meta)) = self.download(&file.path_display, 65_536)? {
                 let position = std::str::from_utf8(&bytes).ok().and_then(Position::parse);
                 let target = (|| {
-                    let position = position.as_ref().ok_or("Файл .po не разобран")?;
+                    let position = position.as_ref().ok_or_else(|| trouble(Code::MoonUnreadable))?;
                     let mut book = book.clone();
                     let cloud_file = available
                         .get(name)
-                        .ok_or("В папке Dropbox нет исходного файла книги с этим именем")?;
+                        .ok_or_else(|| trouble(Code::MoonNoBook))?;
                     book.verify(cloud_file.content_hash.as_deref())?;
                     crate::moon::locate(&book, position)
                 })();
@@ -832,22 +660,22 @@ impl Dropbox {
         progress: &crate::Progress,
         device: &str,
         seen: Option<&str>,
-    ) -> Result<Offered, String> {
+    ) -> Result<Offered, Trouble> {
         if !filename(name) || progress.text_revision.as_ref() != Some(&book.text_revision) {
-            return Ok(Offered::Refused("Позиция относится к другой разбивке текста этой книги".into()));
+            return Ok(Offered::Refused(trouble(Code::MoonOtherText)));
         }
         let path = format!("{}/{name}", self.root);
         let cloud_file: File = match checked(self.rpc("get_metadata", json!({"path":path}))?) {
-            Ok(reply) => reply.json().map_err(|e| e.to_string())?,
+            Ok(reply) => json_of(Kind::Dropbox, reply)?,
             Err(e) if e.not_found() => return Ok(Offered::Nobody),
-            Err(e) => return Err(e.message()),
+            Err(e) => return Err(e.into()),
         };
         let place = book
             .verify(cloud_file.content_hash.as_deref())
             .and_then(|()| crate::moon::encode(&book, progress.chapter, progress.offset));
         let (chapter, offset) = match place {
             Ok((0, 0)) => {
-                return Ok(Offered::Refused("Moon+ Reader не принимает из облака самое начало книги".into()));
+                return Ok(Offered::Refused(trouble(Code::MoonBeginning)));
             }
             Ok(place) => place,
             Err(error) => return Ok(Offered::Refused(error)),
@@ -855,10 +683,7 @@ impl Dropbox {
         let (cache, files) = self.moon_files()?;
         let (path, mode) = if let Some(old) = files.get(&name.to_lowercase()) {
             if Some(old.rev.as_str()) != seen {
-                return Err(
-                    "В Dropbox есть новая позиция Moon+ Reader. Сначала синхронизируйте книгу."
-                        .into(),
-                );
+                return Err(trouble(Code::MoonNewer));
             }
             (
                 old.path_display.clone(),
@@ -873,11 +698,93 @@ impl Dropbox {
             crate::moon::percent(progress.percent)
         )
         .into_bytes();
-        let reply: File = checked(self.upload(&path, mode, bytes)?)
-            .map_err(|e| e.message())?
-            .json()
-            .map_err(|e| e.to_string())?;
+        let reply: File = json_of(Kind::Dropbox, checked(self.upload(&path, mode, bytes)?)?)?;
         Ok(Offered::Saved { modified: epoch(&reply.server_modified).unwrap_or(0), revision: reply.rev })
+    }
+}
+
+impl Partner for Dropbox {
+    fn remember_edition(&self, id: &str, digest: &str) -> Result<(), Trouble> {
+        self.link_edition(id, digest)
+    }
+
+    fn edition_id(&self, digest: &str) -> Result<Option<String>, Trouble> {
+        Ok(self.editions()?.0.get(digest).cloned())
+    }
+
+    fn kind(&self) -> Kind {
+        Kind::Dropbox
+    }
+
+    fn books(&self) -> Result<Vec<partner::File>, Trouble> {
+        Ok(self.folder()?.into_iter().filter(|file| cloud::is_book(&file.name)).map(File::known).collect())
+    }
+
+    fn read(&self, file: &partner::File, start: u64, len: Option<u64>) -> Result<Reply, Trouble> {
+        let left = file.size.saturating_sub(start);
+        let len = len.unwrap_or(left).min(left);
+        if len == 0 {
+            return Ok(Reply { start, size: file.size, body: Box::new(std::io::empty()) });
+        }
+        let mut request = self.asks_for(&format!("{}/{}", self.root, file.name));
+        if len < file.size {
+            request = request.header("Range", format!("bytes={start}-{}", start + len - 1));
+        }
+        let reply = match checked(self.session.send(request)?) {
+            Ok(reply) => reply,
+            Err(e) if e.not_found() => return Err(trouble(Code::Vanished)),
+            Err(e) => return Err(e.into()),
+        };
+        let about = file_of(&reply)?;
+        if about.rev != file.version {
+            return Err(trouble(Code::Changed));
+        }
+        // A server that knows no ranges sends the file from its beginning.
+        let start = if reply.status() == StatusCode::PARTIAL_CONTENT { start } else { 0 };
+        Ok(Reply { start, size: about.size, body: Box::new(reply) })
+    }
+
+    /// In one request: `told` hears the beginning and the end.
+    fn put_book_with(&self, name: &str, bytes: Vec<u8>, told: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), Trouble> {
+        let size = bytes.len() as u64;
+        if !told(0, size) {
+            return Err(trouble(Code::Stopped));
+        }
+        self.upload_book(name, bytes)?;
+        told(size, size);
+        Ok(())
+    }
+
+    fn app_file(&self, name: &str) -> Result<Option<(Vec<u8>, u64)>, Trouble> {
+        let found = self.download(&self.app_file_path(name)?, APP_FILE_LIMIT)?;
+        Ok(found.map(|(bytes, file)| (bytes, epoch(&file.server_modified).unwrap_or(0))))
+    }
+
+    fn put_app_file(&self, name: &str, bytes: Vec<u8>) -> Result<(), Trouble> {
+        let path = self.app_file_path(name)?;
+        if bytes.len() as u64 > APP_FILE_LIMIT {
+            return Err(trouble(Code::CloudTooLarge));
+        }
+        checked(self.upload(&path, json!("overwrite"), bytes)?)?;
+        Ok(())
+    }
+
+    /// Its one file, whatever is known already: `tell` replaces the very revision that was read. One that cannot be read is an error, and
+    /// nobody writes over it.
+    fn hear(&self, _known: &BTreeSet<String>) -> Result<Heard, Trouble> {
+        let Some((bytes, file)) = self.snapshot_file()? else { return Ok(Heard::default()) };
+        let sha256 = books::digest(&bytes);
+        let files = vec![(sha256.clone(), progress::decode_snapshot(&bytes)?)];
+        Ok(Heard { files, listed: BTreeSet::from([sha256]), expected: Some(file.rev), ..Heard::default() })
+    }
+
+    fn tell(&self, snapshot: &Snapshot, heard: &Heard) -> Result<Told, Trouble> {
+        let bytes = serde_json::to_vec(snapshot).map_err(|e| trouble(Code::Inner).because(e))?;
+        let sha256 = books::digest(&bytes);
+        Ok(match self.replace_snapshot(bytes, heard.expected.clone())? {
+            SnapshotWrite::Saved => Told::Saved(sha256),
+            SnapshotWrite::Conflict(_) => Told::Rival,
+        })
     }
 }
 
@@ -888,7 +795,7 @@ pub struct MoonPosition {
     /// Dropbox server time of the `.po` file, seconds since the Unix epoch.
     pub modified: u64,
     pub position: Option<Position>,
-    pub target: Result<crate::moon::Located, String>,
+    pub target: Result<crate::moon::Located, Trouble>,
 }
 
 impl MoonPosition {
@@ -896,25 +803,6 @@ impl MoonPosition {
     pub fn writer(&self) -> &str {
         self.position.as_ref().map_or("", |position| position.device.as_str())
     }
-}
-
-/// Parses Dropbox timestamps such as `2026-11-25T12:34:56Z`.
-fn epoch(stamp: &str) -> Option<u64> {
-    let number = |range: std::ops::Range<usize>| stamp.get(range)?.parse::<u64>().ok();
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // Days from civil date (proleptic Gregorian), counted from 1970-01-01.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y / 400;
-    let year_of_era = y - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
-    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 #[cfg(test)]
@@ -935,9 +823,6 @@ mod tests {
             progress::legacy_coordinates(&Position::parse("device*31@0#812:32.0%").unwrap().raw),
             Ok((31, 0, 812, -1))
         );
-        assert_eq!(epoch("1970-01-02T00:00:01Z"), Some(86_401));
-        assert_eq!(epoch("2026-11-25T12:34:56Z"), Some(1_795_610_096));
-        assert_eq!(epoch("yesterday"), None);
         let path = json!({"path":"/Apps/Books/.Moon%2B/Cache/Тени📖.epub.po"});
         let header = header_arg(&path);
         assert!(header.is_ascii());
@@ -947,17 +832,30 @@ mod tests {
     }
 
     #[test]
-    fn a_token_is_good_only_between_its_issue_and_a_while_before_its_end() {
-        let issued = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-        let token = Token::new("a".into(), issued, Duration::from_secs(14_400));
-        assert!(token.fresh(issued));
-        assert!(token.fresh(issued + Duration::from_secs(14_000)));
-        assert!(!token.fresh(issued + Duration::from_secs(14_100)));
-        // The clock was set back: the age of the token is unknown.
-        assert!(!token.fresh(issued - Duration::from_secs(1)));
-        // A short life still leaves time to use the token.
-        let short = Token::new("a".into(), issued, Duration::from_secs(60));
-        assert!(short.fresh(issued + Duration::from_secs(29)) && !short.fresh(issued + Duration::from_secs(30)));
+    fn a_no_of_dropbox_has_the_code_of_its_reason() {
+        let code = |status: u16, summary: &str| {
+            let trouble = Trouble::from(ApiError { status: StatusCode::from_u16(status).unwrap(), summary: summary.into() });
+            assert_eq!(trouble.with, [("cloud", "dropbox".to_owned()), ("status", status.to_string())]);
+            assert_eq!(trouble.detail, summary);
+            trouble.code
+        };
+        assert_eq!(code(409, "path/insufficient_space/.."), Code::Full);
+        for (status, summary) in [(403, "other"), (401, "missing_scope/."), (409, "path/no_write_permission/")] {
+            assert_eq!(code(status, summary), Code::NoRight, "{summary}");
+        }
+        for (status, summary) in [(503, "internal_error/"), (429, ""), (409, "too_many_write_operations/")] {
+            assert_eq!(code(status, summary), Code::Busy, "{summary}");
+        }
+        assert_eq!((code(400, "strange"), code(401, "expired_access_token/")), (Code::CloudRefused, Code::CloudRefused));
+    }
+
+    /// Access that is always the same.
+    struct Fixture;
+
+    impl crate::session::Access for Fixture {
+        fn token(&self, _refused: Option<&str>) -> Result<String, Trouble> {
+            Ok("fixture".into())
+        }
     }
 
     #[test]
@@ -1099,22 +997,17 @@ mod tests {
                 socket.write_all(&output).unwrap();
             }
         });
-        let client = Dropbox {
-            client: http::client().unwrap(),
-            app_key: "fixture".into(),
-            refresh_token: "fixture".into(),
-            token: Mutex::new(Token::new("fixture".into(), SystemTime::now(), Duration::from_secs(14_400))),
-            root: "/Apps/Books".into(),
-            mock_base: Some(base),
-        };
+        let session = Session::new(Kind::Dropbox, Arc::new(Fixture), refusal, Duration::ZERO).unwrap();
+        let client = Dropbox { session, root: "/Apps/Books".into(), mock_base: Some(base) };
         let listed = client.books().unwrap();
         assert_eq!(listed[0].name, name);
-        assert_eq!(client.download_book(&listed[0]).unwrap(), contents);
+        assert_eq!(partner::download(&client, &listed[0], &mut |_, _| true).unwrap(), contents);
         let (snapshot, rev) = client.read_snapshot().unwrap();
         let snapshot = snapshot.unwrap();
         assert_eq!(snapshot.statistics["book"]["phone"].words, 600);
         let book = BookVersion {
             id: "book".into(),
+            file_id: "book".into(),
             source: None,
             chapter_map: vec![0, 1, 1, 2],
             dropbox_hash: Some(content_hash(contents)),
@@ -1160,7 +1053,7 @@ mod tests {
         let error = client
             .write_moon_position(name, book, &progress, "orbit-fixture", Some("from-pc"))
             .unwrap_err();
-        assert!(error.contains("новая позиция"));
+        assert_eq!(error.code, Code::MoonNewer);
         server.join().unwrap();
     }
 }

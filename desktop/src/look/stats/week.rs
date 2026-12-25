@@ -83,7 +83,7 @@ impl Stats {
         let read = minutes(day);
         let said = match read {
             0 if day == today => fill("stats.today.none", &[("goal", &numbers::span(goal))]),
-            0 => format!("{name}, {}", t("ui.not.read")).into(),
+            0 => fill("stats.day.not", &[("day", &name)]),
             _ if read >= goal => fill("stats.day.done", &[("day", &name), ("span", &numbers::span(read))]),
             _ => fill("stats.day.left", &[("day", &name), ("span", &numbers::span(read)), ("left", &numbers::span(goal - read))]),
         };

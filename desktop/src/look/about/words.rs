@@ -88,7 +88,7 @@ impl Word {
     /// What the file says, in one line.
     fn told(self, file: &Words) -> String {
         match self {
-            Word::Series | Word::Number if !file.number.is_empty() => format!("{}, {}", file.series, file.number),
+            Word::Series | Word::Number if !file.number.is_empty() => listed(&file.series, &file.number).to_string(),
             Word::Tag => file.tags.clone(),
             word => word.of(file),
         }
@@ -435,7 +435,11 @@ impl About {
         line = match &book.series {
             Some(series) if !writes => {
                 let name = self.word(Word::Series, small(series.clone(), c.soft), WORDS.1 - 60., can, c, cx);
-                let unit = t(if book.unit == Unit::Volume { "about.unit.volume" } else { "about.unit.book" });
+                // Some languages have a word behind the number too.
+                let (unit, after) = match book.unit {
+                    Unit::Volume => (t("about.unit.volume"), t("about.unit.volume.after")),
+                    Unit::Book => (t("about.unit.book"), t("about.unit.book.after")),
+                };
                 let number = book.number.map_or_else(|| t("about.number.none"), numbers::decimal);
                 let known = book.number.is_some();
                 let number = self.word(Word::Number, small(number, if known { c.soft } else { c.quiet }), 34., can, c, cx);
@@ -445,6 +449,7 @@ impl About {
                 line.child(name.flex_shrink(1.).min_w_0())
                     .child(small(unit, c.soft).flex_none())
                     .child(number.ml(px(2.)).mr(px(2.)))
+                    .children((known && !after.is_empty()).then(|| small(after, c.soft).flex_none()))
                     .children(counts.then(|| small(fill("about.of", &[("n", &of.to_string())]), c.soft).flex_none()))
             }
             None if !writes && !can => line.child(small(sentence(&state_words(book)), c.soft)),

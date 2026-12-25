@@ -57,6 +57,15 @@ class CalendarTest {
     }
 
     @Test
+    fun monthsAndDaysHaveTheirNames() {
+        assertEquals(listOf("январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"), (1..12).map(::monthName))
+        assertEquals(listOf("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"), (20261221..20261227).map(::weekdayName))
+        // The title of a month begins with a capital, the date of a day with the name of the day.
+        for (month in 1..12) assertEquals(monthName(month) + " 2026", plain(monthTitle(202600 + month)).lowercase())
+        for (day in 20261221..20261227) assertEquals("${weekdayName(day)}, ${plain(dayMonth(day, today))}", plain(fullDay(day, today)))
+    }
+
+    @Test
     fun saysBothYearsOverNewYear() {
         assertEquals("28 декабря 2026 – 3 января 2027", plain(range(20261228, 20270103, 20270102)))
     }

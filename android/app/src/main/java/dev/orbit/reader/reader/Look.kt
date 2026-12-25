@@ -13,6 +13,7 @@ import dev.orbit.reader.data.ReaderTheme
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.Texture
 import dev.orbit.reader.look.LocalLook
+import dev.orbit.reader.say.t
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
@@ -145,15 +146,16 @@ object Textures {
 
 /** Fonts of the text: the families of the system and the files the reader added. */
 object Fonts {
-    val builtIn: List<Pair<String, String>> = listOf(
+    /** Those that are always there: key and name. */
+    val builtIn: List<Pair<String, String>> get() = listOf(
         SPECTRAL to "Spectral",
-        "serif" to "С засечками",
-        "sans-serif" to "Без засечек",
-        "sans-serif-light" to "Тонкий",
-        "sans-serif-condensed" to "Узкий",
-        "serif-monospace" to "Машинка",
-        "monospace" to "Моноширинный",
-        "casual" to "Рукописный",
+        "serif" to t("ui.serif"),
+        "sans-serif" to t("ui.sans"),
+        "sans-serif-light" to t("app.reader.font.thin"),
+        "sans-serif-condensed" to t("app.reader.font.narrow"),
+        "serif-monospace" to t("app.reader.font.typewriter"),
+        "monospace" to t("app.reader.font.mono"),
+        "casual" to t("app.reader.font.hand"),
     )
 
     private val cache = ConcurrentHashMap<String, Typeface>()
@@ -222,8 +224,9 @@ object Fonts {
         cache.remove(key)
     }
 
-    fun label(context: Context, key: String): String =
-        builtIn.firstOrNull { it.first == key }?.second
-            ?: added(context).firstOrNull { it.first == key }?.second
-            ?: "С засечками"
+    /** The font that is meant by a key, with its name. The file of one that was added may be gone: then it is the one with serifs, as in [typeface]. */
+    fun find(context: Context, key: String): Pair<String, String> =
+        builtIn.firstOrNull { it.first == key }
+            ?: added(context).firstOrNull { it.first == key }
+            ?: builtIn.first { it.first == "serif" }
 }

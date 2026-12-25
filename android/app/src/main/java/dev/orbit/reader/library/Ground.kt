@@ -67,8 +67,8 @@ import dev.orbit.reader.look.Night
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.between
 import dev.orbit.reader.look.drawSign
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.NBSP
-import dev.orbit.reader.stats.progress
 import dev.orbit.reader.stats.rememberTicks
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -107,7 +107,7 @@ internal fun pullOf(frame: Frame, letters: Float): PullOut {
 @Composable
 fun Ground(
     frame: Frame, shelf: Shelf, open: String?, hands: Hands, state: ShelfState, modifier: Modifier = Modifier,
-    coming: Set<String> = emptySet(), why: Unseen = Unseen.Filters, minutesOf: suspend (Book) -> Int? = { null }, name: String = wholeName(shelf), showAll: () -> Unit = {},
+    coming: Set<String> = emptySet(), why: Unseen = Unseen.Filters, minutesOf: suspend (Book) -> Int? = { null }, name: ShelfName = wholeName(shelf), showAll: () -> Unit = {},
 ) {
     val look = LocalLook.current
     val density = LocalDensity.current
@@ -161,7 +161,7 @@ fun Ground(
                     .offset(frame.shelf.left.dp, (frame.floor - frame.tall).dp)
                     .size(frame.shelf.width.dp, (frame.tall + SIGNS).dp)
                     .semantics {
-                        contentDescription = "Полка"
+                        contentDescription = t("app.library.shelf")
                         horizontalScrollAxisRange = ScrollAxisRange({ state.roll.at }, { state.roll.most })
                         scrollBy { x, _ ->
                             state.roll.glide(scope, state.roll.at + x / density.density, null)
@@ -248,12 +248,12 @@ internal fun rememberSpinePens(): SpinePens {
 
 private var known: SpinePens? = null
 
-private fun sceneryOf(frame: Frame, shelf: Shelf, open: String?, spines: Map<SpineKey, Spine>, pens: SpinePens, pull: PullOut, letters: Float, name: String): Scenery {
+private fun sceneryOf(frame: Frame, shelf: Shelf, open: String?, spines: Map<SpineKey, Spine>, pens: SpinePens, pull: PullOut, letters: Float, name: ShelfName): Scenery {
     val scale = letters.coerceAtMost(1.25f)
     return Scenery(
         frame, shelf, open, spines, pull, name, { pens.nameWidth(it, NAME_LETTERS * scale) }, { pens.smallLetters.width(it) * NOTE_LETTERS * scale },
         // On a very small screen the signs reach down to its edge.
-        aside = { group -> if (frame.tools.height > 0f || group == ALL_BOOKS) 0f else ASIDE },
+        aside = if (frame.tools.height > 0f) 0f else ASIDE,
     )
 }
 
@@ -280,6 +280,7 @@ private fun StandingBook(frame: Frame, state: ShelfState, slot: RowSlot, art: Sp
         }
     }
     val said = remember(book) { spoken(book) }
+    val gone = if (named) book.name else remember { t("app.library.book.open") }
     val high = frame.tall
     Spacer(
         Modifier
@@ -297,13 +298,13 @@ private fun StandingBook(frame: Frame, state: ShelfState, slot: RowSlot, art: Sp
             .semantics(mergeDescendants = true) {
                 contentDescription = said
                 role = Role.Button
-                if (book.id == scene.open) onClick("Читать") { hands.read(book, null); true }
-                else onClick(if (state.pulled == slot.key) "Повесить в небо" else "Достать") {
+                if (book.id == scene.open) onClick(t("ui.read")) { hands.read(book, null); true }
+                else onClick(if (state.pulled == slot.key) t("app.library.book.hang.spoken") else t("app.library.book.pull.spoken")) {
                     if (state.pulled == slot.key) hands.lift(book) else state.pull(slot.key)
                     true
                 }
-                onLongClick("Меню") { state.openMenu(book, menuPlace(state, book, density)); true }
-                customActions = listOf(CustomAccessibilityAction(if (book.here) "Читать" else "Скачать") {
+                onLongClick(t("app.library.book.menu.spoken")) { state.openMenu(book, menuPlace(state, book, density)); true }
+                customActions = listOf(CustomAccessibilityAction(if (book.here) t("ui.read") else t("ui.download")) {
                     if (book.here) hands.read(book, null) else hands.fetch(book, false)
                     true
                 })
@@ -321,7 +322,7 @@ private fun StandingBook(frame: Frame, state: ShelfState, slot: RowSlot, art: Sp
                         // When another book is opened the word goes here before it comes there: never two of them say it.
                         fading(stand.gap * rest, ROW_EMPTY, spine.high) {
                             val number = if (book.series.isEmpty()) "" else book.number
-                            drawEmpty(spine.high, number, if (named) book.name else "открыта", named, touch.at, c, art.pens, said = (stand.gap * 2f - 1f).coerceIn(0f, 1f))
+                            drawEmpty(spine.high, number, gone, named, touch.at, c, art.pens, said = (stand.gap * 2f - 1f).coerceIn(0f, 1f))
                         }
                     }
                     val there = 1f - stand.gap
@@ -449,21 +450,12 @@ private fun WholeArt(frame: Frame, state: ShelfState, art: SpineArt) {
     LaunchedEffect(art, wide) { art.bringCover(wide, still) }
 }
 
-/** How far a book is, in words. */
-internal fun wayOf(book: Book): String = when (book.way) {
-    Way.Unread -> "Не${NBSP}начата"
-    Way.Reading -> "Прочитано ${progress(book.percent)}$NBSP%"
-    Way.Finished -> "Прочитана"
-    Way.Cloud -> "В${NBSP}Dropbox"
-}
-
-/** A book as it is read aloud. */
-internal fun spoken(book: Book): String = listOfNotNull(
-    book.name, book.author.ifEmpty { null },
-    if (book.series.isEmpty()) null else "«${book.series}»" + if (book.number.isEmpty()) "" else ", книга ${book.number}",
-    wayOf(book).replaceFirstChar(Char::lowercase),
-    if (book.stars > 0) "оценка ${book.stars}" else null, if (book.liked) "в избранном" else null,
-).joinToString(", ")
+/** A book as it is read aloud. What holds its words together is only for the eye. */
+internal fun spoken(book: Book): String = listed(listOfNotNull(
+    book.name, book.author.ifEmpty { null }, book.inSeries.ifEmpty { null },
+    if (book.way == Way.Reading) t("app.library.book.reading.spoken.in", "percent" to stateOf(book)) else stateOf(book, inside = true),
+    if (book.stars > 0) t("app.library.book.stars.spoken.in", "n" to book.stars) else null, if (book.liked) t("app.library.book.liked.spoken.in") else null,
+)).replace(NBSP, " ")
 
 private fun menuPlace(state: ShelfState, book: Book, density: Float): Rect =
     state.seat(book.id)?.let { Rect(it.left * density, it.top * density, (it.left + it.wide) * density, (it.top + it.high) * density) } ?: Rect.Zero

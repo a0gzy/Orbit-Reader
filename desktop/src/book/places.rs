@@ -191,7 +191,7 @@ mod tests {
             let heading = Heading { name: name.into(), ..Heading::default() };
             Chapter::list([(heading, 10, words)])[0].heading.name.clone()
         };
-        assert_eq!(named("Cover", 0), t("titles.cover"));
+        assert_eq!(named("Cover", 0), t("reader.cover"));
         assert_eq!((named("Cover", 900).as_ref(), named("Notes", 0).as_ref()), ("Cover", "Notes"));
     }
 

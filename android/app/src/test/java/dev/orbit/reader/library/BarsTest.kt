@@ -1,10 +1,14 @@
 package dev.orbit.reader.library
 
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.core.BookCard
-import dev.orbit.reader.core.RemoteBook
 import dev.orbit.reader.core.ShelfGroup
+import dev.orbit.reader.core.ShelfSort
 import dev.orbit.reader.library.BarPlan.AddAs
+import dev.orbit.reader.say.Language
+import dev.orbit.reader.say.Say
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,12 +99,37 @@ class BarsTest {
     @Test
     fun theShelfIsCalledByWhatWasChosenFromIt() {
         val all = listOf(true, true, true)
-        assertEquals("Все книги", shelfName(ShelfGroup.ALL, all, onlyCloud = false))
-        assertEquals("Избранное", shelfName(ShelfGroup.FAVORITES, all, onlyCloud = false))
-        assertEquals("Прочитанные", shelfName(ShelfGroup.ALL, listOf(false, false, true), onlyCloud = false))
-        assertEquals("Читаю, прочитанные", shelfName(ShelfGroup.SERIES, listOf(false, true, true), onlyCloud = false))
-        assertEquals("Избранное, неначатые", shelfName(ShelfGroup.FAVORITES, listOf(true, false, false), onlyCloud = false))
-        assertEquals("Только в Dropbox", shelfName(ShelfGroup.ALL, listOf(false, false, true), onlyCloud = true))
+        assertEquals(ShelfName("Все книги", all = true), shelfName(ShelfGroup.ALL, all, onlyCloud = false))
+        // Divided it is still whole.
+        assertEquals(ShelfName("Все книги", all = true), shelfName(ShelfGroup.SERIES, all, onlyCloud = false))
+        assertEquals(ShelfName("Избранное", all = false), shelfName(ShelfGroup.FAVORITES, all, onlyCloud = false))
+        assertEquals(ShelfName("Прочитанные", all = false), shelfName(ShelfGroup.ALL, listOf(false, false, true), onlyCloud = false))
+        assertEquals(ShelfName("Читаю, прочитанные", all = false), shelfName(ShelfGroup.SERIES, listOf(false, true, true), onlyCloud = false))
+        assertEquals(ShelfName("Избранное, не начатые", all = false), shelfName(ShelfGroup.FAVORITES, listOf(true, false, false), onlyCloud = false))
+        assertEquals(ShelfName("Только в Dropbox", all = false), shelfName(ShelfGroup.ALL, listOf(false, false, true), onlyCloud = true))
+        assertEquals(ShelfName("Только в Dropbox", all = false), shelfName(ShelfGroup.ALL, all, onlyCloud = true))
+    }
+
+    /** The app outlives a change of its language: nothing may keep the words of the one before. */
+    @Test
+    fun noWordOutlivesItsLanguage() {
+        fun words() = listOf(groupWords(ShelfGroup.ALL), sortWords(ShelfSort.ADDED), kindWords(0), Unseen.Favorites.title, shelfName(ShelfGroup.ALL, listOf(true, true, true), onlyCloud = false).words)
+        val russian = words()
+        assertEquals(listOf("Все книги", "Сначала новые", "Не начатые", "В избранном пока пусто", "Все книги"), russian)
+        Say.language = Language.En
+        try {
+            for ((before, now) in russian.zip(words())) assertNotEquals(before, now)
+        } finally {
+            Say.language = Language.Ru
+        }
+    }
+
+    /** As far as one sees it from the books themselves. */
+    @Test
+    fun aShelfOfBooksThatWaitIsCalledSo() {
+        fun shelf(vararg ways: Way) = Shelf(listOf(Group("", ways.mapIndexed { at, way -> Book("b$at", "Книга $at", "", "", "", null, way, 0f, 0, false, 4, null, null) })), known = true)
+        assertEquals(ShelfName("Только в Dropbox", all = false), wholeName(shelf(Way.Cloud, Way.Cloud)))
+        for (one in listOf(shelf(Way.Cloud, Way.Reading), shelf(Way.Finished), shelf(), Shelf())) assertEquals(ShelfName("Все книги", all = true), wholeName(one))
     }
 
     @Test
@@ -110,9 +139,9 @@ class BarsTest {
         assertEquals(Exchange.Running, exchangeOf(signedIn = true, syncing = true, refused = false))
         assertEquals(Exchange.Failed, exchangeOf(signedIn = true, syncing = false, refused = false, failed = true))
         assertEquals(Exchange.Fine, exchangeOf(signedIn = true, syncing = false, refused = false))
-        assertNull(statusWords(Exchange.Off, "Синхронизировано"))
+        assertNull(statusWords(Exchange.Off, "Обмен был в 12:40"))
         assertEquals("Войти заново", statusWords(Exchange.Refused, null))
-        assertEquals("Синхронизировано в 12:40", statusWords(Exchange.Fine, "Синхронизировано в 12:40"))
+        assertEquals("Обмен был в 12:40", statusWords(Exchange.Fine, "Обмен был в 12:40"))
         assertNull(statusWords(Exchange.Fine, "Позиция планшета принята: Тысяча звёзд над озером, 71 %"))
     }
 
@@ -124,18 +153,25 @@ class BarsTest {
                 updatedAt = 0uL, series = null, seriesIndex = null, tags = emptyList(), favorite = false, category = "", rating = 0u.toUByte(),
             )
         )
-        val waits = bookOf(RemoteBook(name = "Маяк.epub", size = 2_400_000uL, rev = "", contentHash = null, serverModified = "", bookId = null), null)
+        val waits = bookOf(remote("Маяк.epub", size = 2_400_000uL), null)
         val done = ArrayList<String>()
         val hands = Hands(read = { _, _ -> done += "read" }, remove = { done += "remove" }, fetch = { _, opens -> done += if (opens) "fetch and read" else "fetch" })
         val lines = menuOf(here, hands)
-        assertEquals(listOf("Читать", "О книге", "Информация", "В избранное", "Убрать с полки"), lines.map { it.words })
+        val pick = dev.orbit.reader.say.t("ui.edition.pick")
+        val check = dev.orbit.reader.say.t("ui.edition.fetch")
+        assertEquals(listOf("Читать", "О книге", "Информация", pick, check, "В избранное", "Снять с полки"), lines.map { it.words })
+        assertTrue(menuOf(here, hands.copy(clouds = emptyList())).none { it.words == check })
         // What cannot be undone at once stands apart and looks different.
         assertTrue(lines.last().apart && lines.last().wrong && lines.count { it.wrong } == 1)
         lines.first().action()
         // Into Dropbox only for somebody who is signed in.
-        assertTrue(menuOf(here, Hands(upload = {})).any { it.words == "Сохранить в Dropbox" })
+        // One line for each cloud where it does not lie yet.
+        fun sent(vararg shores: CloudKind) = menuOf(here, Hands(shores = { shores.toList() })).map { it.words.replace('\u00A0', ' ') }.filter { it.startsWith("Отправить") }
+        assertEquals(listOf("Отправить в Google Диск"), sent(CloudKind.DRIVE))
+        assertEquals(listOf("Отправить в Dropbox", "Отправить в Google Диск"), sent(CloudKind.DROPBOX, CloudKind.DRIVE))
+        assertEquals(emptyList<String>(), sent())
         val other = menuOf(waits, hands)
-        assertEquals(listOf("Скачать и читать", "Только скачать", "Все файлы в Dropbox", "Убрать с полки"), other.map { it.words })
+        assertEquals(listOf("Скачать и читать", "Только скачать", "Все файлы в Dropbox", "Снять с полки"), other.map { it.words })
         assertEquals("2,4 МБ", other.first().hint!!.replace('\u00A0', ' '))
         (other.take(2) + other.last()).forEach { it.action() }
         assertEquals(listOf("read", "fetch and read", "fetch", "remove"), done)
@@ -157,6 +193,8 @@ class BarsTest {
             Book("a", title, "Лев Островский", "Хроники", "2", null, way, percent, stars, false, chapters, null, null)
         assertEquals("Маяк, Лев Островский, «Хроники», книга 2, прочитано 34 %", spoken(book(Way.Reading, 0.34f)).replace('\u00A0', ' '))
         assertEquals("Маяк, Лев Островский, «Хроники», книга 2, прочитана, оценка 4", spoken(book(Way.Finished, 1f, 4)))
+        // Under a cover the same words begin a line, or go on behind the number.
+        assertEquals(listOf("Не начата", "не начата", "Прочитана", "прочитана", "", ""), listOf(book(Way.Unread), book(Way.Finished, 1f), book(Way.Finished, 1f, 4)).flatMap { listOf(cardWords(it), cardWords(it, inside = true)) }.map { it.replace('\u00A0', ' ') })
         assertEquals("21 глава", lengthOf(book(Way.Unread)).replace('\u00A0', ' '))
         assertEquals("21 глава, 19 ч", lengthOf(book(Way.Unread), 1150).replace('\u00A0', ' '))
         assertEquals("21 глава, 2 ч 40 мин", lengthOf(book(Way.Unread), 163).replace('\u00A0', ' '))

@@ -72,12 +72,23 @@ import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.turning
 import dev.orbit.reader.reader.Fonts
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** What can be set about a page, one group at a time under the living page. */
-internal enum class PageGroup(val label: String) { Text("Текст"), Margins("Поля"), Papers("Цвета"), Light("Свет"), Names("Имена") }
+internal enum class PageGroup {
+    Text, Margins, Papers, Light, Names;
+
+    val label: String
+        get() = when (this) {
+            Text -> t("app.settings.page.tab.text")
+            Margins -> t("app.settings.page.tab.margins")
+            Papers -> t("app.settings.page.tab.colours")
+            Light -> t("app.settings.page.tab.light")
+            Names -> t("app.settings.page.tab.names")
+        }
+}
 
 /**
  * The page while somebody reads. It stays in sight, whatever is changed: on a wide screen it hangs beside the controls as a whole sheet, as on the
@@ -119,7 +130,7 @@ internal fun PagePart(settings: Settings, opened: Opened, place: Place) {
             val gap = if (place.wide >= 900.dp) 30.dp else 26.dp
             val words = (place.inner * 0.42f).coerceIn(326.dp, 372.dp)
             Column(Modifier.width(words).fillMaxHeight().imePadding().padding(top = place.top)) {
-                Head(SettingsPart.Page, words, Modifier.padding(bottom = 10.dp), about = "Справа страница, на ней всё видно сразу")
+                Head(SettingsPart.Page, words, Modifier.padding(bottom = 10.dp), about = t("app.settings.page.about.right"))
                 tabs(Modifier)
                 controls(Modifier.weight(1f), 0.dp)
             }
@@ -174,13 +185,13 @@ private fun Modifier.tall(high: () -> Dp): Modifier = layout { measurable, const
 /** Letters and lines. */
 @Composable
 internal fun TextControls(settings: Settings, side: Dp) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Slide("Размер букв", "${settings.fontSize.roundToInt()}", settings.fontSize, SIZES) { settings.fontSize = it }
+    Slide(t("app.settings.size"), "${settings.fontSize.roundToInt()}", settings.fontSize, SIZES) { settings.fontSize = it }
     FontCards(settings, side)
-    Slide("Между строками", decimalTold(settings.lineSpacing), settings.lineSpacing, LINES) { settings.lineSpacing = it }
+    Slide(t("app.settings.lines"), decimalTold(settings.lineSpacing), settings.lineSpacing, LINES) { settings.lineSpacing = it }
     val space = settings.paragraphSpacing
-    Slide("Между абзацами", if (space < 0.05f) "нет" else decimalTold(space, 1), space, PARAGRAPHS) { settings.paragraphSpacing = it }
-    Slide("Отступ первой строки", if (settings.indent < 0.1f) "нет" else decimalTold(settings.indent, 1), settings.indent, INDENTS) { settings.indent = it }
-    Toggle("Ровный правый край", settings.justify, hint = "Слова переносятся") { settings.justify = it }
+    Slide(t("app.settings.paragraphs"), if (space < 0.05f) t("app.settings.paragraphs.none") else decimalTold(space, 1), space, PARAGRAPHS) { settings.paragraphSpacing = it }
+    Slide(t("app.settings.indent"), if (settings.indent < 0.1f) t("app.settings.indent.none") else decimalTold(settings.indent, 1), settings.indent, INDENTS) { settings.indent = it }
+    Toggle(t("app.settings.justify"), settings.justify, hint = t("app.settings.justify.hint")) { settings.justify = it }
 }
 
 /**
@@ -200,18 +211,18 @@ internal fun MarginControls(settings: Settings, screen: DpSize, hold: (Margin?) 
         hear(null)
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Slide("По бокам", percentTold(settings.margins), settings.margins, SIDES, holds = told(Margin.Sides)) { settings.margins = it }
-        Slide("Сверху и снизу", percentTold(settings.topBottom), settings.topBottom, EDGES, holds = told(Margin.Edges)) { settings.topBottom = it }
-        val hint = if (lineFits(settings.topBottom)) "Где вы во${NBSP}всей книге" else "Появится, когда поле снизу станет больше"
-        Toggle("Линия внизу страницы", settings.bookLine, hint = hint) { settings.bookLine = it }
+        Slide(t("app.settings.margins.sides"), percentTold(settings.margins), settings.margins, SIDES, holds = told(Margin.Sides)) { settings.margins = it }
+        Slide(t("app.settings.margins.edges"), percentTold(settings.topBottom), settings.topBottom, EDGES, holds = told(Margin.Edges)) { settings.topBottom = it }
+        val hint = if (lineFits(settings.topBottom)) t("app.settings.line.hint") else t("app.settings.line.hint.no.room")
+        Toggle(t("app.settings.line"), settings.bookLine, hint = hint) { settings.bookLine = it }
         if (maxOf(screen.width, screen.height).value >= SPREAD) {
             val one = settings.scrollMode
-            Toggle("Две страницы рядом", settings.spread, hint = if (one) "При прокрутке страница всегда одна" else "На горизонтальном экране") {
+            Toggle(t("app.settings.spread"), settings.spread, hint = if (one) t("app.settings.spread.hint.scroll") else t("app.settings.spread.hint")) {
                 settings.spread = it
                 switched++
             }
             Opening(settings.spread && !one) {
-                Slide("Между страницами", percentTold(settings.gutter), settings.gutter, MIDDLE, holds = told(Margin.Middle)) { settings.gutter = it }
+                Slide(t("app.settings.margins.middle"), percentTold(settings.gutter), settings.gutter, MIDDLE, holds = told(Margin.Middle)) { settings.gutter = it }
             }
         }
     }
@@ -234,7 +245,7 @@ private fun FontCards(settings: Settings, side: Dp) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val key = Fonts.add(context, uri)
-        if (key == null) layers.say("Это не файл шрифта: нужен TTF или OTF") else {
+        if (key == null) layers.say(t("app.settings.font.file.wrong")) else {
             settings.font = key
             added = Fonts.added(context)
         }
@@ -251,10 +262,10 @@ private fun FontCards(settings: Settings, side: Dp) {
         val ends = if (side > 0.dp || LocalLook.current.goal.eink) Modifier else Modifier.fading(scroll)
         Row(Modifier.outward(side).then(ends).horizontalScroll(scroll).padding(horizontal = side), Arrangement.spacedBy(10.dp)) {
             for ((key, label) in all) card(key, label, Modifier.width(CARD))
-            card(null, "Из файла", Modifier.width(CARD))
+            card(null, t("app.settings.font.file.short"), Modifier.width(CARD))
         }
         val own = added.firstOrNull { it.first == settings.font }
-        if (own != null) PlainButton("Удалить шрифт «${own.second}»", Modifier.offset(x = (-14).dp), sign = Signs.TRASH, colour = { quiet }) {
+        if (own != null) PlainButton(t("app.settings.font.remove.button", "name" to own.second), Modifier.offset(x = (-14).dp), sign = Signs.TRASH, colour = { quiet }) {
             Fonts.remove(own.first)
             settings.font = "serif"
             added = Fonts.added(context)
@@ -286,7 +297,7 @@ private fun FontCard(key: String?, label: String, chosen: Boolean, modifier: Mod
             .framed(chosen)
             .clip(shape)
             .clickable(role = if (key == null) Role.Button else Role.RadioButton, onClick = choose)
-            .clearAndSetSemantics { selected = chosen; contentDescription = if (key == null) "Шрифт из файла" else "Шрифт $label" }
+            .clearAndSetSemantics { selected = chosen; contentDescription = if (key == null) t("app.settings.font.file.spoken") else t("app.settings.font.spoken", "name" to label) }
             .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
@@ -294,9 +305,9 @@ private fun FontCard(key: String?, label: String, chosen: Boolean, modifier: Mod
         Box(Modifier.height(38.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)).wrapContentHeight(unbounded = true), contentAlignment = Alignment.Center) {
             if (key == null) Sign(Signs.PLUS, size = 24.dp) else {
                 val family = remember(key) { FontFamily(Fonts.typeface(key)) }
-                Words("Аа", TextStyle(fontFamily = family, fontSize = 27.sp, lineHeight = 34.sp), maxLines = 1, softWrap = false)
+                Words(t("app.settings.font.letters"), TextStyle(fontFamily = family, fontSize = 27.sp, lineHeight = 34.sp), maxLines = 1, softWrap = false)
             }
         }
-        Words(fontTold(label), sayLetters(12.5f, FontWeight.Medium), align = TextAlign.Center, maxLines = 1) { if (chosen) text else quiet }
+        Words(fontTold(key, label), sayLetters(12.5f, FontWeight.Medium), align = TextAlign.Center, maxLines = 1) { if (chosen) text else quiet }
     }
 }

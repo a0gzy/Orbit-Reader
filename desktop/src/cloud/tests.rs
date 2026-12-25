@@ -1,45 +1,82 @@
-//! The whole part against the stand-in for Dropbox of the core: signing in, rounds, books that are not here, trouble and its end. And the
-//! one that speaks to nobody, for plays.
-use super::*;
+//! The whole part against the stand-ins for the clouds of the core: signing in, rounds, books that are not here, trouble and its end. And the
+//! one that speaks to nobody, for plays. Here Dropbox is alone, as it was up to 0.7.1; `two` has both.
+use super::{door::Client, *};
 use crate::{
-    model::{Away, State, lock},
+    model::{Away, State},
     samples::{check, clear, headless, model},
 };
 use gpui::{AppContext as _, AsyncApp};
-use orbit_core::{books::golden, shelf::Shelf};
+use orbit_core::{books::golden, cloud::Asked, shelf::Shelf};
 use std::{
     cell::RefCell,
     fs,
-    path::{Path, PathBuf},
-    sync::Mutex,
+    io::{Read, Write},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    path::Path,
     time::{Duration, Instant},
 };
 
-/// The core as a phone with the same Dropbox.
-struct Phone {
-    shelf: Mutex<Shelf>,
-    client: dropbox::Dropbox,
+/// The core as a phone with one of these clouds.
+pub struct Phone {
+    pub shelf: Mutex<Shelf>,
+    pub client: Client,
 }
 
 impl Phone {
     /// Rounds until one goes through: this program writes the same file.
-    fn exchange(&self) {
-        let done = (0..20).any(|_| orbit_core::cloud::sync(&self.shelf, &self.client, None, true).complete);
+    pub fn exchange(&self) {
+        let asked = Asked { partners: &[self.client.partner()], resting: &[], moon: self.client.dropbox() };
+        let done = (0..20).any(|_| orbit_core::cloud::exchange(&self.shelf, &asked, None).complete);
         assert!(done, "the phone cannot exchange");
+    }
+
+    /// Where the book with this id stands there.
+    pub fn place(&self, id: &str) -> Option<(usize, usize)> {
+        lock(&self.shelf).progress(id).map(|place| (place.chapter, place.offset))
     }
 }
 
-/// A program without a window, its Dropbox and what it has told.
-struct Stage {
-    folder: PathBuf,
-    server: mock::Shared,
-    set: CloudPrefs,
-    model: Entity<Model>,
-    cloud: Entity<Cloud>,
-    told: Rc<RefCell<Vec<CloudEvent>>>,
+/// The clouds whose requests get no answer until they are let go: as when somebody between here and there throws them away.
+pub type Holds = Arc<Mutex<Vec<Kind>>>;
+
+/// Hands everything on to `there`, but for what goes to a cloud that is held. The first line of a request says to which one a connection goes;
+/// each has its own.
+fn hand_on(stream: TcpStream, there: SocketAddr, holds: &Holds) -> std::io::Result<()> {
+    let other = TcpStream::connect(there)?;
+    let (mut back, mut answers) = (stream.try_clone()?, other.try_clone()?);
+    std::thread::spawn(move || {
+        _ = std::io::copy(&mut answers, &mut back);
+        _ = back.shutdown(Shutdown::Both);
+    });
+    let (mut stream, mut other, mut piece, mut cloud) = (stream, other, [0; 16 * 1024], None);
+    loop {
+        let count = stream.read(&mut piece)?;
+        if count == 0 {
+            return other.shutdown(Shutdown::Write);
+        }
+        let first = String::from_utf8_lossy(&piece[..count.min(64)]).into_owned();
+        let to_dropbox = first.split(' ').nth(1).is_some_and(|path| path.starts_with("/2/") || path.starts_with("/oauth2/"));
+        let cloud = *cloud.get_or_insert(if to_dropbox { Kind::Dropbox } else { Kind::Drive });
+        while lock(holds).contains(&cloud) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        other.write_all(&piece[..count])?;
+    }
 }
 
-fn folder(name: &str) -> PathBuf {
+/// A program without a window, its clouds and what it has told.
+pub struct Stage {
+    pub folder: PathBuf,
+    pub server: mock::Shared,
+    pub google: mock_drive::Shared,
+    pub holds: Holds,
+    pub set: CloudPrefs,
+    pub model: Entity<Model>,
+    pub cloud: Entity<Cloud>,
+    pub told: Rc<RefCell<Vec<CloudEvent>>>,
+}
+
+pub fn folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("orbit-cloud-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(folder.join("there/Apps/Books")).unwrap();
@@ -47,16 +84,39 @@ fn folder(name: &str) -> PathBuf {
 }
 
 impl Stage {
-    fn new(folder: PathBuf, cx: &mut AsyncApp) -> Self {
-        let (server, listener) = (mock::Shared::default(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        let (root, state) = (folder.join("there"), server.clone());
-        std::thread::spawn(move || mock::serve(root, listener, state));
+    pub fn new(folder: PathBuf, cx: &mut AsyncApp) -> Self {
+        let any = || TcpListener::bind("127.0.0.1:0").unwrap();
+        let (server, google, holds) = (mock::Shared::default(), mock_drive::Shared::default(), Holds::default());
+        let (outer, inner) = (any(), any());
+        let (address, there) = (format!("http://{}", outer.local_addr().unwrap()), inner.local_addr().unwrap());
+        let (root, state, other) = (folder.join("there"), server.clone(), google.clone());
+        std::thread::spawn(move || mock_clouds::serve(root, inner, state, other));
+        let held = holds.clone();
+        std::thread::spawn(move || {
+            for stream in outer.incoming().flatten() {
+                let held = held.clone();
+                std::thread::spawn(move || _ = hand_on(stream, there, &held));
+            }
+        });
         let set = CloudPrefs { test_server: Some(address), ..CloudPrefs::default() };
         let (model, cloud) = Self::start(&folder, &set, cx);
-        let mut stage = Self { folder, server, set, model, cloud, told: Rc::default() };
+        let mut stage = Self { folder, server, google, holds, set, model, cloud, told: Rc::default() };
         stage.listen(cx);
         stage
+    }
+
+    /// One that speaks to nobody, or to a server of its own.
+    pub fn alone(folder: &Path, set: CloudPrefs, cx: &mut AsyncApp) -> Self {
+        let (model, cloud) = Self::start(folder, &set, cx);
+        let (server, google, holds) = Default::default();
+        Self { folder: folder.to_owned(), server, google, holds, set, model, cloud, told: Rc::default() }
+    }
+
+    /// The same program is started once more.
+    pub fn restart(&mut self, cx: &mut AsyncApp) {
+        cx.update(|cx| self.model.read(cx).library().flush());
+        (self.model, self.cloud) = Self::start(&self.folder, &self.set, cx);
+        self.listen(cx);
     }
 
     fn start(folder: &Path, set: &CloudPrefs, cx: &mut AsyncApp) -> (Entity<Model>, Entity<Cloud>) {
@@ -76,12 +136,12 @@ impl Stage {
         cx.update(|cx| cx.subscribe(&self.cloud, move |_, event: &CloudEvent, _| list.borrow_mut().push(event.clone())).detach());
     }
 
-    fn cloud<T>(&self, cx: &mut AsyncApp, act: impl FnOnce(&mut Cloud, &mut Context<Cloud>) -> T) -> T {
+    pub fn cloud<T>(&self, cx: &mut AsyncApp, act: impl FnOnce(&mut Cloud, &mut Context<Cloud>) -> T) -> T {
         cx.update(|cx| self.cloud.update(cx, act))
     }
 
     /// Until it is so, but not longer than some seconds.
-    async fn until(&self, cx: &mut AsyncApp, is: impl Fn(&Cloud, &Model) -> bool) -> bool {
+    pub async fn until(&self, cx: &mut AsyncApp, is: impl Fn(&Cloud, &Model) -> bool) -> bool {
         let begun = Instant::now();
         while begun.elapsed() < Duration::from_secs(12) {
             if cx.update(|cx| is(self.cloud.read(cx), self.model.read(cx))) {
@@ -92,29 +152,40 @@ impl Stage {
         false
     }
 
-    async fn sign_in(&self, cx: &mut AsyncApp) -> bool {
+    pub async fn sign_in(&self, cx: &mut AsyncApp) -> bool {
         self.cloud(cx, |cloud, cx| {
-            cloud.ask_code(cx);
+            cloud.sign_in(Kind::Dropbox, cx);
             cloud.give_code(" mock-code ", cx);
         });
-        self.until(cx, |cloud, _| cloud.account() == Account::In && !cloud.busy() && cloud.kept.exchanged.is_some()).await
+        self.until(cx, |cloud, _| cloud.account(Kind::Dropbox) == Account::In && !cloud.busy() && exchanged(cloud).is_some()).await
+    }
+
+    /// A phone that is signed in to this cloud.
+    pub fn device(&self, name: &str, cloud: Kind) -> Phone {
+        let shelf = Shelf::open(&self.folder.join(name), "android").unwrap();
+        let client = Door::new(with(cloud, &self.set)).open(shelf.device()).unwrap();
+        Phone { shelf: Mutex::new(shelf), client }
     }
 
     fn phone(&self) -> Phone {
-        let shelf = Shelf::open(&self.folder.join("phone"), "android").unwrap();
-        Phone { shelf: Mutex::new(shelf), client: dropbox::Dropbox::connect(&config(&self.set), "refresh").unwrap() }
+        self.device("phone", Kind::Dropbox)
     }
 
-    fn lay(&self, name: &str, bytes: &[u8]) {
+    pub fn lay(&self, name: &str, bytes: &[u8]) {
         fs::write(self.folder.join("there/Apps/Books").join(name), bytes).unwrap();
     }
 
-    fn lines(&self, cx: &mut AsyncApp) -> Vec<String> {
+    pub fn lines(&self, cx: &mut AsyncApp) -> Vec<String> {
         self.cloud(cx, |cloud, _| cloud.journal().iter().map(|line| line.text.to_string()).collect())
     }
 }
 
-fn index(model: &Model, title: &str) -> Option<usize> {
+/// The end of the last round with Dropbox that went well.
+fn exchanged(cloud: &Cloud) -> Option<u64> {
+    cloud.side(Kind::Dropbox).kept.exchanged
+}
+
+pub fn index(model: &Model, title: &str) -> Option<usize> {
     model.shelf().books.iter().position(|book| book.title == title)
 }
 
@@ -145,7 +216,9 @@ fn books_come_from_dropbox_and_from_the_folder_and_go_there() {
         check!(shelf.books.len() == 3 && shelf.books.iter().all(|book| book.state == State::Cloud), "{} books", shelf.books.len());
         let at = |title: &str, cx: &mut AsyncApp| cx.update(|cx| index(stage.model.read(cx), title)).unwrap();
         let (epub, fb2, txt) = (at("Golden EPUB", cx), at("Golden FB2", cx), at("golden", cx));
-        check!(shelf.books[epub].away == Some(Away::Folder) && shelf.books[txt].away == Some(Away::Dropbox), "they lie somewhere else");
+        let dropbox = Away::of([Kind::Dropbox]);
+        let lie = [epub, fb2, txt].map(|book| shelf.books[book].away);
+        check!(lie == [Some(Away { folder: true, ..dropbox }), Some(Away::FOLDER), Some(dropbox)], "they lie somewhere else: {lie:?}");
         check!(shelf.books[fb2].cover.as_ref().is_some_and(|cover| cover.is_file()), "no cover");
 
         // From the folder, from Dropbox: the same index, the file laid into the folder.
@@ -169,10 +242,10 @@ fn books_come_from_dropbox_and_from_the_folder_and_go_there() {
         // A book of this computer goes there.
         stage.cloud(cx, |cloud, cx| cloud.fetch(fb2, cx));
         check!(stage.until(cx, |_, model| model.shelf().books[fb2].here()).await, "the third one did not come");
-        stage.cloud(cx, |cloud, cx| cloud.send(fb2, cx));
-        check!(stage.cloud(cx, |cloud, _| cloud.sending(fb2)), "nothing is sent");
-        check!(stage.until(cx, |cloud, _| !cloud.sending(fb2)).await, "it is sent for ever");
-        check!(stage.told.borrow().contains(&CloudEvent::Sent(fb2)), "{:?}", stage.told.borrow());
+        stage.cloud(cx, |cloud, cx| cloud.send(fb2, Kind::Dropbox, cx));
+        check!(stage.cloud(cx, |cloud, _| cloud.sending(fb2, Kind::Dropbox)), "nothing is sent");
+        check!(stage.until(cx, |cloud, _| !cloud.sending(fb2, Kind::Dropbox)).await, "it is sent for ever");
+        check!(stage.told.borrow().contains(&CloudEvent::Sent(fb2, Kind::Dropbox)), "{:?}", stage.told.borrow());
         check!(stage.folder.join("there/Apps/Books/golden.fb2").is_file(), "it is not there");
 
         // Off the shelf it lies in the folder again, at its index and with what was read of it.
@@ -183,7 +256,7 @@ fn books_come_from_dropbox_and_from_the_folder_and_go_there() {
                 model.take_off(epub, cx);
             })
         });
-        let lies = |_: &Cloud, model: &Model| model.shelf().books[epub].away == Some(Away::Folder);
+        let lies = |_: &Cloud, model: &Model| model.shelf().books[epub].away.is_some_and(|away| away.folder);
         check!(stage.until(cx, lies).await, "it is gone for good");
         stage.cloud(cx, |cloud, cx| cloud.fetch(epub, cx));
         let back = |_: &Cloud, model: &Model| model.shelf().books[epub].here();
@@ -260,8 +333,11 @@ fn a_download_shows_its_way_and_can_be_stopped() {
         stage.cloud(cx, |cloud, cx| cloud.fetch(0, cx));
         check!(stage.until(cx, |cloud, _| cloud.fetching(0).is_some_and(|share| share > 0.1)).await, "nothing comes again");
         stage.server.lock().trouble = Some("big".into());
-        check!(stage.until(cx, |cloud, _| cloud.fetching(0).is_none()).await, "it goes on for ever");
-        check!(stage.told.borrow().last() == Some(&CloudEvent::Failed(t("cloud.trouble.later"))), "{:?}", stage.told.borrow());
+        // It is asked again for a quarter of a minute.
+        let over = |cloud: &Cloud, _: &Model| cloud.fetching(0).is_none();
+        check!(stage.until(cx, over).await || stage.until(cx, over).await, "it goes on for ever");
+        let later = CloudEvent::Failed(fill_of(Kind::Dropbox, "cloud.trouble.later", &[]));
+        check!(stage.told.borrow().last() == Some(&later), "{:?}", stage.told.borrow());
         // A line that breaks off again and again is no trouble as long as something comes.
         (stage.server.lock().trouble, stage.server.lock().pace) = (None, None);
         stage.cloud(cx, |cloud, cx| cloud.fetch(0, cx));
@@ -335,30 +411,29 @@ fn trouble_is_told_once_and_goes_by_itself() {
             stage.cloud(cx, |cloud, cx| cloud.exchange(cx));
             check!(stage.until(cx, |cloud, _| !cloud.busy()).await, "a round without an end");
         }
-        let trouble = stage.cloud(cx, |cloud, _| cloud.trouble());
-        check!(trouble == Some(t("cloud.trouble.later")), "{trouble:?}");
+        let trouble = stage.cloud(cx, |cloud, _| cloud.trouble(Kind::Dropbox));
+        check!(trouble == Some(fill_of(Kind::Dropbox, "cloud.trouble.later", &[])), "{trouble:?}");
         check!(stage.lines(cx).len() == quiet + 1, "{:?}", stage.lines(cx));
         // It is all right again.
         stage.server.lock().trouble = None;
         stage.cloud(cx, |cloud, cx| cloud.exchange(cx));
-        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble().is_none()).await, "the trouble stays");
+        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble(Kind::Dropbox).is_none()).await, "the trouble stays");
         check!(stage.lines(cx)[0] == t("cloud.journal.again"), "{:?}", stage.lines(cx));
         // Who has signed in once is signed in after a restart, and the journal is there.
         let lines = stage.lines(cx).len();
-        cx.update(|cx| stage.model.read(cx).library().flush());
-        (stage.model, stage.cloud) = Stage::start(&stage.folder, &stage.set, cx);
-        stage.listen(cx);
-        check!(stage.cloud(cx, |cloud, _| cloud.account()) == Account::In && stage.lines(cx).len() == lines, "somebody else");
+        stage.restart(cx);
+        check!(stage.cloud(cx, |cloud, _| cloud.account(Kind::Dropbox)) == Account::In && stage.lines(cx).len() == lines, "somebody else");
         // Dropbox does not take the sign-in any more.
         stage.server.lock().signed_out = true;
         stage.server.lock().expire_tokens();
         stage.cloud(cx, |cloud, cx| cloud.exchange(cx));
-        check!(stage.until(cx, |cloud, _| cloud.account() == Account::Refused).await, "{:?}", stage.cloud(cx, |cloud, _| cloud.account()));
-        check!(stage.cloud(cx, |cloud, _| cloud.trouble()) == Some(t("cloud.trouble.refused")), "another sentence");
+        check!(stage.until(cx, |cloud, _| cloud.account(Kind::Dropbox) == Account::Refused).await, "{:?}", stage.cloud(cx, |cloud, _| cloud.account(Kind::Dropbox)));
+        let refused = fill_of(Kind::Dropbox, "cloud.trouble.refused", &[]);
+        check!(stage.cloud(cx, |cloud, _| cloud.trouble(Kind::Dropbox)) == Some(refused), "another sentence");
         stage.server.lock().signed_out = false;
-        check!(stage.sign_in(cx).await && stage.cloud(cx, |cloud, _| cloud.trouble()).is_none(), "nobody can sign in again");
-        stage.cloud(cx, |cloud, cx| cloud.leave(cx));
-        check!(stage.cloud(cx, |cloud, _| (cloud.account(), cloud.busy())) == (Account::Out, false), "still in");
+        check!(stage.sign_in(cx).await && stage.cloud(cx, |cloud, _| cloud.trouble(Kind::Dropbox)).is_none(), "nobody can sign in again");
+        stage.cloud(cx, |cloud, cx| cloud.leave(Kind::Dropbox, cx));
+        check!(stage.cloud(cx, |cloud, _| (cloud.account(Kind::Dropbox), cloud.busy())) == (Account::Out, false), "still in");
         Ok(())
     });
     clear(&folder);
@@ -393,28 +468,26 @@ fn a_play_without_a_server_speaks_to_nobody() {
     let folder = folder("alone");
     let place = folder.clone();
     headless(async move |cx| {
-        let set = CloudPrefs::default();
-        let (model, cloud) = Stage::start(&place, &set, cx);
-        let mut stage = Stage { folder: place, server: mock::Shared::default(), set, model, cloud, told: Rc::default() };
+        let mut stage = Stage::alone(&place, CloudPrefs::default(), cx);
         stage.listen(cx);
         let wait = |ms: u64, cx: &mut AsyncApp| cx.background_executor().timer(Duration::from_millis(ms));
         for (code, account, trouble) in [("x1", Account::Refused, true), ("n1", Account::In, true), ("abc", Account::In, false)] {
-            stage.cloud(cx, |cloud, cx| cloud.ask_code(cx));
-            check!(stage.cloud(cx, |cloud, _| cloud.account()) == Account::Asked, "{code}: no code is asked");
+            stage.cloud(cx, |cloud, cx| cloud.sign_in(Kind::Dropbox, cx));
+            check!(stage.cloud(cx, |cloud, _| cloud.account(Kind::Dropbox)) == Account::Asked, "{code}: no code is asked");
             stage.cloud(cx, |cloud, cx| cloud.give_code(code, cx));
             wait(1200, cx).await;
             check!(stage.cloud(cx, |cloud, _| cloud.busy()) == (account == Account::In), "{code}: a round follows the sign-in");
             wait(1700, cx).await;
-            let (found, wrong, busy) = stage.cloud(cx, |cloud, _| (cloud.account(), cloud.trouble().is_some(), cloud.busy()));
+            let (found, wrong, busy) = stage.cloud(cx, |cloud, _| (cloud.account(Kind::Dropbox), cloud.trouble(Kind::Dropbox).is_some(), cloud.busy()));
             check!((found, wrong, busy) == (account, trouble, false), "{code}: {found:?}, trouble {wrong}, busy {busy}");
         }
-        let signed = stage.told.borrow().iter().filter(|event| **event == CloudEvent::SignedIn).count();
+        let signed = stage.told.borrow().iter().filter(|event| **event == CloudEvent::SignedIn(Kind::Dropbox)).count();
         check!(signed == 2, "{:?}", stage.told.borrow());
-        stage.cloud(cx, |cloud, cx| cloud.leave(cx));
+        stage.cloud(cx, |cloud, cx| cloud.leave(Kind::Dropbox, cx));
         // An empty code is none, and nobody fetches a book that is not there.
         stage.cloud(cx, |cloud, cx| cloud.give_code("  ", cx));
         stage.cloud(cx, |cloud, cx| cloud.fetch(7, cx));
-        check!(stage.cloud(cx, |cloud, _| cloud.account() == Account::Out && cloud.fetching(7).is_none()), "something began");
+        check!(stage.cloud(cx, |cloud, _| cloud.account(Kind::Dropbox) == Account::Out && cloud.fetching(7).is_none()), "something began");
         Ok(())
     });
     clear(&folder);
@@ -451,14 +524,13 @@ fn a_code_is_wrong_only_when_dropbox_does_not_take_it() {
                 Some(status) => drop(std::thread::spawn(move || answers(listener, status))),
                 None => drop(listener),
             }
-            let (model, cloud) = Stage::start(&place, &set, cx);
-            let stage = Stage { folder: place.clone(), server: mock::Shared::default(), set, model, cloud, told: Rc::default() };
+            let stage = Stage::alone(&place, set, cx);
             stage.cloud(cx, |cloud, cx| {
-                cloud.ask_code(cx);
+                cloud.sign_in(Kind::Dropbox, cx);
                 cloud.give_code("mock-code", cx);
             });
-            check!(stage.until(cx, |cloud, _| cloud.account() != Account::Checking).await, "{status:?}: checked for ever");
-            let found = stage.cloud(cx, |cloud, _| (cloud.account(), cloud.trouble()));
+            check!(stage.until(cx, |cloud, _| cloud.account(Kind::Dropbox) != Account::Checking).await, "{status:?}: checked for ever");
+            let found = stage.cloud(cx, |cloud, _| (cloud.account(Kind::Dropbox), cloud.trouble(Kind::Dropbox)));
             check!(found == (account, Some(t(sentence))), "{status:?}: {found:?}");
         }
         Ok(())
@@ -470,9 +542,9 @@ fn a_code_is_wrong_only_when_dropbox_does_not_take_it() {
 #[test]
 fn a_sign_in_that_windows_does_not_keep_is_no_wrong_code() {
     let (key, token) = (format!("orbit-test-long-{}", std::process::id()), "sl.secret".repeat(400));
-    let error = vault::write(&key, &token).unwrap_err();
-    let _ = vault::forget(&key);
-    let (account, why) = not_signed_in(&format!("{NOT_KEPT}{error}"));
+    let error = vault::write(Kind::Dropbox, &key, &token).unwrap_err();
+    let _ = vault::forget(Kind::Dropbox, &key);
+    let (account, why) = not_signed_in(&NotIn::Kept(error));
     assert_eq!(account, Account::Out);
     assert!(why != t("cloud.trouble.code") && why.contains("Windows") && !why.contains("os error") && !why.contains("secret"), "{why}");
 }
@@ -487,14 +559,13 @@ fn a_play_that_signs_in_once_more_counts_no_page() {
         let file = stage.folder.join("golden.epub");
         fs::write(&file, golden::epub()).unwrap();
         cx.update(|cx| stage.model.update(cx, |model, cx| model.bring(&file, cx))).await;
-        stage.cloud(cx, |cloud, cx| cloud.pretend(Account::In, cx));
-        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.kept.exchanged.is_some()).await, "no round");
+        stage.cloud(cx, |cloud, cx| cloud.pretend(Kind::Dropbox, Account::In, cx));
+        check!(stage.until(cx, |cloud, _| !cloud.busy() && exchanged(cloud).is_some()).await, "no round");
         // A page without a network, and the next start.
         stage.server.lock().trouble = Some("orbit-progress".into());
         cx.update(|cx| stage.model.update(cx, |model, cx| model.go(0, (2, 3).into(), cx)));
-        cx.update(|cx| stage.model.read(cx).library().flush());
-        (stage.model, stage.cloud) = Stage::start(&stage.folder, &stage.set, cx);
-        stage.cloud(cx, |cloud, cx| cloud.pretend(Account::In, cx));
+        stage.restart(cx);
+        stage.cloud(cx, |cloud, cx| cloud.pretend(Kind::Dropbox, Account::In, cx));
         check!(stage.cloud(cx, |cloud, _| cloud.busy()), "no round begins");
         let library = cx.update(|cx| stage.model.read(cx).library());
         library.flush();
@@ -503,8 +574,8 @@ fn a_play_that_signs_in_once_more_counts_no_page() {
         // With a network they have it.
         check!(stage.until(cx, |cloud, _| !cloud.busy()).await, "a round without an end");
         stage.server.lock().trouble = None;
-        stage.cloud(cx, |cloud, cx| cloud.pretend(Account::In, cx));
-        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble().is_none()).await, "{:?}", stage.lines(cx));
+        stage.cloud(cx, |cloud, cx| cloud.pretend(Kind::Dropbox, Account::In, cx));
+        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble(Kind::Dropbox).is_none()).await, "{:?}", stage.lines(cx));
         check!(lock(library.shelf()).unsure_pages().is_empty() && there(&stage) == Some((2, 3)), "Dropbox has {:?}", there(&stage));
         Ok(())
     });
@@ -580,12 +651,12 @@ fn a_page_turned_before_the_network_is_back() {
         stage.server.lock().trouble = Some("orbit-progress".into());
         stage.cloud(cx, |cloud, cx| cloud.present(false, false, cx));
         stage.cloud(cx, |cloud, cx| cloud.present(true, true, cx));
-        check!(stage.until(cx, |cloud, _| cloud.trouble().is_some() && !cloud.busy()).await, "no trouble");
+        check!(stage.until(cx, |cloud, _| cloud.trouble(Kind::Dropbox).is_some() && !cloud.busy()).await, "no trouble");
         cx.update(|cx| stage.model.update(cx, |model, cx| model.go(0, (1, 3).into(), cx)));
         cx.background_executor().timer(Duration::from_millis(700)).await;
         stage.server.lock().trouble = None;
         stage.cloud(cx, |cloud, cx| cloud.exchange(cx));
-        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble().is_none()).await, "the trouble stays");
+        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble(Kind::Dropbox).is_none()).await, "the trouble stays");
         let asked = cx.update(|cx| stage.model.read(cx).elsewhere(0).is_some());
         check!(asked, "nobody is asked, and Dropbox has {:?} now instead of (2, 9) of the phone", there(&stage));
         Ok(())
@@ -649,7 +720,7 @@ fn the_example_and_back_while_a_book_comes() {
             check!(other, "no other shelf");
             cx.background_executor().timer(Duration::from_millis(100)).await;
         }
-        cx.update(|cx| stage.cloud.update(cx, |cloud, _| cloud.account = Account::Out));
+        cx.update(|cx| stage.cloud.update(cx, |cloud, _| cloud.side_mut(Kind::Dropbox).account = Account::Out));
         // Now he reads for five minutes. It is on the disk.
         cx.update(|cx| {
             stage.model.update(cx, |model, cx| {
@@ -843,14 +914,14 @@ fn a_typing_error_in_the_folder_of_dropbox() {
     headless(async move |cx| {
         let stage = Stage::new(place, cx);
         check!(stage.sign_in(cx).await, "not signed in");
-        stage.cloud(cx, |cloud, _| cloud.kept.exchanged = None);
+        stage.cloud(cx, |cloud, _| cloud.side_mut(Kind::Dropbox).kept.exchanged = None);
         cx.update(|cx| prefs::change(cx, |prefs| prefs.cloud.root = "/Apps/Bokks".into()));
         check!(
-            stage.until(cx, |cloud, _| !cloud.busy() && (cloud.kept.exchanged.is_some() || cloud.trouble().is_some())).await,
+            stage.until(cx, |cloud, _| !cloud.busy() && (exchanged(cloud).is_some() || cloud.trouble(Kind::Dropbox).is_some())).await,
             "no round"
         );
         cx.background_executor().timer(Duration::from_millis(1500)).await;
-        let (sentence, trouble) = stage.cloud(cx, |cloud, _| (cloud.sentence(), cloud.trouble()));
+        let (sentence, trouble) = stage.cloud(cx, |cloud, _| (cloud.sentence(Kind::Dropbox), cloud.trouble(Kind::Dropbox)));
         let made = stage.folder.join("there/Apps/Bokks/orbit-progress-v1.json").is_file();
         check!(trouble.is_some() && !made, "a new folder in Dropbox: {made}; trouble: {trouble:?}; the bar says: {sentence}");
         // Its name is said. Neither a book nor the end of the program makes it.
@@ -858,13 +929,13 @@ fn a_typing_error_in_the_folder_of_dropbox() {
         let file = stage.folder.join("golden.epub");
         fs::write(&file, golden::epub()).unwrap();
         cx.update(|cx| stage.model.update(cx, |model, cx| model.bring(&file, cx))).await;
-        stage.cloud(cx, |cloud, cx| cloud.send(0, cx));
-        check!(stage.until(cx, |cloud, _| !cloud.sending(0)).await, "it is sent for ever");
+        stage.cloud(cx, |cloud, cx| cloud.send(0, Kind::Dropbox, cx));
+        check!(stage.until(cx, |cloud, _| !cloud.sending(0, Kind::Dropbox)).await, "it is sent for ever");
         stage.cloud(cx, |cloud, cx| cloud.goodbye(cx)).await;
         check!(!stage.folder.join("there/Apps/Bokks").exists(), "the folder was made: {:?}", stage.told.borrow());
         // Whoever presses the button wants it.
         stage.cloud(cx, |cloud, cx| cloud.exchange(cx));
-        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble().is_none()).await, "{:?}", stage.lines(cx));
+        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.trouble(Kind::Dropbox).is_none()).await, "{:?}", stage.lines(cx));
         check!(stage.folder.join("there/Apps/Bokks/orbit-progress-v1.json").is_file(), "it was not made");
         Ok(())
     });
@@ -998,7 +1069,7 @@ fn signing_out_ends_a_download() {
         check!(stage.until(cx, |_, model| index(model, "big").is_some()).await, "no book");
         stage.cloud(cx, |cloud, cx| cloud.fetch(0, cx));
         check!(stage.until(cx, |cloud, _| cloud.fetching(0).is_some_and(|share| share > 0.1)).await, "nothing comes");
-        stage.cloud(cx, |cloud, cx| cloud.leave(cx));
+        stage.cloud(cx, |cloud, cx| cloud.leave(Kind::Dropbox, cx));
         cx.background_executor().timer(Duration::from_millis(2500)).await;
         let state = cx.update(|cx| stage.model.read(cx).shelf().books[0].state);
         let events = stage.told.borrow().clone();
@@ -1022,17 +1093,17 @@ fn another_account_gets_no_folder_that_nobody_wanted() {
         fs::create_dir_all(stage.folder.join("there/My/Library")).unwrap();
         cx.update(|cx| prefs::change(cx, |prefs| prefs.cloud.root = "/My/Library".into()));
         check!(stage.sign_in(cx).await, "not signed in: {:?} {:?}", stage.told.borrow(), stage.lines(cx));
-        stage.cloud(cx, |cloud, cx| cloud.leave(cx));
+        stage.cloud(cx, |cloud, cx| cloud.leave(Kind::Dropbox, cx));
         // The other account has nothing of it.
         fs::remove_dir_all(stage.folder.join("there/My")).unwrap();
         stage.cloud(cx, |cloud, cx| {
-            cloud.ask_code(cx);
+            cloud.sign_in(Kind::Dropbox, cx);
             cloud.give_code(" mock-code ", cx);
         });
-        check!(stage.until(cx, |cloud, _| cloud.account() == Account::In).await, "not signed in again");
-        check!(stage.until(cx, |cloud, _| !cloud.busy() && cloud.rounds.going.is_none()).await, "a round without an end");
+        check!(stage.until(cx, |cloud, _| cloud.account(Kind::Dropbox) == Account::In).await, "not signed in again");
+        check!(stage.until(cx, |cloud, _| !cloud.busy()).await, "a round without an end");
         cx.background_executor().timer(Duration::from_millis(500)).await;
-        let (made, trouble) = (stage.folder.join("there/My").exists(), stage.cloud(cx, |cloud, _| cloud.trouble()));
+        let (made, trouble) = (stage.folder.join("there/My").exists(), stage.cloud(cx, |cloud, _| cloud.trouble(Kind::Dropbox)));
         check!(!made && trouble.is_some(), "the folder was made: {made}, trouble {trouble:?}, {:?}", stage.lines(cx));
         Ok(())
     });

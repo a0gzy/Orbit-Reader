@@ -17,7 +17,7 @@ class ShelfStateTest {
     private val phone = frameOf(411f, 905f, Edges(top = 32f, bottom = 20f))
 
     private fun scene(books: List<Book>, open: String? = "b0", frame: Frame = tablet) = Shelf(listOf(Group("Море", books)), Counts(books.size), known = true).let { shelf ->
-        Scenery(frame, shelf, open, spinesOf(books.map { it.spineKey }, SpineForm(frame.tall), cuts), pullOf(frame, 1f), "Все книги", { it.length * 7f }, { it.length * 6f })
+        Scenery(frame, shelf, open, spinesOf(books.map { it.spineKey }, SpineForm(frame.tall), cuts), pullOf(frame, 1f), ShelfName("Все книги", all = true), { it.length * 7f }, { it.length * 6f })
     }
     private val six = (0..5).map { book(it) }
     private fun shelf(books: List<Book> = six, frame: Frame = tablet) = ShelfState().also { it.show(scene(books, frame = frame)) }
@@ -270,7 +270,7 @@ class ShelfStateTest {
         val kept = with(ShelfState.Saver) { object : androidx.compose.runtime.saveable.SaverScope { override fun canBeSaved(value: Any) = true }.save(state) }!!
         val again = ShelfState.Saver.restore(kept)!!
         // The app has started again; until the core has answered nothing is known, and nothing is forgotten.
-        again.show(Scenery(tablet, Shelf(), null, emptyMap(), pullOf(tablet, 1f), "Все книги", { 0f }, { 0f }))
+        again.show(Scenery(tablet, Shelf(), null, emptyMap(), pullOf(tablet, 1f), ShelfName("Все книги", all = true), { 0f }, { 0f }))
         again.show(scene(many, open = "b30"))
         assertEquals(at, again.roll.at, 0.01f)
         assertEquals("b44", again.pulled?.book)

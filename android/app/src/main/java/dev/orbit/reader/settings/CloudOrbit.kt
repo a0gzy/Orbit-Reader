@@ -34,12 +34,14 @@ import dev.orbit.reader.core.ReportQuery
 import dev.orbit.reader.core.ReportSpan
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.localDay
+import dev.orbit.reader.data.named
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Weighty
 import dev.orbit.reader.look.drawSign
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.deviceNames
 import kotlin.math.PI
 import kotlin.math.sin
@@ -48,7 +50,7 @@ import kotlinx.coroutines.withContext
 
 // The picture of the exchange: the cloud in the middle, and the devices that read together hang like planets on its orbit.
 
-/** A device on the orbit: this one, or one whose reading came through Dropbox. */
+/** A device on the orbit: this one, or one whose reading came through a cloud. */
 @Immutable
 internal data class Device(val name: String, val sign: String, val own: Boolean)
 
@@ -59,7 +61,7 @@ private const val PHONE = "M8 3.5H16V20.5H8ZM11.2 17.5H12.8"
 /** The devices by their ids, this one first; more than fit on the orbit are left out. */
 internal fun devicesOf(ids: List<Pair<String, Boolean>>, tablet: Boolean): List<Device> {
     val names = deviceNames(ids)
-    val own = Device(if (tablet) "этот планшет" else "этот телефон", if (tablet) TABLET else PHONE, own = true)
+    val own = Device(if (tablet) t("app.cloud.this.tablet") else t("app.cloud.this.phone"), if (tablet) TABLET else PHONE, own = true)
     // Of another Android nobody knows whether it is a phone: beside a tablet it mostly is one.
     val others = ids.filter { !it.second }.map { (id, _) ->
         Device(names[id].orEmpty().replaceFirstChar { it.lowercase() }, if (id.startsWith("desktop")) DESK else if (tablet) PHONE else TABLET, own = false)
@@ -91,7 +93,7 @@ internal fun devicePlace(at: Int, count: Int): Float = (0.695f + at / count.toFl
 internal fun CloudOrbit(cloud: Cloud, devices: List<Device>, wide: Dp, high: Dp) {
     val look = LocalLook.current
     val on = cloud.signedIn && !cloud.refused
-    val wrong = on && !cloud.syncing && exchangeWrong(cloud.failed, cloud.status)
+    val wrong = on && !cloud.syncing && exchangeWrong(cloud.failed, cloud.went)
     val way = remember { Animatable(0f) }
     LaunchedEffect(cloud.syncing, look.still) {
         if (cloud.syncing && !look.still) while (true) {
@@ -127,9 +129,15 @@ internal fun CloudOrbit(cloud: Cloud, devices: List<Device>, wide: Dp, high: Dp)
             measurer.measure(it.name, letters, TextOverflow.Ellipsis, maxLines = 2, constraints = Constraints(maxWidth = room))
         }
     }
-    val press = if (on) Modifier.clickable(remember { MutableInteractionSource() }, null, enabled = !cloud.syncing, onClickLabel = "Синхронизировать") { cloud.syncNow() } else Modifier
-    val told = if (!on) "Dropbox не подключён" else if (wrong) "Последний обмен не удался" else "Dropbox подключён"
-    Spacer(Modifier.size(wide, high).then(press).semantics { contentDescription = told + shown.joinToString(prefix = ". Устройства: ") { it.name } }.drawBehind {
+    val press = if (on) Modifier.clickable(remember { MutableInteractionSource() }, null, enabled = !cloud.syncing, onClickLabel = t("app.cloud.now")) { cloud.syncNow() } else Modifier
+    val one = cloud.connected.singleOrNull()
+    val told = when {
+        !cloud.signedIn -> t("cloud.none")
+        wrong || !on -> t("app.cloud.orbit.wrong")
+        one != null -> t("cloud.journal.in", *named(one.kind))
+        else -> t("app.cloud.both.in")
+    }
+    Spacer(Modifier.size(wide, high).then(press).semantics { contentDescription = told + ". " + t("app.cloud.orbit.devices", "names" to shown.joinToString { it.name }) }.drawBehind {
         val c = look.now
         val dp = 1.dp.toPx()
         val r = radius.toPx()

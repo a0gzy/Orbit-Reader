@@ -76,6 +76,8 @@ jobs:
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          GOOGLE_DEVICE_CLIENT_ID: ${{ secrets.GOOGLE_DEVICE_CLIENT_ID }}
+          GOOGLE_DEVICE_CLIENT_SECRET: ${{ secrets.GOOGLE_DEVICE_CLIENT_SECRET }}
         run: |
           if [ -z "$KEYSTORE" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
             echo "::error::Signing secrets are missing; run scripts/set-release-secrets.ps1"
@@ -85,6 +87,8 @@ jobs:
           {
             echo "sdk.dir=$ANDROID_HOME"
             echo "dropbox.appKey=$DROPBOX_APP_KEY"
+            echo "google.deviceClientId=$GOOGLE_DEVICE_CLIENT_ID"
+            echo "google.deviceClientSecret=$GOOGLE_DEVICE_CLIENT_SECRET"
             echo "signing.storeFile=$RUNNER_TEMP/orbit-release.jks"
             echo "signing.storePassword=$STORE_PASSWORD"
             echo "signing.keyAlias=$KEY_ALIAS"
@@ -118,6 +122,8 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
       # The public name of the app at Dropbox, the same as in the APK. A sign-in never leaves the PC of its owner.
       DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+      GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+      GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v5
         with:

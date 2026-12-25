@@ -1,6 +1,6 @@
 //! Words that a compositor treats in their own way: names of the parts of a book, small words that lean on their neighbours,
-//! abbreviations. They are language, not code, and stand in `text/reader.json`.
-use crate::ui::t;
+//! abbreviations. They are those of the books, whatever the program speaks, and stand in `text/books.json`.
+use crate::ui::text;
 use std::sync::LazyLock;
 
 /// Several words, each as characters.
@@ -48,19 +48,19 @@ pub struct Lists {
 
 pub fn lists() -> &'static Lists {
     static LISTS: LazyLock<Lists> = LazyLock::new(|| {
-        let list = |key: &str| Words(t(key).split(' ').map(|word| word.chars().collect()).collect());
+        let list = |key: &str| Words(text::list(key).iter().map(|word| word.chars().collect()).collect());
         Lists {
-            numbered: list("reader.words.numbered"),
-            last: list("reader.words.last"),
-            alone: list("reader.words.alone"),
-            lean: list("reader.words.lean"),
-            follow: list("reader.words.follow"),
-            abbreviations: list("reader.words.abbreviations"),
-            second_abbreviations: list("reader.words.second_abbreviations"),
-            end_a_sentence: list("reader.words.end_a_sentence"),
-            notes: list("reader.words.notes"),
-            behind: list("reader.words.behind"),
-            units: list("reader.words.units"),
+            numbered: list("books.words.numbered"),
+            last: list("books.words.last"),
+            alone: list("books.words.alone"),
+            lean: list("books.words.lean"),
+            follow: list("books.words.follow"),
+            abbreviations: list("books.words.abbreviations"),
+            second_abbreviations: list("books.words.second_abbreviations"),
+            end_a_sentence: list("books.words.end_a_sentence"),
+            notes: list("books.words.notes"),
+            behind: list("books.words.behind"),
+            units: list("books.words.units"),
         }
     });
     &LISTS

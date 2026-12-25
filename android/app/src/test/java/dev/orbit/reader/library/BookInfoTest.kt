@@ -3,6 +3,8 @@ package dev.orbit.reader.library
 import dev.orbit.reader.core.BookCard
 import dev.orbit.reader.core.BookEdit
 import dev.orbit.reader.core.BookInfo
+import dev.orbit.reader.say.Language
+import dev.orbit.reader.say.Say
 import dev.orbit.reader.stats.NBSP
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,5 +124,12 @@ class BookInfoTest {
     @Test
     fun theNumberOfAVolumeStaysWhatItIs() {
         assertEquals(listOf("2", "2,5", "2,25", "1,01", "12,75", "0", "1000", "2024"), listOf(2f, 2.5f, 2.25f, 1.01f, 12.75f, 0f, 1000f, 2024f).map(::numberTyped))
+        // One types it as the language writes it; the core takes both.
+        Say.language = Language.En
+        try {
+            assertEquals(listOf("2.25", "1000"), listOf(2.25f, 1000f).map(::numberTyped))
+        } finally {
+            Say.language = Language.Ru
+        }
     }
 }

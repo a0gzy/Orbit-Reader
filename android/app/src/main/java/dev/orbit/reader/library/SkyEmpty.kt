@@ -31,7 +31,7 @@ import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 
 /** A sky without a book: its orbit waits, and in it the place of the first cover. The buttons are those of every sky, see [SkyButtons]. */
 @Composable
@@ -51,7 +51,7 @@ internal fun SkyEmpty(frame: Frame, letters: SkyLetters, state: SkyState, add: (
                 drawRoundRect(c.title.copy(alpha = if (c.eink) 1f else 0.5f), cornerRadius = CornerRadius(5f * density), style = Stroke(1.3f * density, pathEffect = dashes))
             }
             .clickable(remember { MutableInteractionSource() }, null, enabled = !state.adding, role = Role.Button, onClick = add)
-            .semantics { contentDescription = "Добавить книгу" },
+            .semantics { contentDescription = t("ui.add") },
         contentAlignment = Alignment.Center
     ) { Sign(Signs.PLUS, size = (cover.width * 0.3f).dp, line = 1.4f) { title } }
     Column(
@@ -61,9 +61,9 @@ internal fun SkyEmpty(frame: Frame, letters: SkyLetters, state: SkyState, add: (
             .graphicsLayer { alpha = light() },
         verticalArrangement = Arrangement.Bottom, horizontalAlignment = if (frame.centred) Alignment.CenterHorizontally else Alignment.Start,
     ) {
-        val name = rememberNamed("Здесь пока нет${NBSP}книг", letters.wide, letters.names, ::nameLetters)
+        val name = rememberNamed(t("app.library.sky.empty"), letters.wide, letters.names, ::nameLetters)
         Words(name.text, name.style, Modifier.width(letters.wide.dp).trimmed(name.extra).semantics { heading() }, align, name.lines) { title }
         Spacer(Modifier.height((letters.gaps[1] + 4f).dp))
-        Words("Подойдут EPUB, FB2 и${NBSP}TXT, можно в${NBSP}архиве ZIP", sayLetters(letters.origin + 1f), Modifier.fillMaxWidth(), align, 2) { quiet }
+        Words(t("app.library.sky.empty.how"), sayLetters(letters.origin + 1f), Modifier.fillMaxWidth(), align, 2) { quiet }
     }
 }

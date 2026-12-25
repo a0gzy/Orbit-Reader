@@ -158,6 +158,7 @@ unsafe extern "system" {
     fn SetThreadExecutionState(state: u32) -> u32;
     fn GetProcessTimes(process: isize, created: *mut u64, exited: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     fn K32GetProcessMemoryInfo(process: isize, memory: *mut Memory, size: u32) -> i32;
+    fn GetUserPreferredUILanguages(flags: u32, count: *mut u32, names: *mut u16, long: *mut u32) -> i32;
 }
 
 /// A program with a window gets no console from Windows, and no empty one stands behind it. Started from one, it speaks there.
@@ -307,6 +308,23 @@ pub fn documents() -> PathBuf {
     };
     let home = || std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Documents");
     found.filter(|path| !path.is_empty()).map_or_else(home, PathBuf::from)
+}
+
+/// The languages in which Windows speaks to this person, the first one first: "ru-RU", "en-US". Empty when it does not say.
+pub fn languages() -> Vec<String> {
+    const BY_NAME: u32 = 0x8;
+    let (mut count, mut long) = (0, 0);
+    // SAFETY: without a place for them the call only says how long the names are together.
+    if unsafe { GetUserPreferredUILanguages(BY_NAME, &mut count, null_mut(), &mut long) } == 0 {
+        return Vec::new();
+    }
+    let mut names = vec![0_u16; long as usize];
+    // SAFETY: the place is as long as the call has asked for, and is told how long it is.
+    if unsafe { GetUserPreferredUILanguages(BY_NAME, &mut count, names.as_mut_ptr(), &mut long) } == 0 {
+        return Vec::new();
+    }
+    // One after the other, each with a 0 behind it, and one more at the end.
+    names.split(|&unit| unit == 0).filter(|name| !name.is_empty()).map(String::from_utf16_lossy).collect()
 }
 
 /// Whether Windows itself resizes the window, throws it to the edges of the screen and maximises it by a double click.
@@ -561,6 +579,12 @@ mod tests {
     #[test]
     fn the_documents_are_a_folder() {
         assert!(documents().is_dir(), "{}", documents().display());
+    }
+
+    #[test]
+    fn windows_speaks_some_language() {
+        let names = languages();
+        assert!(!names.is_empty() && names.iter().all(|name| name.len() >= 2 && name.is_ascii() && !name.contains('\0')), "{names:?}");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 package dev.orbit.reader.data
 
+import dev.orbit.reader.say.t
 import java.io.InputStream
 
 // What the name of a file tells about the book in it. The core reads the files; here is only decided what is shown to it, and what it is called
@@ -37,7 +38,7 @@ internal fun titleOf(name: String): String {
 /** The core reads no larger files, and an archive with a whole library in it would not even fit into the memory. */
 internal const val LARGEST = 80_000_000L
 
-internal fun tooLarge(): Nothing = throw IllegalStateException("файл больше 80 МБ")
+internal fun tooLarge(): Nothing = throw IllegalStateException(t("app.charts.file.too.large.in"))
 
 /** Everything a stream gives, `size` bytes as somebody says, but never more than [LARGEST]. */
 internal fun readAll(input: InputStream, size: Long, most: Long = LARGEST): ByteArray {

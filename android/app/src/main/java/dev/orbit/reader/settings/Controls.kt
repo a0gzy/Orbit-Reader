@@ -91,6 +91,7 @@ import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.pulling
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.Finger
 import dev.orbit.reader.stats.rememberTicks
 import dev.orbit.reader.stats.scrub
@@ -180,9 +181,9 @@ internal fun Slide(
         }
         // The buttons are larger than their signs: these stand under the edges of the words.
         Row(Modifier.outward(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Step(Signs.MINUS, "$title, меньше", value > steps.from + 0.0001f) { step(up = false) }
+            Step(Signs.MINUS, t("app.settings.slider.less.spoken", "title" to title), value > steps.from + 0.0001f) { step(up = false) }
             Rail(title, shown, value, steps, Modifier.weight(1f), { finger = it }, { pressed++ }, line, grip, change)
-            Step(Signs.PLUS, "$title, больше", value < steps.to - 0.0001f) { step(up = true) }
+            Step(Signs.PLUS, t("app.settings.slider.more.spoken", "title" to title), value < steps.to - 0.0001f) { step(up = true) }
         }
     }
 }

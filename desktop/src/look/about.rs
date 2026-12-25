@@ -13,7 +13,7 @@ mod words;
 use super::*;
 use crate::{
     book::Place,
-    cloud::CloudEvent,
+    cloud::{CloudEvent, Kind},
     model::{Event, Stir, clock},
     start,
 };
@@ -44,8 +44,8 @@ pub struct About {
     edit: Option<Edit>,
     /// Something that cannot be taken back waits for an answer.
     asks: Option<Question>,
-    /// The book that was sent to Dropbox while the page was open.
-    sent: Option<usize>,
+    /// The clouds that the book was sent to while the page was open.
+    sent: Vec<Kind>,
     /// Its file is read once more, or was.
     anew: Option<Anew>,
     /// All tags are shown, in the place of the description.
@@ -79,8 +79,10 @@ impl About {
         cx.observe(&kit.pictures, |_, _, cx| cx.notify()).detach();
         cx.observe(&kit.cloud, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&kit.cloud, |this: &mut Self, _, event: &CloudEvent, cx| {
-            if let CloudEvent::Sent(book) = event {
-                this.sent = Some(*book);
+            if let CloudEvent::Sent(book, cloud) = event
+                && this.last == Some(*book)
+            {
+                this.sent.push(*cloud);
                 cx.notify();
             }
         })
@@ -92,7 +94,7 @@ impl About {
             day: None,
             edit: None,
             asks: None,
-            sent: None,
+            sent: Vec::new(),
             anew: None,
             all_tags: false,
             last: None,
@@ -107,8 +109,9 @@ impl About {
 
     pub fn open(&mut self, book: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.text.set_offset(Point::default());
-        (self.day, self.edit, self.asks, self.sent, self.anew, self.last) = (None, None, None, None, None, Some(book));
+        (self.day, self.edit, self.asks, self.anew, self.last) = (None, None, None, None, Some(book));
         self.all_tags = false;
+        self.sent.clear();
         self.layer.open(book, Spot::Middle, window, cx);
         cx.notify();
     }
@@ -210,7 +213,7 @@ impl About {
             let coming = self.kit.cloud.read(cx).fetching(index);
             let (value, name) = match coming {
                 Some(share) => (numbers::percent(share * 100.), t("about.coming")),
-                None if book.away == Some(Away::Folder) => (sentence(&state_words(book)), t("about.not.on.shelf")),
+                None if in_folder(book) => (sentence(&state_words(book)), t("about.not.on.shelf")),
                 None => (sentence(&state_words(book)), not_here(book)),
             };
             return Some(div().mt(px(16.)).child(fact(value, name, c.lamp)));
@@ -318,7 +321,7 @@ impl About {
     /// Brings a book here that lies somewhere else. While it comes the button fills with the light of the lamp, and a press stops it.
     fn fetcher(&self, index: usize, book: &Book, c: &Colours, cx: &mut Context<Self>) -> Stateful<Div> {
         const WIDE: f32 = 210.;
-        let (folder, share) = (book.away == Some(Away::Folder), self.kit.cloud.read(cx).fetching(index));
+        let (folder, share) = (in_folder(book), self.kit.cloud.read(cx).fetching(index));
         let words = t(match share {
             Some(_) => "about.stop",
             None if folder => "about.take",
@@ -341,13 +344,13 @@ impl About {
         button.on_click(cx.listener(move |this, _, window, cx| {
             let kit = this.kit.clone();
             let cloud = kit.cloud.read(cx);
-            match () {
-                _ if cloud.fetching(index).is_some() => kit.cloud.update(cx, |cloud, cx| cloud.stop(index, cx)),
-                _ if cloud.asks_who(index, cx) => {
+            match (cloud.fetching(index), cloud.asks_who(index, cx)) {
+                (Some(_), _) => kit.cloud.update(cx, |cloud, cx| cloud.stop(index, cx)),
+                (None, Some(wanted)) => {
                     this.close(window, cx);
-                    kit.settings(crate::app::Topic::Dropbox, window, cx);
+                    kit.clouds(Some(wanted), window, cx);
                 }
-                _ => kit.fetch(index, cx),
+                (None, None) => kit.fetch(index, cx),
             }
         }))
     }

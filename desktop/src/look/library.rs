@@ -47,7 +47,7 @@ use super::{
 };
 use crate::{
     book::{Place, minutes},
-    cloud::{Account, Cloud, CloudEvent},
+    cloud::{Account, Cloud, CloudEvent, Kind},
     disk, keys,
     model::{Event, Group, Model, Shelf, Sort, Stir, Today, View, Where},
 };
@@ -483,7 +483,7 @@ impl Library {
             }),
             whole: match self.shelf.view() {
                 view if view.group == Group::Favorites => t("ui.group.favorites"),
-                view if view.place == Where::Cloud => self.away_words(),
+                view if view.place == Where::Cloud => self.away_words(cx),
                 _ => t("ui.books.all"),
             },
             room: Self::view(),

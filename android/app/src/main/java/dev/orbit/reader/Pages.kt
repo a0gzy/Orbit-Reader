@@ -3,6 +3,13 @@ package dev.orbit.reader
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import dev.orbit.reader.core.BookUpdate
+import dev.orbit.reader.core.CloudKind
+import dev.orbit.reader.data.told
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -36,6 +43,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.orbit.reader.data.inClouds
+import dev.orbit.reader.data.named
+import dev.orbit.reader.library.clouds
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Fetched
 import dev.orbit.reader.data.Settings
@@ -65,6 +75,7 @@ import dev.orbit.reader.look.OrbitTheme
 import dev.orbit.reader.look.Tints
 import dev.orbit.reader.look.sky
 import dev.orbit.reader.reader.ReaderScreen
+import dev.orbit.reader.say.t
 import dev.orbit.reader.settings.SettingsPart
 import dev.orbit.reader.settings.SettingsScreen
 import dev.orbit.reader.settings.UpdateDialog
@@ -82,29 +93,33 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-// The pages of the app and the ways between them: library, the page of a book, statistics, settings, Dropbox.
+// The pages of the app and the ways between them: library, the page of a book, statistics, settings, the clouds.
 
 /** What all pages share. There is one for the whole app; it outlives the window. */
 @Stable
 class Program(
     val state: LibraryState, val settings: Settings, val cloud: Cloud, val updates: Updates, val tints: Tints, val renewal: Renewal, scope: CoroutineScope,
 ) {
-    /** Books on their way out of Dropbox; the place read elsewhere comes with them right away. */
-    val fetches = Fetches(scope) { book -> state.fetch(book).onSuccess { cloud.syncNow(it, quiet = true) } }
+    /** Books on their way out of the clouds; the place read elsewhere comes with them right away. */
+    val fetches = Fetches(scope) { book -> state.fetch(book).onSuccess { cloud.syncNow(it) } }
 }
 
+/** Their names outlive the program: [Dropbox] is the page about all clouds. */
 private enum class Page { Shelf, Dropbox, Settings, Stats }
 
-/** The light: the open page, the book one looks at, or the one in the sky. `incoming`: a file another app gave us, until it is `handled`. */
+/**
+ * The light: the open page, the book one looks at, or the one in the sky. `speak`: another language was chosen, and the activity makes itself anew.
+ * `incoming`: a file another app gave us, until it is `handled`.
+ */
 @Composable
-fun Orbit(program: Program, incoming: Uri?, handled: () -> Unit) {
+fun Orbit(program: Program, incoming: Uri?, speak: () -> Unit = {}, handled: () -> Unit) {
     val open = rememberSaveable { mutableStateOf<String?>(null) }
     val about = rememberSaveable { mutableStateOf<String?>(null) }
     val lit = open.value ?: about.value ?: program.state.sky?.book?.id
     val palette = if (lit != null && lit in program.tints.known) program.tints.of(lit).palette else program.settings.lampPalette
     CompositionLocalProvider(LocalTints provides program.tints) {
         OrbitTheme(program.settings.look, palette) {
-            Pages(program, open, about, incoming, handled)
+            Pages(program, open, about, incoming, speak, handled)
             NewVersions(program.updates)
         }
     }
@@ -115,7 +130,7 @@ fun Orbit(program: Program, incoming: Uri?, handled: () -> Unit) {
 private fun NewVersions(updates: Updates) {
     val layers = LocalLayers.current
     LaunchedEffect(updates) {
-        updates.arrived()?.let { layers.say("Orbit Reader обновлён до версии $it") }
+        updates.arrived()?.let { layers.say(t("app.library.note.updated", "version" to it)) }
         updates.checkSoon()
     }
     LifecycleResumeEffect(updates) {
@@ -126,14 +141,14 @@ private fun NewVersions(updates: Updates) {
     val ready = if (updates.fetched is Fetched.Ready) updates.latest?.version else null
     var told by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(ready) {
-        if (ready != null && ready != told && updates.offered == null) layers.say("Версия $ready скачана, установить её можно в настройках")
+        if (ready != null && ready != told && updates.offered == null) layers.say(t("app.library.note.update.ready", "version" to ready))
         if (ready != null) told = ready
     }
     UpdateDialog(updates)
 }
 
 @Composable
-private fun Pages(program: Program, open: MutableState<String?>, aboutBook: MutableState<String?>, incoming: Uri?, handled: () -> Unit) {
+private fun Pages(program: Program, open: MutableState<String?>, aboutBook: MutableState<String?>, incoming: Uri?, speak: () -> Unit, handled: () -> Unit) {
     val state = program.state
     val library = state.library
     val settings = program.settings
@@ -207,20 +222,21 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
         }
     }
 
+    val clouds = cloud.connected.map { it.kind }
     // The shelf follows the chosen group, order, filter and search at once, and whatever came from other devices. One round after the other:
-    // covers that come out of Dropbox one by one must not break off a round again and again, or at the first start there would be no shelf for long.
+    // covers that come out of a cloud one by one must not break off a round again and again, or at the first start there would be no shelf for long.
     LaunchedEffect(state) {
         snapshotFlow {
             listOf(
                 settings.shelfGroup, settings.shelfSort, state.query, state.onlyCloud, settings.shows(Settings.UNREAD), settings.shows(Settings.READING),
-                settings.shows(Settings.FINISHED), cloud.moved, cloud.shelfVersion, cloud.signedIn, state.files.files, state.files.peeks,
+                settings.shows(Settings.FINISHED), cloud.moved, cloud.shelfVersion, cloud.connected.map { it.kind }, state.files.files, state.files.peeks,
             )
         }.collect { state.refresh() }
     }
-    // After a round of the exchange the folder may have new books, too. It is not asked at every turn of a page.
-    LaunchedEffect(cloud.shelfVersion, cloud.signedIn) {
+    // After a round of the exchange the clouds may have new books, too. They are not asked at every turn of a page; one that was just connected is asked at once.
+    LaunchedEffect(cloud.shelfVersion, clouds) {
         // Along with whatever goes on: every round of the exchange begins this effect anew, and would break off the looking into the files.
-        if (cloud.signedIn && cloud.autoSync && System.currentTimeMillis() - state.files.asked > ASK_AGAIN) state.files.askAlong()
+        if (cloud.signedIn && (clouds != state.files.askedOf || cloud.autoSync && System.currentTimeMillis() - state.files.asked > ASK_AGAIN)) state.files.askAlong()
     }
 
     // Books that an older version has read out of their files are read once more, as long as nobody reads one himself.
@@ -230,7 +246,7 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
     suspend fun add(files: List<Pair<String, () -> ByteArray>>): LibraryState.Added? {
         val added = state.add(files) ?: return null
         layers.say(added.words)
-        // One of them may lie in the folder in Dropbox, and would stand on the shelf twice until somebody asks.
+        // One of them may lie in a cloud, and would stand on the shelf twice until somebody asks.
         if (added.ids.isNotEmpty() && cloud.signedIn) state.files.askAlong()
         return added
     }
@@ -283,49 +299,56 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
     }
 
     fun fetch(book: Book, show: Boolean) = fetches.fetch(book) { id ->
-        if (!show) layers.say("«${book.name}» теперь на полке")
+        if (!show) layers.say(t("app.library.note.fetched", "title" to book.name))
         else scope.launch {
             // The place read elsewhere shall be there when the page opens, but nobody waits long for it.
             withTimeoutOrNull(2_500) { snapshotFlow { cloud.syncing }.first { it }; snapshotFlow { cloud.syncing }.first { !it } }
             if (reading == null) openAt(id, null)
         }
     }
-    // The page about Dropbox tells beside every book why it did not come; elsewhere it has to be said.
+    // The page about the clouds tells beside every book why it did not come; elsewhere it has to be said.
     LaunchedEffect(fetches) {
         var told = fetches.failed.keys
         snapshotFlow { fetches.failed }.collect { failed ->
-            if (page != Page.Dropbox) (failed.keys - told).firstOrNull()?.let { layers.say("Не удалось скачать: ${failed[it]}") }
+            if (page != Page.Dropbox) (failed.keys - told).firstOrNull()?.let { layers.say(t("app.library.note.fetch.failed", "why" to failed[it].orEmpty())) }
             told = failed.keys
         }
     }
 
     val configuration = LocalConfiguration.current
     val turned by rememberUpdatedState(configuration)
-    val hands = remember(cloud.signedIn) {
+    val updateBook = updateBookAction(state, cloud, reading == null) { layers.say(it) }
+    val hands = remember(clouds, updateBook) {
         Hands(
             read = { book, spot ->
                 val map = state.sky?.takeIf { it.book.id == book.id }?.map
                 if (book.here) openAt(book.id, spot?.let { map?.before(it.chapter, it.within) }) else fetch(book, true)
             },
             lift = { scope.launch(start = CoroutineStart.UNDISPATCHED) { state.lift(it) } },
-            about = { if (it.here) about = it.id else layers.say("Книга ещё в Dropbox. Скачайте её, и здесь будет всё о ней") },
+            about = { if (it.here) about = it.id else layers.say(t("app.library.note.about.cloud", "in" to inClouds(it.file?.clouds.orEmpty()))) },
             edit = { editing = it.id },
             like = { scope.launch { state.like(it)?.let(layers::say) }; cloud.syncSoon(null, 3_000) },
             remove = { if (it.here) removing = it else scope.launch { layers.say(state.putAway(it)) } },
-            upload = if (cloud.signedIn) { book ->
+            clouds = clouds,
+            update = updateBook,
+            hasUpdate = { book -> state.files.updates.any { it.id == book.id } },
+            shores = { book -> (clouds - state.files.cloudsOf(book.id)).filterNot { kind ->
+                kind == CloudKind.DROPBOX && state.files.updates.any { it.id == book.id }
+            } },
+            upload = { book, kind ->
                 scope.launch {
-                    layers.say("Сохраняем «${book.name}» в Dropbox…")
-                    layers.say(state.upload(book))
-                    cloud.syncNow(book.id, quiet = true)
+                    layers.say(t("app.library.note.uploading", "title" to book.name, *named(kind)))
+                    layers.say(state.upload(book, kind))
+                    cloud.syncNow(book.id)
                     state.files.askAlong()
                 }
-            } else null,
+            },
             fetch = ::fetch,
             add = { picker.launch(arrayOf("*/*")) },
             stats = { page = Page.Stats },
             settings = { set(null) },
             // Where nobody is signed in there is nothing to see yet but the way to do it.
-            dropbox = { if (cloud.signedIn && !cloud.refused) page = Page.Dropbox else set(SettingsPart.Dropbox) },
+            toClouds = { if (cloud.signedIn && !cloud.refused) page = Page.Dropbox else set(SettingsPart.Dropbox) },
             lockScreen = {
                 toggleScreenLock(settings, turned)
                 layers.say(screenLockText(settings.screenLock))
@@ -352,7 +375,8 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
                             cloud.syncSoon(null, 3_000)
                         },
                     ) { about = null }
-                    now == Page.Settings.name -> SettingsScreen(library, settings, cloud, program.updates, part, { id -> state.books[id]?.let(hands.lift) }) { page = Page.Shelf }
+                    now == Page.Settings.name ->
+                        SettingsScreen(library, settings, cloud, program.updates, part, { id -> state.books[id]?.let(hands.lift) }, speak) { page = Page.Shelf }
                     now == Page.Stats.name -> StatsScreen(
                         library, settings, cloud.shelfVersion, cloud.exchange, open = { openAt(it, null) }, openAt = ::openAt, changed = {
                             scope.launch { state.refresh() }
@@ -389,7 +413,7 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
         })
     }
     removing?.let { gone ->
-        RemoveQuestion(gone, act = { delete ->
+        RemoveQuestion(gone, state.files.cloudsOf(gone.id), act = { delete ->
             removing = null
             scope.launch { layers.say(state.remove(gone, delete)) }
         }, close = { removing = null })
@@ -399,13 +423,104 @@ private fun Pages(program: Program, open: MutableState<String?>, aboutBook: Muta
 /** So wide is a cover, in pixels, that lies over a whole page. */
 private const val SHARP = 900
 
-/** Ten minutes: until then the folder in Dropbox is not asked again by itself. */
+/** Ten minutes: until then the clouds are not asked again by themselves. */
 private const val ASK_AGAIN = 10 * 60_000L
+
+@Composable
+private fun updateBookAction(state: LibraryState, cloud: Cloud, free: Boolean, say: (String) -> Unit): (Book, Boolean) -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var target by remember { mutableStateOf<Book?>(null) }
+    var preview by remember { mutableStateOf<BookUpdate?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    fun prepare(book: Book, uri: Uri?) {
+        target = book
+        busy = true
+        scope.launch {
+            try {
+                val door = cloud.connected.firstOrNull { it.kind == CloudKind.DROPBOX }?.let { cloud.door(it.kind) }
+                preview = withContext(Dispatchers.IO) {
+                    state.library.previewUpdate(book.id, door, uri?.let { displayName(context, it) }.orEmpty(), uri?.let { bytesOf(context, it) })
+                }
+            } catch (e: Exception) {
+                say(told(e))
+            } finally {
+                busy = false
+            }
+        }
+    }
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && free) target?.let { prepare(it, uri) }
+    }
+    if (free && !busy && preview == null && cloud.connected.any { it.kind == CloudKind.DROPBOX }) {
+        state.files.updates.firstOrNull { !it.deferred && state.books[it.id]?.here == true }?.let { offer ->
+            val book = state.books.getValue(offer.id)
+            val later: () -> Unit = {
+                scope.launch { runCatching { state.files.defer(offer) }.onFailure { say(told(it)) } }
+            }
+            AlertDialog(
+                onDismissRequest = later,
+                title = { Text(book.name) },
+                text = { Text(t("ui.edition.offer", "size" to String.format("%.2f MB", offer.size.toDouble() / 1048576))) },
+                dismissButton = { TextButton(onClick = later) { Text(t("ui.edition.later")) } },
+                confirmButton = { TextButton(onClick = { later(); prepare(book, null) }) { Text(t("ui.edition.download")) } },
+            )
+        }
+    }
+    if (busy) {
+        AlertDialog(onDismissRequest = {}, title = { Text(t("ui.edition.wait")) }, text = { CircularProgressIndicator() }, confirmButton = {})
+    }
+    preview?.let { pending ->
+        val details = remember(pending) { pending.details() }
+        val cancel = { preview = null; pending.close() }
+        AlertDialog(
+            onDismissRequest = cancel,
+            title = { Text(target?.name.orEmpty()) },
+            text = {
+                val size = String.format("%.2f MB", details.size.toDouble() / 1048576)
+                Text("${details.title} ($size)\n\n" + t(if (details.changed) "ui.edition.move" else "ui.edition.same"))
+            },
+            dismissButton = { TextButton(onClick = cancel) { Text(t("ui.edition.cancel")) } },
+            confirmButton = {
+                TextButton(enabled = free, onClick = {
+                    preview = null
+                    busy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { state.library.applyUpdate(pending) }
+                            state.refresh()
+                            if (cloud.signedIn) {
+                                state.files.askAlong()
+                                cloud.syncNow(target?.id)
+                            }
+                            say(t("ui.edition.done"))
+                        } catch (e: Exception) {
+                            say(told(e))
+                        } finally {
+                            pending.close()
+                            busy = false
+                        }
+                    }
+                }) { Text(t(if (details.publish) "ui.edition.publish" else "ui.edition.replace")) }
+            },
+        )
+    }
+    return remember(free, choose) {
+        { book, remote ->
+            if (free && !busy) {
+                if (remote) prepare(book, null) else {
+                    target = book
+                    choose.launch(arrayOf("*/*"))
+                }
+            }
+        }
+    }
+}
 
 private fun bytesOf(context: Context, uri: Uri): ByteArray {
     // Not every app says how large its file is.
     val size = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1L
-    return context.contentResolver.openInputStream(uri)?.use { readAll(it, size) } ?: throw IllegalStateException("файл не читается")
+    return context.contentResolver.openInputStream(uri)?.use { readAll(it, size) } ?: throw IllegalStateException(t("app.library.note.add.unreadable.in"))
 }
 
 private fun displayName(context: Context, uri: Uri): String {

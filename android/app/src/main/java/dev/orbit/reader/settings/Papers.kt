@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import dev.orbit.reader.data.ReaderTheme
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.Texture
+import dev.orbit.reader.data.ToolButton
 import dev.orbit.reader.look.Field
 import dev.orbit.reader.look.LightChoice
 import dev.orbit.reader.look.LocalLook
@@ -61,6 +62,7 @@ import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.reader.Fonts
+import dev.orbit.reader.say.t
 
 // The colours of a page: small pages with two letters on them, the light ones first, then the dark ones, and the own theme with its sliders.
 
@@ -70,8 +72,8 @@ internal fun PaperControls(settings: Settings) {
     var editing by rememberSaveable { mutableStateOf(false) }
     if (settings.eink) {
         Column {
-            Hint("На E-ink страница белая, буквы чёрные")
-            PlainButton("Выключить E-ink", Modifier.padding(top = 6.dp).offset(x = (-14).dp)) { settings.eink = false }
+            Hint(t("app.reader.paper.eink.hint"))
+            PlainButton(t("app.reader.paper.eink.off.button"), Modifier.padding(top = 6.dp).offset(x = (-14).dp)) { settings.eink = false }
         }
         return
     }
@@ -106,16 +108,17 @@ private fun PaperTile(settings: Settings, theme: ReaderTheme, modifier: Modifier
     val chosen = settings.readerTheme == theme
     val ofBook = settings.light == LightChoice.Book
     val name = paperTold(theme, ofBook)
+    val spoken = if (theme != ReaderTheme.App) t("app.reader.paper.spoken", "name" to name) else if (ofBook) t("app.reader.paper.book.spoken") else t("app.reader.paper.light.spoken")
     val (paper, ink, texture) = paperOf(settings, theme)
     val fill = rememberFill(texture, paper)
     val measurer = rememberTextMeasurer(2)
-    val letters = remember(settings.font, measurer) { measurer.measure("Аа", TextStyle(fontFamily = FontFamily(Fonts.typeface(settings.font)), fontSize = 20.sp)) }
+    val letters = remember(settings.font, measurer) { measurer.measure(t("app.reader.paper.letters"), TextStyle(fontFamily = FontFamily(Fonts.typeface(settings.font)), fontSize = 20.sp)) }
     val shape = RoundedCornerShape(12.dp)
     Column(
         modifier
             .clip(shape)
             .clickable(role = Role.RadioButton, onClick = choose)
-            .clearAndSetSemantics { selected = chosen; contentDescription = "Страница: " + if (theme != ReaderTheme.App) name else if (ofBook) "в тон книге" else "в тон свету" },
+            .clearAndSetSemantics { selected = chosen; contentDescription = spoken },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(
@@ -132,7 +135,7 @@ private fun PaperTile(settings: Settings, theme: ReaderTheme, modifier: Modifier
 }
 
 /** Which colour of the own page the sliders move. */
-private enum class Part(val label: String) { Paper("Фон"), Ink("Буквы") }
+private enum class Part { Paper, Ink }
 
 /** The own theme: everything is seen on the page at once, so there is nothing to confirm. */
 @Composable
@@ -152,18 +155,18 @@ private fun OwnPaper(settings: Settings, close: () -> Unit) {
     val shown = Color(place.argb)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Signs.BACK, "Ко всем цветам", Modifier.offset(x = (-12).dp), action = close)
-            Words("Своя тема", figureLetters(21f), Modifier.weight(1f).offset(x = (-8).dp).semantics { heading() })
-            Pick(Part.entries.map { it to it.label }, part) { part = it }
+            RoundButton(Signs.BACK, t("app.reader.own.close.spoken"), Modifier.offset(x = (-12).dp), action = close)
+            Words(t("app.reader.own"), figureLetters(21f), Modifier.weight(1f).offset(x = (-8).dp).semantics { heading() })
+            Pick(listOf(Part.Paper to t("app.reader.own.ground.short"), Part.Ink to t("app.reader.own.letters.short")), part) { part = it }
         }
         val hues: Rail = { l, r, y, _ -> rainbow(l, r, y, place) }
         val strong: Rail = { l, r, y, _ -> run(l, r, y, place.copy(strong = 0f), place.copy(strong = 1f)) }
         val light: Rail = { l, r, y, _ -> run(l, r, y, place.copy(light = 0f), place.copy(light = 1f)) }
-        Slide("Оттенок", "${place.hue.toInt()}°", place.hue, HUES, line = hues, grip = shown) { move(place.copy(hue = it)) }
-        Slide("Насыщенность", percentTold(place.strong), place.strong, SHARE, line = strong, grip = shown) { move(place.copy(strong = it)) }
-        Slide("Яркость", percentTold(place.light), place.light, SHARE, line = light, grip = shown) { move(place.copy(light = it)) }
+        Slide(t("app.reader.own.hue"), "${place.hue.toInt()}°", place.hue, HUES, line = hues, grip = shown) { move(place.copy(hue = it)) }
+        Slide(t("app.reader.own.saturation"), percentTold(place.strong), place.strong, SHARE, line = strong, grip = shown) { move(place.copy(strong = it)) }
+        Slide(t("app.reader.own.lightness"), percentTold(place.light), place.light, SHARE, line = light, grip = shown) { move(place.copy(light = it)) }
         Column { for (row in READY.chunked(9)) Row { for (ready in row) Dot(ready, ready == colour, Modifier.weight(1f)) { choose(ready) } } }
-        Named("Поверхность") { Pick(listOf(Texture.None to "Гладкая", Texture.Paper to "Бумага", Texture.Linen to "Ткань"), settings.customTexture) { settings.customTexture = it } }
+        Named(t("app.reader.own.surface")) { Pick(Texture.entries.map { it to it.label }, settings.customTexture) { settings.customTexture = it } }
         // Hardly anybody types a colour, so it stands last.
         CodeOf(colour, ::choose)
     }
@@ -191,7 +194,7 @@ private fun CodeOf(colour: Int, choose: (Int) -> Unit) {
         val (digits, argb) = hexTyped(typed)
         hex = digits
         if (argb != null) choose(argb)
-    }, Modifier.width(150.dp), label = "Код цвета", options = KeyboardOptions(capitalization = KeyboardCapitalization.Characters), high = 46f)
+    }, Modifier.width(150.dp), label = t("app.reader.own.code"), options = KeyboardOptions(capitalization = KeyboardCapitalization.Characters), high = 46f)
 }
 
 /** A ready colour. */
@@ -200,7 +203,7 @@ private fun Dot(argb: Int, chosen: Boolean, modifier: Modifier, choose: () -> Un
     val look = LocalLook.current
     Spacer(
         modifier.height(44.dp).clip(CircleShape).clickable(role = Role.RadioButton, onClick = choose).semantics {
-            contentDescription = "Цвет ${hexOf(argb)}"
+            contentDescription = t("app.reader.own.colour.spoken", "code" to hexOf(argb))
             selected = chosen
         }.drawBehind {
             val c = look.now
@@ -222,16 +225,16 @@ internal fun LightControls(settings: Settings, inBook: Boolean = false) {
     var held by remember { mutableStateOf(false) }
     if (!inBook) ShownBrightness(settings, held)
     Column {
-        Toggle("Тёплый свет", settings.nightFilter, hint = "Меньше синего, для вечера") { settings.nightFilter = it }
+        Toggle(ToolButton.Filter.label, settings.nightFilter, hint = t("app.reader.light.warm.hint")) { settings.nightFilter = it }
         Opening(settings.nightFilter) {
             val line: Rail = { l, r, y, c -> line(l, r, y, listOf(c.quiet, Color(0xFFFF9A2E))) }
-            Slide("Сила", percentTold(settings.warmth), settings.warmth, WARMTH, Modifier.padding(top = 6.dp), line = line) { settings.warmth = it }
+            Slide(t("app.reader.light.warm.strength"), percentTold(settings.warmth), settings.warmth, WARMTH, Modifier.padding(top = 6.dp), line = line) { settings.warmth = it }
         }
         Spacer(Modifier.height(8.dp))
-        Toggle("Своя яркость в книге", settings.brightnessOwn, hint = "Или пальцем вверх и вниз у левого края страницы") { settings.brightnessOwn = it }
+        Toggle(t("app.reader.light.own"), settings.brightnessOwn, hint = t("app.reader.light.own.hint")) { settings.brightnessOwn = it }
         Opening(settings.brightnessOwn) {
             val value = settings.brightness
-            Slide("Яркость", brightnessText(value), value, BRIGHTNESS, Modifier.padding(top = 6.dp), holds = { held = it }) { settings.brightness = it }
+            Slide(t("app.reader.light.brightness"), brightnessText(value), value, BRIGHTNESS, Modifier.padding(top = 6.dp), holds = { held = it }) { settings.brightness = it }
         }
     }
 }

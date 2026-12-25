@@ -34,7 +34,7 @@ internal class Overview(
 ) {
     /** Shades belong to devices and not to places in a list, which change with the period. */
     val slots: Map<String, Int> = slotsOf(all.devices)
-    val names: Map<String, String> = deviceNames(all.devices.map { it.device to it.own })
+    val names: Map<String, String> get() = deviceNames(all.devices.map { it.device to it.own })
     /** Whether any reading has a day; right after the update only totals are known. */
     val dated: Boolean = all.bars.any { it.seconds > 0 }
     /** Days with reading so far. */

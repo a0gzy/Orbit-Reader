@@ -37,7 +37,7 @@ import dev.orbit.reader.look.contrast
 import dev.orbit.reader.look.drawSign
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.soft
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.progress
 import kotlin.math.roundToInt
 
@@ -80,7 +80,7 @@ internal class SpinePens(val resolver: FontFamily.Resolver) {
             return what(pen).also { pen.textSize = before }
         }
         fun seen(text: String) = android.graphics.Rect().also { box -> measured { it.getTextBounds(text, 0, text.length, box) } }
-        return SpineLetters(seen("Н").height() / MEASURE, { -seen(it).top / MEASURE }, { seen(it).bottom.coerceAtLeast(0) / MEASURE }) { text ->
+        return SpineLetters(seen("H").height() / MEASURE, { -seen(it).top / MEASURE }, { seen(it).bottom.coerceAtLeast(0) / MEASURE }) { text ->
             known.getOrPut(text) { measured { it.measureText(text) } / MEASURE }
         }
     }
@@ -391,7 +391,7 @@ internal fun DrawScope.drawMark(book: Book, x: Float, y: Float, letters: Float, 
     when {
         book.way == Way.Cloud -> drawSign(Signs.CLOUD, shown(c.quiet), Offset(x, y), letters, 2.1f)
         book.way == Way.Unread -> drawCircle(shown(c.quiet), letters * 0.26f, Offset(x, y), style = Stroke(letters * 0.115f))
-        book.way == Way.Reading -> drawUpright("${progress(book.percent)}$NBSP%", x, y + cap / 2, letters, shown(c.text), pens.narrow)
+        book.way == Way.Reading -> drawUpright(t("ui.percent", "n" to progress(book.percent)), x, y + cap / 2, letters, shown(c.text), pens.narrow)
         book.stars > 0 -> {
             val wide = pens.letters.getValue(SpineFace.Narrow).width("${book.stars}") * letters
             val star = letters * 0.78f

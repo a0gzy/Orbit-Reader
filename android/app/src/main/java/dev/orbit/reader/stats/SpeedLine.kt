@@ -39,6 +39,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.ReadingReport
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 
 /** Fewer points are not a line. */
@@ -95,7 +97,7 @@ private fun SpeedWords(points: List<SpeedPoint>, picked: Int, sentence: String, 
 
 /** "14–20 декабря: *231 слово* в минуту". */
 private fun speedText(point: SpeedPoint, today: Int): String =
-    "${range(point.from, point.to, today)}: *${counted(point.speed.toLong(), "слово", "слова", "слов")}* в${NBSP}минуту"
+    many("app.charts.speed.point", point.speed, "days" to range(point.from, point.to, today))
 
 /** The words round the line, measured, and where its points lie: in days from the first one, so a pause is a gap. */
 @Immutable
@@ -140,7 +142,7 @@ private fun SpeedChart(points: List<SpeedPoint>, picked: MutableIntState, senten
     Spacer(
         Modifier.fillMaxWidth().height(120.dp + foot)
             .semantics {
-                contentDescription = "Скорость чтения. ${unmarked(sentence)}"
+                contentDescription = t("app.charts.speed.spoken", "said" to unmarked(sentence))
                 points.getOrNull(picked.intValue)?.let { stateDescription = unmarked(speedText(it, points.last().to)) }
                 pieces(points.size, if (picked.intValue < 0) points.lastIndex else picked.intValue) { picked.intValue = it }
             }

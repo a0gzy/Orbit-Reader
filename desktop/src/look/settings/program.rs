@@ -7,14 +7,14 @@ use super::{
 use crate::{model::clock, start, updates::VERSION};
 use orbit_core::updates::releases_page;
 
-/// Faces that the program carries, who made them, and where they come from.
+/// Faces that the program carries, and who made them: a name, or the key of one.
 const FACES: [(&str, &str); 6] = [
     ("Spectral", "Production Type"),
     ("Sofia Sans", "Lettersoup"),
     ("Literata", "TypeTogether"),
     ("Ysabeau Office", "Christian Thalmann"),
     // The studio is called so. Alone at the end of a line it reads like a number that went wrong.
-    ("Unbounded", "студия NaN"),
+    ("Unbounded", "settings.faces.nan"),
     ("Yeseva One", "Jovanny Lemonad"),
 ];
 /// The licence of the faces, and all parts of the program with theirs: a line for each, made by `tools/licences.js`.
@@ -112,7 +112,7 @@ impl Settings {
                 .into_iter()
                 .find(|face| face.family() == name);
             let name = ui::words(own.unwrap_or(Face::Serif), 400., 20., 28., name).text_color(c.text);
-            div().h(px(38.)).flex().items_center().justify_between().child(name).child(quiet(maker, c))
+            div().h(px(38.)).flex().items_center().justify_between().child(name).child(quiet(t(maker), c))
         };
         let open = |id: &'static str, key: &'static str, what: Open| {
             pill(id, t(key), c).on_click(cx.listener(move |this, _, window, cx| {

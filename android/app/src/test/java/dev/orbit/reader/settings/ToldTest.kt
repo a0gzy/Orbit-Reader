@@ -1,18 +1,29 @@
 package dev.orbit.reader.settings
 
+import dev.orbit.reader.core.CloudKind
+import dev.orbit.reader.data.Checked
 import dev.orbit.reader.data.Fetched
+import dev.orbit.reader.data.Line
 import dev.orbit.reader.data.ReaderTheme
+import dev.orbit.reader.data.RussianClock
 import dev.orbit.reader.data.ThemeMode
 import dev.orbit.reader.data.ToolButton
 import dev.orbit.reader.data.TurnStyle
+import dev.orbit.reader.data.Went
 import dev.orbit.reader.look.LightChoice
 import dev.orbit.reader.look.Theme
+import dev.orbit.reader.reader.Fonts
 import java.io.File
+import java.time.LocalDate
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 class ToldTest {
+    @get:Rule val russian = RussianClock()
+
     private fun plain(text: String) = text.replace('\u00A0', ' ')
 
     @Test
@@ -38,38 +49,58 @@ class ToldTest {
         assertEquals("В вашем темпе", plain(autoTold(true, 220)))
         assertEquals(listOf("221 слово в минуту", "222 слова в минуту", "220 слов в минуту"), listOf(221, 222, 220).map { plain(autoTold(false, it)) })
         assertEquals(listOf("Без цели", "30 мин в день", "1 ч в день", "1 ч 30 мин в день"), listOf(0, 30, 60, 90).map { plain(goalTold(it)) })
-        assertEquals("Не подключён", cloudTold(false, true, true, "x"))
-        assertEquals("Просит войти заново", cloudTold(true, true, true, "x"))
-        assertEquals("Синхронизировано в 12:40", cloudTold(true, false, false, "Синхронизировано в 12:40"))
-        assertEquals("Подключён", cloudTold(true, false, false, null))
+        val done = Went(Went.How.Done, russian.at(12, 40))
+        assertEquals("Не подключены", cloudTold(false, true, true, done))
+        assertEquals("Dropbox просит войти заново", cloudTold(true, true, true, done))
+        assertEquals("Google просит войти заново", cloudTold(true, true, true, done, CloudKind.DRIVE))
+        assertEquals("Идёт обмен…", cloudTold(true, false, true, done))
+        assertEquals("Обмен был в 12:40", cloudTold(true, false, false, done))
+        assertEquals("Нет связи с Dropbox (12:40)", cloudTold(true, false, false, done.copy(how = Went.How.Offline)))
+        assertEquals("Подключены", cloudTold(true, false, false, null))
         assertEquals("Есть версия 0.7.0", moveTold("0.7.0", false))
         assertEquals("Обновления проверяются сами" to "Обновления не проверяются", plain(moveTold(null, true)) to plain(moveTold(null, false)))
     }
 
     @Test
     fun aRoundThatFailedIsNoGoodOne() {
-        assertTrue(!exchangeWrong(false, "Синхронизировано в 12:40") && !exchangeWrong(false, "Синхронизировано в 12:40, 21.12.2026") && !exchangeWrong(false, null))
-        assertTrue(exchangeWrong(true, "Синхронизировано в 12:40"))
-        // A quiet round, or one before the program was started, says so only in its status.
-        for (status in listOf("Нет связи с Dropbox (12:40)", "Отправлено не всё (12:40), повторим позже, 21.12.2026", "Войдите в Dropbox заново")) assertTrue(status, exchangeWrong(false, status))
-        assertEquals("12:40" to "Нет связи", journalLine("12:40 · Нет связи"))
-        assertEquals("" to "без времени", journalLine("без времени"))
+        val day = LocalDate.of(2026, 12, 21)
+        val done = Went(Went.How.Done, russian.at(12, 40, day))
+        assertTrue(!exchangeWrong(false, done) && !exchangeWrong(false, null) && exchangeWrong(true, done))
+        // Of a round before the program was started nothing is left but how it went.
+        for (how in Went.How.entries - Went.How.Done) assertTrue("$how", exchangeWrong(false, done.copy(how = how)))
+    }
+
+    @Test
+    fun aLineOfTheJournalStandsInTwoColumns() {
+        assertEquals("12:40" to "Нет связи", journalLine(Line(russian.at(12, 40), "Нет связи")))
+        assertEquals("12:40" to "без времени", journalLine(Line(russian.at(12, 40), "без времени")))
         // The sign of the percent never stands alone at the beginning of a line.
-        assertEquals("9:12" to "Позиция отправлена: Маяк, 34\u00A0%", journalLine("9:12 · Позиция отправлена: Маяк, 34 %"))
+        val line = Line(russian.at(9, 12), "Позиция отправлена: Маяк, 34 %")
+        assertEquals("09:12" to "Позиция отправлена: Маяк, 34\u00A0%", journalLine(line))
+        // The clock is the same, whatever the language of the device is.
+        Locale.setDefault(Locale.forLanguageTag("es-ES"))
+        assertEquals("09:12" to "Позиция отправлена: Маяк, 34\u00A0%", journalLine(line))
     }
 
     @Test
     fun aNewerVersionIsNamedOnce() {
         assertEquals("Версия 0.6.0" to null, versionTold("0.6.0", null, null))
-        assertEquals("Версия 0.6.0" to "Установлена последняя версия (12:40)", versionTold("0.6.0", null, "Установлена последняя версия (12:40)"))
-        assertEquals("Есть версия 0.7.0" to "Сейчас установлена 0.6.0", versionTold("0.6.0", "0.7.0", "Доступна версия 0.7.0 (12:40)"))
+        assertEquals("Версия 0.6.0" to "Установлена последняя версия (12:40)", versionTold("0.6.0", null, Checked.Latest(russian.at(12, 40))))
+        val newer = Checked.Newer("0.7.0", russian.at(12, 40))
+        assertEquals("Есть версия 0.7.0" to "Сейчас установлена 0.6.0", versionTold("0.6.0", "0.7.0", newer))
+        // The program was started again: what the last check has found is known, but not what is in it.
+        assertEquals("Версия 0.6.0" to "Вышла версия 0.7.0 (12:40)", versionTold("0.6.0", null, newer))
         // Looked for once more, and the net was gone: that is worth more than the old number.
-        assertEquals("Есть версия 0.7.0" to "Не удалось проверить: нет связи (12:41)", versionTold("0.6.0", "0.7.0", "Не удалось проверить: нет связи (12:41)"))
+        val failed = Checked.Failed("нет связи", russian.at(12, 41))
+        assertEquals("Есть версия 0.7.0" to "Не удалось проверить: нет связи (12:41)", versionTold("0.6.0", "0.7.0", failed))
+        // Whatever the failure says, also when it names the version.
+        assertEquals("Не удалось проверить: 0.7.0 не читается (12:41)", versionTold("0.6.0", "0.7.0", failed.copy(why = "0.7.0 не читается")).second)
+        assertEquals("Версия 0.6.0" to "Не удалось проверить: нет связи (12:41)", versionTold("0.6.0", null, failed))
     }
 
     @Test
     fun itIsToldHowFarANewVersionIs() {
-        fun told(file: Fetched) = versionTold("0.6.0", "0.7.0", "Доступна версия 0.7.0 (12:40)", file).let { plain(it.first) to plain(it.second!!) }
+        fun told(file: Fetched) = versionTold("0.6.0", "0.7.0", Checked.Newer("0.7.0", russian.at(12, 40)), file).let { plain(it.first) to plain(it.second!!) }
         assertEquals("Версия 0.7.0 скачивается" to "Связываемся с GitHub…", told(Fetched.Coming(0, 0)))
         assertEquals("Версия 0.7.0 скачивается" to "5,2 из 21,8 МБ", told(Fetched.Coming(5_200_000, 21_800_000)))
         assertEquals("Версия 0.7.0 скачана" to "Осталось её установить", told(Fetched.Ready(File("x.apk"))))
@@ -86,6 +117,15 @@ class ToldTest {
         assertTrue(aboutTold(SettingsPart.Look, eink = true) != SettingsPart.Look.about)
         assertEquals(SettingsPart.Goal.about, aboutTold(SettingsPart.Goal, eink = true))
         assertTrue(SettingsPart.entries.all { it.about.length <= 52 && !it.about.endsWith(".") })
+    }
+
+    /** The names under the letters of the fonts go by their keys: whatever the long names are, and also when a file is called like one of them. */
+    @Test
+    fun fontsHaveShortNames() {
+        assertEquals(listOf("Spectral", "Засечки", "Простой", "Тонкий", "Узкий", "Машинка", "Моно", "От руки"), Fonts.builtIn.map { (key, label) -> plain(fontTold(key, label)) })
+        assertEquals(listOf("Spectral", "С засечками", "Без засечек", "Тонкий", "Узкий", "Машинка", "Моноширинный", "Рукописный"), Fonts.builtIn.map { it.second })
+        assertEquals("С засечками", fontTold("file:/fonts/С засечками.ttf", "С засечками"))
+        assertEquals("Из файла", fontTold(null, "Из файла"))
     }
 
     @Test

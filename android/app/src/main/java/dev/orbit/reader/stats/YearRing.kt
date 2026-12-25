@@ -66,6 +66,9 @@ import androidx.compose.ui.unit.sp
 import dev.orbit.reader.core.DayTotal
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.look.mix
+import dev.orbit.reader.say.list
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlinx.coroutines.Job
@@ -285,23 +288,23 @@ private fun Modifier.ringSpeech(
     report: ReadingReport, year: YearDays, chosen: Int, settle: (Int) -> Unit, openMonth: (Int) -> Unit,
 ): Modifier = semantics {
     contentDescription = listOfNotNull(
-        "Кольцо ${year.grid.year}${NBSP}года",
-        "${days(report.activeDays.toInt())} с${NBSP}чтением, ${duration(report.seconds)}",
-        report.bestDay?.let { "Больше всего ${dayMonth(it.date.toInt(), year.today)}, ${duration(it.seconds)}" },
+        t("app.charts.year.spoken", "year" to year.grid.year),
+        many("app.charts.year.spoken.days", report.activeDays.toInt(), "time" to duration(report.seconds)),
+        report.bestDay?.let { t("app.charts.year.best", "day" to dayMonth(it.date.toInt(), year.today), "amount" to duration(it.seconds)) },
     ).joinToString(". ")
     if (year.range.isEmpty()) return@semantics
     val at = if (chosen == NO_DAY) year.rest else chosen
     val seconds = year.seconds(at)
-    val read = if (seconds > 0) duration(seconds) else "чтения не было"
-    stateDescription = "${fullDay(year.grid.date(at), year.today)}, $read"
+    val read = if (seconds > 0) duration(seconds) else t("app.charts.days.none.spoken")
+    stateDescription = saidTogether(listOf(fullDay(year.grid.date(at), year.today), read))
     val from = year.range.first.toFloat()
     val to = maxOf(year.range.last.toFloat(), from + 1)
     progressBarRangeInfo = ProgressBarRangeInfo(at.toFloat(), from..to, (year.range.count() - 2).coerceAtLeast(0))
     setProgress { value -> settle(Math.round(value).coerceIn(year.range)); true }
     customActions = listOf(
-        CustomAccessibilityAction("Неделей раньше") { settle((at - 7).coerceIn(year.range)); true },
-        CustomAccessibilityAction("Неделей позже") { settle((at + 7).coerceIn(year.range)); true },
-        CustomAccessibilityAction("Открыть месяц") { openMonth(year.grid.monthOf(at)); true },
+        CustomAccessibilityAction(t("app.charts.year.week.before.spoken")) { settle((at - 7).coerceIn(year.range)); true },
+        CustomAccessibilityAction(t("app.charts.year.week.after.spoken")) { settle((at + 7).coerceIn(year.range)); true },
+        CustomAccessibilityAction(t("app.charts.year.month.open.spoken")) { openMonth(year.grid.monthOf(at)); true },
     )
 }
 
@@ -561,7 +564,7 @@ private fun RingFrame(
     val months = remember(measurer, style) { (1..12).map { measurer.measure(monthShort(it), style, maxLines = 1) } }
     val names = remember(measurer, style, base) {
         val small = style.copy(fontSize = base.fontSize * cap)
-        WEEKDAYS_SHORT.map { measurer.measure(it.lowercase(), small, maxLines = 1) }
+        list("ui.weekdays.short").map { measurer.measure(it, small, maxLines = 1) }
     }
     val piece = remember { Path() }
     val levels = remember(paint) { List(paint.shades.size) { Path() } }

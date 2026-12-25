@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBook
 import dev.orbit.reader.look.mix
+import dev.orbit.reader.say.t
 
 /** Fewer letters than these are not the name of a book any more. */
 private const val LETTERS = 5
@@ -97,7 +98,7 @@ private class StripWriter(
 
     private fun volume(book: ReportBook): TextLayoutResult? {
         val number = bookName(book.title, book.series, book.number).number
-        return if (number.isEmpty()) null else write("т.$NBSP$number")
+        return if (number.isEmpty()) null else write(t("app.charts.books.volume.short", "n" to number))
     }
 
     /** A strip too narrow for its name: it may stand in the free part of the lane, on the right if there is room, else on the left. */
@@ -232,11 +233,11 @@ private fun nearest(strips: List<Strip>, at: Offset, step: Float): String? = str
 
 private fun Modifier.ribbonSemantics(report: ReadingReport, strips: List<Strip>, days: List<Int>, today: Int, onBook: (String) -> Unit): Modifier =
     clearAndSetSemantics {
-        contentDescription = "Книги месяца. " + strips.joinToString(". ") {
+        contentDescription = (listOf(t("app.charts.books.month")) + strips.map {
             val stretch = it.stretch
             val time = if (stretch.from == stretch.to) dayMonth(days[stretch.from], today) else range(days[stretch.from], days[stretch.to], today)
-            "${report.books[stretch.book].title}: $time"
-        }
+            t("app.charts.said.spoken", "what" to report.books[stretch.book].title, "said" to time)
+        }).joinToString(". ")
         customActions = strips.map { it.stretch.book }.distinct().map { book ->
             CustomAccessibilityAction(report.books[book].title) { onBook(report.books[book].id); true }
         }

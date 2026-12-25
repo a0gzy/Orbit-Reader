@@ -1,19 +1,31 @@
-//! Numbers, spans of time and dates in words, the same way in the whole program (and in the mobile app).
-//! A number never parts from its unit at the end of a line. Dates are those of the core: 20261222.
-use super::text::{fill, pick, sentence, t};
+//! Numbers, spans of time and dates in words, the same way in the whole program (and in the mobile app). The signs in a number are here, the
+//! order of a date stands in the text files; `text/tests/numbers.<language>.json` says how all of it looks in every language.
+//! A number never parts from its unit at the end of a line. Dates are those of the core: 20261222. Everywhere the clock has 24 hours, and a
+//! week begins on Monday.
+use super::text::{Language, fill, language, pick, sentence, t};
 use gpui::SharedString;
 use orbit_core::history::{date_of, day_number};
 
-/// Between thousands.
+/// A thin space.
 const THIN: char = '\u{202f}';
+
+/// What stands between thousands, and what before the tenths.
+fn signs() -> (char, char) {
+    match language() {
+        Language::Ru | Language::Es | Language::Fr => (THIN, ','),
+        Language::De | Language::Pt => ('.', ','),
+        Language::En | Language::Zh => (',', '.'),
+    }
+}
 
 /// "14 200", also four digits are parted, so columns of numbers look the same.
 pub fn grouped(n: u64) -> SharedString {
+    let (thousands, _) = signs();
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(THIN);
+            out.push(thousands);
         }
         out.push(c);
     }
@@ -89,23 +101,33 @@ pub fn rough_span(minutes: u32) -> SharedString {
 
 /// One place after the comma and only when needed: "1,5".
 pub fn decimal(value: f32) -> SharedString {
-    let tenths = (value * 10.).round() as i64;
-    if tenths % 10 == 0 { (tenths / 10).to_string() } else { format!("{},{}", tenths / 10, (tenths % 10).abs()) }.into()
+    decimals(value, 1)
 }
 
-/// The same in the least room. Of a few thousands a rounded one would be a third of them: they have one place after the comma.
+/// The same with so many places at most.
+pub fn decimals(value: f32, places: usize) -> SharedString {
+    let unit = 10_f32.powi(places as i32);
+    let text = format!("{:.places$}", (value * unit).round() / unit);
+    let short = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.') } else { &text };
+    short.replace('.', signs().1.encode_utf8(&mut [0; 4])).into()
+}
+
+/// The same in the least room. Of a few thousands a rounded one would be a third of them: they have one place after the comma. In Chinese large
+/// numbers are counted in ten thousands, and in hundred millions.
 pub fn amount_short(n: u64) -> SharedString {
+    let (thousand, million) = if language() == Language::Zh { (10_000, 100_000_000) } else { (1000, 1_000_000) };
+    let tenths = |unit: u64| decimal(((n + unit / 20) / (unit / 10)) as f32 / 10.);
     match n {
-        0..1000 => grouped(n),
-        1000..9950 => fill("ui.thousand.short", &[("n", &decimal(((n + 50) / 100) as f32 / 10.))]),
-        9950..999_500 => fill("ui.thousand.short", &[("n", &((n + 500) / 1000).to_string())]),
-        _ => fill("ui.million.short", &[("n", &decimal(((n + 50_000) / 100_000) as f32 / 10.))]),
+        _ if n < thousand => grouped(n),
+        _ if n < 10 * thousand - thousand / 20 => fill("ui.thousand.short", &[("n", &tenths(thousand))]),
+        _ if n < million - thousand / 2 => fill("ui.thousand.short", &[("n", &((n + thousand / 2) / thousand).to_string())]),
+        _ => fill("ui.million.short", &[("n", &tenths(million))]),
     }
 }
 
-/// Small numbers as words, up to ten; `feminine` for things like books and pages.
-pub fn spoken(n: u32, feminine: bool) -> SharedString {
-    if n > 10 { grouped(n as u64) } else { pick(if feminine { "ui.spoken.f" } else { "ui.spoken" }, n as usize) }
+/// Small numbers as words, up to ten.
+pub fn spoken(n: u32) -> SharedString {
+    if n > 10 { grouped(n as u64) } else { pick("ui.spoken", n as usize) }
 }
 
 /// Year, month 1..=12, day 1..=31.
@@ -129,29 +151,52 @@ pub fn between(from: u32, to: u32) -> i32 {
     day_number(to).unwrap_or(0) - day_number(from).unwrap_or(0)
 }
 
+/// A day of the month as it stands before its name: in some languages the first has an ending.
+pub fn day_of(date: u32) -> SharedString {
+    match parts(date).2 {
+        1 => t("ui.day.first"),
+        day => day.to_string().into(),
+    }
+}
+
 /// Day and month: "22 December" in Russian.
 pub fn day_month(date: u32) -> SharedString {
+    fill("ui.date", &[("day", &day_of(date)), ("month", &pick("ui.months.of", parts(date).1 - 1))])
+}
+
+/// The same where there is little room: "22 Dec".
+pub fn day_month_short(date: u32) -> SharedString {
     let (_, month, day) = parts(date);
-    fill("ui.date", &[("day", &day.to_string()), ("month", &pick("ui.months.of", month - 1))])
+    fill("ui.date.short", &[("day", &day.to_string()), ("month", &pick("ui.months.of.short", month - 1))])
 }
 
 /// With the year when it is another one than today.
 pub fn day_month_year(date: u32, today: u32) -> SharedString {
-    let (year, month, day) = parts(date);
+    let (year, month, _) = parts(date);
     if year == parts(today).0 {
         return day_month(date);
     }
-    fill("ui.date.year", &[("day", &day.to_string()), ("month", &pick("ui.months.of", month - 1)), ("year", &year.to_string())])
+    fill("ui.date.year", &[("day", &day_of(date)), ("month", &pick("ui.months.of", month - 1)), ("year", &year.to_string())])
+}
+
+/// A day and a time of it.
+pub fn day_time(date: u32, time: &str) -> SharedString {
+    fill("ui.date.time", &[("date", &day_month(date)), ("time", time)])
 }
 
 pub fn full_day(date: u32) -> SharedString {
     fill("ui.date.week", &[("weekday", &pick("ui.weekdays", weekday(date))), ("date", &day_month(date))])
 }
 
-/// Month and year as a title.
-pub fn month_title(date: u32) -> SharedString {
+/// Month and year inside of a line.
+pub fn month_year(date: u32) -> SharedString {
     let (year, month, _) = parts(date);
-    fill("ui.month.year", &[("month", &sentence(&pick("ui.months", month - 1))), ("year", &year.to_string())])
+    fill("ui.month.year", &[("month", &pick("ui.months", month - 1)), ("year", &year.to_string())])
+}
+
+/// The same as a title.
+pub fn month_title(date: u32) -> SharedString {
+    sentence(&month_year(date))
 }
 
 /// Today, yesterday, tomorrow, otherwise the date.
@@ -166,12 +211,17 @@ pub fn when(date: u32, today: u32) -> SharedString {
 
 /// Two dates in as few words as possible.
 pub fn range(from: u32, to: u32, today: u32) -> SharedString {
+    let ((year, month, last), first) = (parts(to), parts(from));
+    let this_year = year == parts(today).0;
     if from / 100 == to / 100 {
-        format!("{}–{}", from % 100, day_month_year(to, today)).into()
-    } else if from / 10_000 == to / 10_000 {
-        format!("{} – {}", day_month(from), day_month_year(to, today)).into()
-    } else {
-        format!("{} – {}", day_month_year(from, 0), day_month_year(to, 0)).into()
+        let key = if this_year { "ui.range.days" } else { "ui.range.days.year" };
+        let (a, b, month, year) = (first.2.to_string(), last.to_string(), pick("ui.months.of", month - 1), year.to_string());
+        return fill(key, &[("a", &a), ("b", &b), ("month", &month), ("year", &year)]);
+    }
+    match (year == first.0, this_year) {
+        (true, true) => fill("ui.range", &[("from", &day_month(from)), ("to", &day_month(to))]),
+        (true, false) => fill("ui.range.year", &[("from", &day_month(from)), ("to", &day_month(to)), ("year", &year.to_string())]),
+        (false, _) => fill("ui.range", &[("from", &day_month_year(from, 0)), ("to", &day_month_year(to, 0))]),
     }
 }
 
@@ -183,38 +233,72 @@ pub fn hours(from: u32, to: u32) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{samples::rows, ui::plural};
+    use crate::ui::{plural, text::within};
     use serde_json::Value;
+    use std::collections::BTreeMap;
 
-    fn check(name: &str, say: impl Fn(&[Value]) -> SharedString) {
-        for row in rows::<Vec<Value>>(&format!("numbers.{name}")) {
-            let (expected, given) = row.split_last().unwrap();
-            // The table is written with plain spaces, the program never breaks between a number and its unit.
-            let said = say(given).replace(['\u{a0}', THIN], " ");
-            assert_eq!(said, expected.as_str().unwrap(), "{name} {given:?}");
+    /// A table for every language, read by the program for Android too.
+    const TABLES: [(Language, &str); 7] = [
+        (Language::Ru, include_str!("../../../text/tests/numbers.ru.json")),
+        (Language::En, include_str!("../../../text/tests/numbers.en.json")),
+        (Language::De, include_str!("../../../text/tests/numbers.de.json")),
+        (Language::Es, include_str!("../../../text/tests/numbers.es.json")),
+        (Language::Fr, include_str!("../../../text/tests/numbers.fr.json")),
+        (Language::Pt, include_str!("../../../text/tests/numbers.pt.json")),
+        (Language::Zh, include_str!("../../../text/tests/numbers.zh.json")),
+    ];
+
+    fn say(name: &str, v: &[Value]) -> SharedString {
+        let (n, share_of) = (v[0].as_u64().unwrap_or(0) as u32, v[0].as_f64().unwrap() as f32);
+        match name {
+            "grouped" => grouped(n.into()),
+            "decimal" => decimal(share_of),
+            "span" => span(n),
+            "rough" => rough_span(n),
+            "seconds" => span_of_seconds(n.into()),
+            "percent" => percent(share_of),
+            "share" => share(share_of),
+            "days" => plural("ui.days", n.into()),
+            "amount_short" => amount_short(n.into()),
+            "day_month" => day_month(n),
+            "day_month_short" => day_month_short(n),
+            "day_time" => day_time(n, v[1].as_str().unwrap()),
+            "full_day" => full_day(n),
+            "month_title" => month_title(n),
+            "month_year" => month_year(n),
+            "when" => when(n, 20261222),
+            "range" => range(n, v[1].as_u64().unwrap() as u32, 20261222),
+            "hours" => hours(n, v[1].as_u64().unwrap() as u32),
+            "spoken" => spoken(n),
+            other => panic!("nobody says {other}"),
         }
     }
 
-    fn n(values: &[Value]) -> u32 {
-        values[0].as_u64().unwrap() as u32
+    #[test]
+    fn numbers_and_dates_look_as_every_language_writes_them() {
+        for (language, json) in TABLES {
+            let table: BTreeMap<String, Vec<Vec<Value>>> = serde_json::from_str(json).unwrap();
+            assert!(table.len() >= 16, "{language:?} has {}", table.len());
+            for (name, rows) in &table {
+                // A language that has no words yet has only its signs.
+                if !language.is_there() && !["grouped", "decimal"].contains(&name.as_str()) {
+                    continue;
+                }
+                for row in rows {
+                    let (expected, given) = row.split_last().unwrap();
+                    // The table is written with plain spaces, the program never breaks between a number and its unit.
+                    let said = within(language, || say(name, given)).replace(['\u{a0}', THIN], " ");
+                    assert_eq!(said, expected.as_str().unwrap(), "{language:?} {name} {given:?}");
+                }
+            }
+        }
     }
 
     #[test]
-    fn words() {
-        check("span", |v| span(n(v)));
-        check("rough", |v| rough_span(n(v)));
-        check("seconds", |v| span_of_seconds(n(v) as f64));
-        check("percent", |v| percent(v[0].as_f64().unwrap() as f32));
-        check("share", |v| share(v[0].as_f64().unwrap() as f32));
-        check("days", |v| plural("ui.days", n(v) as u64));
-        check("amount_short", |v| amount_short(n(v) as u64));
-        check("day_month", |v| day_month(n(v)));
-        check("full_day", |v| full_day(n(v)));
-        check("month_title", |v| month_title(n(v)));
-        check("when", |v| when(n(v), 20261222));
-        check("range", |v| range(n(v), v[1].as_u64().unwrap() as u32, 20261222));
-        check("spoken", |v| spoken(n(v), false));
-        check("spoken_f", |v| spoken(n(v), true));
+    fn a_number_has_only_the_places_that_it_needs() {
+        let of = |value: f32| (decimals(value, 2).to_string(), decimals(value, 0).to_string());
+        assert_eq!([1.75, 1.7, 2., 20.].map(of), [("1,75", "2"), ("1,7", "2"), ("2", "2"), ("20", "20")].map(|(a, b)| (a.into(), b.into())));
+        assert_eq!(within(Language::En, || decimals(1.75, 2)), "1.75");
     }
 
     #[test]

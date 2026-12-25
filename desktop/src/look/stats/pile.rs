@@ -354,8 +354,11 @@ fn state(book: &Book, ink: Hsla) -> Div {
         div().flex().items_center().gap(px(3.)).child(words(Face::Sans, 700., 14., 18., book.stars.to_string())).child(star)
     });
     // A bare percent would look like the share of the time at the other end.
-    let said = if book.state == State::Reading { format!("{} {}", t("ui.done"), state_words(book)).into() } else { state_words(book) };
-    let said = words(Face::Sans, 600., 14., 18., sentence(&said)).whitespace_nowrap();
+    let said = match book.state {
+        State::Reading => fill("stats.finished.part", &[("percent", &state_words(book))]),
+        _ => sentence(&state_words(book)),
+    };
+    let said = words(Face::Sans, 600., 14., 18., said).whitespace_nowrap();
     div().flex().gap(px(10.)).text_color(ink).child(said).children(stars)
 }
 

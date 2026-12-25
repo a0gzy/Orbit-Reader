@@ -1,0 +1,10 @@
+{
+  "app.names.chapter": "Глава {n}",
+  "app.names.part": "Часть {n}",
+  "app.names.notes": "Примечания",
+  "app.names.comments": "Комментарии",
+  "app.names.text": "Текст книги",
+  "app.names.beginning": "Начало",
+  "app.names.author.none": "Автор не указан",
+  "app.names.elsewhere": "Книга с другого устройства"
+}

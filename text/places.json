@@ -1,0 +1,114 @@
+{
+  "fonts": "../desktop/fonts",
+  "sources": ["../desktop/src", "../core/src", "../android/app/src/main/java"],
+  "same": [
+    "ui.title", "fell.title", "settings.moon", "settings.root.hint", "cloud.device.android", "cloud.name.dropbox", "cloud.name.dropbox.service", "cloud.name.drive.service"
+  ],
+  "optional": {
+    "stats.of.this.week": ["n"],
+    "stats.of.this.month": ["n"],
+    "stats.of.this.year": ["n"],
+    "stats.with.book": ["share"]
+  },
+  "samples": {
+    "span": "88 h 88 min", "time": "88 h 88 min", "left": "88 h 88 min", "goal": "8 h", "percent": "88 %", "share": "88 %", "place": "88 %",
+    "month": "@ui.nav.library", "day": "@ui.nav.library", "date": "@ui.nav.library", "device": "@reader.there.computer", "year": "2026",
+    "name": "@cloud.name.drive", "in": "@cloud.name.drive.in", "from": "@cloud.name.drive.from", "to": "@cloud.name.drive.to", "service": "Dropbox"
+  },
+  "room": {
+    "ui.to.chapter": [140, 14, "Medium"],
+    "ui.to.book": [140, 14, "Medium"],
+    "settings.size": [128, 16, "SemiBold"],
+    "settings.lines": [128, 16, "SemiBold"],
+    "settings.root": [164, 16, "SemiBold"],
+    "settings.black.about": [554, 15, "Medium"],
+    "settings.look": [164, 18, "Bold"],
+    "settings.page": [164, 18, "Bold"],
+    "settings.reading": [164, 18, "Bold"],
+    "settings.clouds": [164, 18, "Bold"],
+    "settings.books": [164, 18, "Bold"],
+    "settings.about": [164, 18, "Bold"],
+    "cloud.out": [160, 14, "SemiBold"],
+    "cloud.none": [160, 14, "SemiBold"],
+    "cloud.asked": [160, 14, "SemiBold"],
+    "cloud.asked.answer": [160, 14, "SemiBold"],
+    "cloud.checking": [160, 14, "SemiBold"],
+    "cloud.checking.answer": [160, 14, "SemiBold"],
+    "cloud.never": [160, 14, "SemiBold"],
+    "sync.refused": [160, 14, "SemiBold"],
+    "sync.refused.of": [160, 14, "SemiBold"],
+    "sync.trouble": [160, 14, "SemiBold"],
+    "sync.trouble.of": [160, 14, "SemiBold"],
+    "about.send.any": [180, 15, "SemiBold"],
+    "about.send": [180, 15, "SemiBold"],
+    "about.sending": [180, 15, "SemiBold"],
+    "about.sent": [180, 15, "SemiBold"],
+    "about.there": [180, 15, "SemiBold"],
+    "about.show": [180, 15, "SemiBold"],
+    "about.anew": [180, 15, "SemiBold"],
+    "about.anew.reads": [180, 15, "SemiBold"],
+    "about.anew.done": [180, 15, "SemiBold"],
+    "about.off": [180, 15, "SemiBold"],
+    "about.delete": [180, 15, "SemiBold"]
+  },
+  "rows": {
+    "settings, page turn": {
+      "room": 376, "fixed": 106,
+      "words": [["settings.turn", 16, "SemiBold"], ["settings.slide", 15, "Bold"], ["settings.fade", 15, "Bold"], ["settings.still", 15, "Bold"]]
+    },
+    "settings, width": {
+      "room": 376, "fixed": 106,
+      "words": [["settings.width", 16, "SemiBold"], ["settings.narrow", 15, "Bold"], ["settings.normal", 15, "Bold"], ["settings.wide", 15, "Bold"]]
+    },
+    "settings, pages": {
+      "room": 376, "fixed": 106,
+      "words": [["ui.pages", 16, "SemiBold"], ["settings.auto", 15, "Bold"], ["settings.one", 15, "Bold"], ["settings.two", 15, "Bold"]]
+    },
+    "settings, paragraphs": {
+      "room": 376, "fixed": 78,
+      "words": [["settings.paragraphs", 16, "SemiBold"], ["settings.indent", 15, "Bold"], ["settings.space", 15, "Bold"]]
+    },
+    "settings, just the page": {
+      "room": 400, "fixed": 134,
+      "words": [
+        ["settings.alone", 16, "SemiBold"], ["settings.alone.three", 15, "Bold"], ["settings.alone.six", 15, "Bold"], ["settings.alone.fifteen", 15, "Bold"],
+        ["settings.alone.never", 15, "Bold"]
+      ]
+    },
+    "settings, theme": {
+      "room": 620, "fixed": 106,
+      "words": [["settings.day", 16, "SemiBold"], ["settings.day.dark", 15, "Bold"], ["settings.day.light", 15, "Bold"], ["settings.day.system", 15, "Bold"]]
+    },
+    "library, the two buttons": {
+      "room": 416, "fixed": 128,
+      "words": [
+        [["library.fetch.read", "library.from.here", "library.stop", "ui.begin", "ui.again", "ui.go.on", "ui.read"], 18, "ExtraBold"], ["ui.about", 16, "SemiBold"]
+      ]
+    },
+    "library, the way back": {
+      "room": 416, "fixed": 128,
+      "words": [["library.from.here", 18, "ExtraBold"], ["library.home", 16, "SemiBold"]]
+    },
+    "library, the foot": {
+      "room": 1341, "fixed": 526,
+      "words": [
+        ["ui.books.all", 15, "Bold"], ["ui.group.series", 15, "Bold"], ["ui.group.authors", 15, "Bold"], ["ui.group.tags", 15, "Bold"], ["ui.group.favorites", 15, "Bold"],
+        [["library.away", "cloud.name.drive.in", "cloud.both.in", "library.away.folder"], 15, "Bold"], ["ui.states.unread", 15, "Bold"], ["ui.states.reading", 15, "Bold"],
+        ["ui.states.finished", 15, "Bold"],
+        [["ui.sort.recent", "ui.sort.order", "ui.sort.title", "ui.sort.author", "ui.sort.added", "ui.sort.progress"], 15, "SemiBold"]
+      ]
+    },
+    "statistics, the bar": {
+      "room": 1440, "fixed": 679,
+      "words": [
+        ["ui.nav.library", 15, "Bold"], ["ui.nav.reader", 15, "Bold"], ["ui.nav.stats", 15, "Bold"], ["ui.span.day", 15, "Bold"], ["ui.span.week", 15, "Bold"],
+        ["ui.span.month", 15, "Bold"], ["ui.span.year", 15, "Bold"], ["ui.span.all", 15, "Bold"],
+        [["cloud.out", "cloud.none", "cloud.asked", "cloud.asked.answer", "cloud.checking", "cloud.checking.answer", "cloud.never", "sync.refused", "sync.refused.of", "sync.trouble", "sync.trouble.of"], 14, "SemiBold"]
+      ]
+    },
+    "reader, a place on another device": {
+      "room": 650, "fixed": 137,
+      "words": [[["reader.there.ahead", "reader.there.behind"], 15, "SemiBold"], ["reader.there.go", 15, "Bold"], ["reader.there.stay", 15, "SemiBold"]]
+    }
+  }
+}

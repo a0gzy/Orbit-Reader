@@ -65,6 +65,7 @@ import dev.orbit.reader.reader.PageStyle
 import dev.orbit.reader.reader.Textures
 import dev.orbit.reader.reader.luminanceValue
 import dev.orbit.reader.reader.pageLook
+import dev.orbit.reader.say.t
 import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -207,8 +208,8 @@ internal fun LivingPage(
         modifier
             .fillMaxWidth()
             .then(if (sheet == null) Modifier.clipToBounds() else Modifier)
-            .clickable(remember { MutableInteractionSource() }, null, onClickLabel = if (far) "Показать ближе" else "Показать весь экран", role = Role.Image, onClick = turn)
-            .semantics { contentDescription = "Страница, как она будет в книге: " + pageTold("", settings.fontSize, settings.margins).trim() }
+            .clickable(remember { MutableInteractionSource() }, null, onClickLabel = if (far) t("app.settings.page.near.spoken") else t("app.settings.page.far.spoken"), role = Role.Image, onClick = turn)
+            .semantics { contentDescription = pageSpoken(settings.fontSize, settings.margins) }
             .drawBehind {
                 val c = look.now
                 val paper = if (follows) Paper(c.page, c.print, c.quiet, null) else Paper(own.paper, own.ink, own.muted, fill)

@@ -118,7 +118,7 @@ impl Column {
         match self.minutes {
             _ if self.ahead => fill("ui.more", &[("time", &time)]),
             0 => t("ui.not.read"),
-            _ => format!("{time}, {}", words::words(self.words)).into(),
+            _ => fill("stats.day.read", &[("time", &time), ("words", &words::words(self.words))]),
         }
     }
 }

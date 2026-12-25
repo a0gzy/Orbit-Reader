@@ -7,6 +7,7 @@ use crate::{
     dropbox::filename,
     marks::{self, Mark, Marks, Place},
     progress::Progress,
+    trouble::{Code, Trouble},
 };
 use std::{
     cell::OnceCell,
@@ -32,8 +33,6 @@ pub struct FileFacts {
     pub kept: Option<PathBuf>,
 }
 
-/// The file of a book is neither in the library nor where the reader kept it.
-pub const NO_FILE: &str = "Файла этой книги здесь нет. Добавьте его ещё раз: место, закладки и время чтения останутся.";
 /// More characters than this are no heading.
 const HEADING: usize = 200;
 /// Unfinished folders are left alone for so long: another program may just be filling them.
@@ -90,8 +89,8 @@ pub(crate) fn plain_path(path: &str) -> String {
     }
 }
 
-/// A name every file system takes; Dropbox allows more than Windows does.
-fn safe_name(name: &str) -> String {
+/// A name every file system takes; Dropbox allows more than Windows does, and Google Drive everything.
+pub(crate) fn safe_name(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c })
@@ -149,14 +148,14 @@ pub fn move_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// The first of the files that is this book, whole and unchanged.
-pub(crate) fn read_file(id: &str, places: &[PathBuf]) -> Result<Vec<u8>, String> {
+pub(crate) fn read_file(id: &str, places: &[PathBuf]) -> Result<Vec<u8>, Trouble> {
     places
         .iter()
         .find_map(|path| {
             let _ = patiently(|| fs::File::open(path));
             books::source_bytes(path).ok().filter(|bytes| books::digest(bytes) == id)
         })
-        .ok_or_else(|| NO_FILE.into())
+        .ok_or(Code::NoFile.into())
 }
 
 /// Finds places of a book again in another extraction of its text.
@@ -229,13 +228,13 @@ impl Shelf {
     }
 
     /// Gives a book its file that was taken over without it, and what only the file knows.
-    pub(super) fn complete(&mut self, id: &str, filename: &str, bytes: &[u8]) -> Result<(), String> {
+    pub(super) fn complete(&mut self, id: &str, filename: &str, bytes: &[u8]) -> Result<(), Trouble> {
         let source = self.source_path(id);
         if source.is_file() {
             return Ok(());
         }
         super::write_atomic(&source, bytes)?;
-        let entry = self.books.get_mut(id).ok_or("Неизвестная книга")?;
+        let entry = self.books.get_mut(id).ok_or(Code::UnknownBook)?;
         entry.size = bytes.len() as u64;
         entry.dropbox_hash.get_or_insert_with(|| crate::dropbox::content_hash(bytes));
         entry.filename.get_or_insert_with(|| filename.to_owned());
@@ -246,7 +245,7 @@ impl Shelf {
     }
 
     /// Where the file of a book is, and what is known about it.
-    pub fn file(&self, id: &str) -> Result<FileFacts, String> {
+    pub fn file(&self, id: &str) -> Result<FileFacts, Trouble> {
         let entry = self.book(checked_id(id)?)?;
         let there = |path: PathBuf| path.is_file().then_some(path);
         Ok(FileFacts {
@@ -261,10 +260,10 @@ impl Shelf {
 
     /// Remembers where the reader himself keeps the file of a book. It is only looked at,
     /// and deleted only by `delete`.
-    pub fn set_original(&mut self, id: &str, path: Option<&Path>) -> Result<(), String> {
+    pub fn set_original(&mut self, id: &str, path: Option<&Path>) -> Result<(), Trouble> {
         let id = checked_id(id)?;
         let path = path.map(|path| plain_path(&path.to_string_lossy()));
-        let entry = self.books.get_mut(id).ok_or("Неизвестная книга")?;
+        let entry = self.books.get_mut(id).ok_or(Code::UnknownBook)?;
         if entry.original == path {
             return Ok(());
         }
@@ -275,11 +274,10 @@ impl Shelf {
     /// Lays the file of a book into a folder of the reader's under its own name, and
     /// remembers it there. The same book lying there already is taken as it is; another
     /// file of this name is left alone, and this one gets a number: `Name (2).epub`.
-    pub fn lay_out(&mut self, id: &str, folder: &Path) -> Result<PathBuf, String> {
+    pub fn lay_out(&mut self, id: &str, folder: &Path) -> Result<PathBuf, Trouble> {
         let entry = self.book(checked_id(id)?)?.clone();
-        let bytes = read_file(id, &self.file_places(&entry))?;
-        let unavailable = |e| format!("Папка книг недоступна: {e}");
-        fs::create_dir_all(folder).map_err(unavailable)?;
+        let bytes = read_file(entry.file_id(), &self.file_places(&entry))?;
+        fs::create_dir_all(folder).map_err(|e| Trouble::new(Code::Folder).because(e))?;
         let name = entry.filename.unwrap_or_else(|| format!("{}.{}", entry.title, entry.format.to_lowercase()));
         let name = PathBuf::from(safe_name(&name));
         let part = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
@@ -298,18 +296,18 @@ impl Shelf {
             self.set_original(id, Some(&path))?;
             return Ok(path);
         }
-        Err("В папке книг слишком много файлов с этим именем".into())
+        Err(Code::NoNameLeft.into())
     }
 
     /// Deletes a book from the device, as `remove` does, and when asked the reader's own
     /// file with it. That one has to be this very book still. When it is another one by now,
-    /// or cannot be deleted, nothing is deleted at all and the message says why.
-    pub fn delete(&mut self, id: &str, with_original: bool) -> Result<(), String> {
-        self.delete_by(id, with_original, |path| fs::remove_file(path).map_err(|e| format!("Не удалось удалить файл: {e}")))
+    /// or cannot be deleted, nothing is deleted at all and the error says why.
+    pub fn delete(&mut self, id: &str, with_original: bool) -> Result<(), Trouble> {
+        self.delete_by(id, with_original, |path| fs::remove_file(path).map_err(|e| Trouble::new(Code::DeleteFile).because(e)))
     }
 
     /// `delete` for an app that has another way to get rid of a file, such as the recycle bin.
-    pub fn delete_by(&mut self, id: &str, with_original: bool, away: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    pub fn delete_by(&mut self, id: &str, with_original: bool, away: impl FnOnce(&Path) -> Result<(), Trouble>) -> Result<(), Trouble> {
         if with_original {
             if let Some(path) = self.deletable(id)? {
                 away(&path)?;
@@ -321,14 +319,13 @@ impl Shelf {
     /// The reader's own file of a book, when it may be deleted together with it, None when there
     /// is none any more. For an app that cannot hold the shelf while the file goes: Windows may
     /// ask somebody about it.
-    pub fn deletable(&self, id: &str) -> Result<Option<PathBuf>, String> {
+    pub fn deletable(&self, id: &str) -> Result<Option<PathBuf>, Trouble> {
         let Some(path) = self.file(id)?.original else { return Ok(None) };
         if !crate::cloud::is_book(&path.file_name().unwrap_or_default().to_string_lossy()) {
-            return Err("Файлы этого типа Orbit не удаляет. Удалите его сами.".into());
+            return Err(Code::NotOurs.into());
         }
-        let bytes = books::source_bytes(&path).map_err(|e| format!("Файл книги недоступен: {e}"))?;
-        if books::digest(&bytes) != id {
-            return Err("Файл изменился с тех пор, как книгу добавили, поэтому он не удалён. Уберите книгу с полки или удалите файл сами.".into());
+        if books::digest(&books::source_bytes(&path)?) != self.book(id)?.file_id() {
+            return Err(Code::ChangedSince.into());
         }
         Ok(Some(path))
     }
@@ -344,23 +341,41 @@ impl Shelf {
     /// Reads a book once more from its file with the present parser. The place and the
     /// bookmarks go over to the same words of the new text and keep their times; what the
     /// reader wrote about the book stays. Tells whether the text is another one now.
-    pub fn read_anew(&mut self, id: &str) -> Result<bool, String> {
+    pub fn read_anew(&mut self, id: &str) -> Result<bool, Trouble> {
         let old = self.book(checked_id(id)?)?.clone();
-        let bytes = read_file(id, &self.file_places(&old))?;
+        let bytes = read_file(old.file_id(), &self.file_places(&old))?;
         let name = old.filename.clone().filter(|name| filename(name));
         let name = name.unwrap_or_else(|| format!("book.{}", old.format.to_lowercase()));
         let book = books::import_bytes(&self.source_path(id), &name, &bytes)?;
-        let staging = self.staging(id);
-        let done = self.renew(&old, &book, &bytes, &staging);
+        self.install(&old, &book, &bytes)
+    }
+
+    pub(crate) fn check_edition(&self, id: &str, expected: &str, book: &Book) -> Result<(), Trouble> {
+        let old = self.book(id)?;
+        if old.file_id() != expected || self.identity(&book.id).is_some_and(|owner| owner != id) {
+            return Err(Code::ChangedSince.into());
+        }
+        if book.missing != 0 || book.chapters.is_empty() || book.format != old.format {
+            return Err(Code::Unreadable.into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn install(&mut self, old: &Entry, book: &Book, bytes: &[u8]) -> Result<bool, Trouble> {
+        let staging = self.staging(&old.id);
+        let done = self.renew(old, book, bytes, &staging);
         if done.is_err() {
             let _ = fs::remove_dir_all(&staging);
         }
         done
     }
 
-    fn renew(&mut self, old: &Entry, book: &Book, bytes: &[u8], staging: &Path) -> Result<bool, String> {
+    fn renew(&mut self, old: &Entry, book: &Book, bytes: &[u8], staging: &Path) -> Result<bool, Trouble> {
         let id = &old.id;
+        let replaced = old.file_id() != book.id;
         let mut entry = Entry {
+            id: id.clone(),
+            editions: old.editions.clone(),
             added_at: old.added_at,
             filename: old.filename.clone(),
             edits: old.edits.clone(),
@@ -368,7 +383,15 @@ impl Shelf {
             original: old.original.clone(),
             ..unpack(staging, book, Some(bytes))?
         };
-        if old.filename.is_none() {
+        if replaced {
+            entry.editions.retain(|version| version != &book.id);
+            entry.editions.push(book.id.clone());
+            entry.original = None;
+            entry.filename.clone_from(&book.filename);
+            if let Some(meta) = &old.meta {
+                entry.meta = Some(meta.clone());
+            }
+        } else if old.filename.is_none() {
             // Without a title in the file the parser takes the name of the file, and has none.
             entry.title.clone_from(&old.title);
         }
@@ -380,7 +403,7 @@ impl Shelf {
             self.move_places(old, &entry, book)?;
         }
         let (folder, aside) = (self.book_dir(id), self.beside(id, "old"));
-        let failed = |e: std::io::Error| format!("Не удалось сохранить книгу: {e}");
+        let failed = |e: std::io::Error| Trouble::new(Code::SaveBook).because(e);
         let swapped = move_patiently(&folder, &aside).map_err(failed).and_then(|()| {
             move_patiently(staging, &folder).map_err(|e| {
                 let _ = move_patiently(&aside, &folder);
@@ -393,11 +416,12 @@ impl Shelf {
             return Err(error);
         }
         self.books.insert(id.clone(), entry);
-        if changed {
+        if changed || replaced {
             finish_moving(&mut self.reading, &self.books);
             self.reading.moon_links.remove(id);
             self.reading.moon_unreadable.remove(id);
             self.moon_refused.remove(id);
+            self.reading.hear_anew();
             self.reading.dirty = true;
             self.save()?;
         }
@@ -408,14 +432,14 @@ impl Shelf {
     }
 
     /// Looks for the place and the bookmarks of a book in its new text.
-    fn move_places(&mut self, old: &Entry, new: &Entry, book: &Book) -> Result<(), String> {
+    fn move_places(&mut self, old: &Entry, new: &Entry, book: &Book) -> Result<(), Trouble> {
         let id = &old.id;
         let known: Vec<Mark> = self.reading.marks.get(id).and_then(|texts| texts.get(&old.text_revision)).cloned().unwrap_or_default();
         let record = self.progress(id).cloned();
         if known.is_empty() && record.is_none() {
             return Ok(());
         }
-        let texts: Result<Vec<String>, String> =
+        let texts: Result<Vec<String>, Trouble> =
             (0..old.chapters.len()).map(|n| self.chapter(id, n).map(|chapter: StoredChapter| chapter.text)).collect();
         let moved = Moved { old: texts?, new: book.chapters.iter().map(|chapter| chapter.text.clone()).collect() };
         // Those that were taken away go along: an older device must not bring them back.
@@ -586,7 +610,7 @@ mod tests {
         for id in waiting {
             assert!(!shelf.read_anew(&id).unwrap(), "the text is another one");
         }
-        assert_eq!(shelf.read_anew(&gone).unwrap_err(), NO_FILE);
+        assert_eq!(shelf.read_anew(&gone).unwrap_err().code, Code::NoFile);
         // Not a byte of what was read is another one: places, bookmarks, hours, and nothing is to be sent.
         assert_eq!(read("reading.json"), reading);
         assert_eq!(read(&format!("books/{gone}/c0.json")), lost);
@@ -741,7 +765,7 @@ mod tests {
         assert_eq!((facts.kept.as_deref(), facts.original), (Some(shelf.source_path(&id).as_path()), None));
         fs::remove_file(shelf.source_path(&id)).unwrap();
         assert_eq!(shelf.file(&id).unwrap().kept, None);
-        assert_eq!(shelf.read_anew(&id).unwrap_err(), NO_FILE);
+        assert_eq!(shelf.read_anew(&id).unwrap_err().code, Code::NoFile);
         assert!(shelf.outdated().is_empty());
         // Another file in its place is not taken for it.
         fs::write(shelf.source_path(&id), "another").unwrap();
@@ -774,7 +798,7 @@ mod tests {
         let (mut shelf, id) = start(&own);
         // The file is another one by now: nothing is deleted.
         fs::write(&own, "Другая книга").unwrap();
-        assert!(shelf.delete(&id, true).unwrap_err().contains("изменился"));
+        assert_eq!(shelf.delete(&id, true).unwrap_err().code, Code::ChangedSince);
         assert!(own.is_file() && shelf.book(&id).is_ok() && shelf.chapter(&id, 0).is_ok());
         // Only the book in the library.
         shelf.delete(&id, false).unwrap();

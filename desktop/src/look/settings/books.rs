@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use crate::{model::Model, play, start};
+use orbit_core::trouble::Trouble;
 use std::path::{Path, PathBuf};
 
 /// Name of the file that the progress is saved as, the same as in the exchange.
@@ -91,7 +92,7 @@ impl Settings {
     /// Says how something ended that takes a moment.
     fn tell<T: 'static>(
         &mut self,
-        done: Task<Result<T, String>>,
+        done: Task<Result<T, Trouble>>,
         words: impl FnOnce(T) -> SharedString + 'static,
         trouble: &'static str,
         cx: &mut Context<Self>,

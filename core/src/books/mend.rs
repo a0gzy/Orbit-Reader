@@ -336,7 +336,7 @@ mod tests {
         assert_eq!((seen(""), seen("no tags & no end <"), seen("<a b")), (String::new(), "no tags & no end <".into(), "[a b=:]".into()));
     }
 
-    fn fb2(text: &str) -> Result<Book, String> {
+    fn fb2(text: &str) -> Result<Book, crate::trouble::Trouble> {
         import_bytes("a.fb2".as_ref(), "a.fb2", text.as_bytes())
     }
 

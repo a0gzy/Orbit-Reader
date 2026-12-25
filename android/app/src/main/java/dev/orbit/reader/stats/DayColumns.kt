@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBar
+import dev.orbit.reader.say.pick
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -398,18 +400,23 @@ private fun DrawScope.drawNames(chart: DayChart, names: List<TextLayoutResult?>,
 }
 
 private fun flagText(day: Int, value: Double, byWords: Boolean, today: Int, since: Int, named: Boolean): String {
-    val name = if (named) "${WEEKDAYS_SHORT[weekday(day)].lowercase()}$NBSP${day % 100}   " else ""
+    val name = if (named) "${shortDayName(day)}   " else ""
     return name + when {
         value > 0 -> amount(value, byWords, NBSP)
-        day > today -> "впереди"
-        day < since -> "не считалось"
-        else -> "не читали"
+        day > today -> t("app.charts.days.ahead.short")
+        day < since -> t("app.charts.days.uncounted.short")
+        else -> t("ui.not.read")
     }
 }
 
+/** "пн 22". */
+internal fun shortDayName(day: Int): String = t("app.charts.days.name.short", "weekday" to shortWeekday(day), "day" to day % 100)
+
+private fun shortWeekday(day: Int): String = pick("ui.weekdays.short", weekday(day))
+
 /** "2 ч 46 мин" or "42,9 тыс."; `between` parts hours from minutes, so that they can stand on two lines. */
 private fun amount(value: Double, byWords: Boolean, between: String): String = when {
-    !byWords && value < 60 -> "<${NBSP}1${NBSP}мин"
+    !byWords && value < 60 -> t("app.charts.days.less.short")
     !byWords -> durationParts(value).joinToString(between) { "${it.number}$NBSP${it.unit}" }
     else -> shortWords(value.toLong(), between)
 }
@@ -426,7 +433,7 @@ private fun Density.dayNames(
 ): List<TextLayoutResult?> {
     val hair = 1.dp.toPx()
     val week = days.size <= 7
-    val between = if (slots.width > ONE_LINE.toPx()) NBSP else "\n"
+    val oneLine = slots.width > ONE_LINE.toPx()
     fun wide(style: TextStyle) = measurer.measure("28", style).size.width.toFloat()
     // A number under every column where there is room for all, as on a tablet: as large as leaves air between them.
     val part = ((slots.width - NUMBER_AIR.toPx()) / wide(quiet)).coerceAtMost(0.9f)
@@ -446,7 +453,7 @@ private fun Density.dayNames(
         val shown = week || every || index == now || index == chosen || weekday(date) == 0 || index == 0 && weekday(date) <= 3
         if (!shown) null
         else {
-            val name = if (week) "${WEEKDAYS_SHORT[weekday(date)].lowercase()}$between${date % 100}" else "${date % 100}"
+            val name = if (!week) "${date % 100}" else if (oneLine) shortDayName(date) else "${shortWeekday(date)}\n${date % 100}"
             measurer.measure(name, if (index == now) today else small)
         }
     }
@@ -478,8 +485,8 @@ private fun Density.goalWords(
     measurer: TextMeasurer, style: TextStyle, goal: Int, standing: List<Standing>, slots: Slots, broad: Float, scale: Float, best: Int, week: Boolean, eink: Boolean,
 ): GoalWords? {
     val hair = 1.dp.toPx()
-    val whole = measurer.measure("цель$NBSP${duration(goal * 60.0)}", style, maxLines = 1)
-    val word = measurer.measure("цель", style, maxLines = 1)
+    val whole = measurer.measure(t("app.charts.days.goal", "time" to duration(goal * 60.0)), style, maxLines = 1)
+    val word = measurer.measure(t("app.charts.days.goal.short"), style, maxLines = 1)
     val line = goal * 60 * scale
     val over = line + whole.size.height + 3 * hair
     val y = 3 * hair - over
@@ -506,18 +513,18 @@ private fun Density.goalWords(
 private fun Modifier.daysSemantics(
     report: ReadingReport, days: List<Int>, today: Int, since: Int, chosen: Int, best: Int, onDay: (Int?) -> Unit,
 ): Modifier = clearAndSetSemantics {
+    fun name(index: Int): String = fullDay(days[index], today)
     fun said(index: Int): String {
         val bar = report.bars[index]
-        val books = bar.books.indices.filter { bar.books[it] > 0 }.joinToString { report.books[it].title }
-        return fullDay(days[index], today) + ": " + when {
-            bar.seconds > 0 -> "${duration(bar.seconds)}, ${words(bar.words.toLong())}, $books"
-            days[index] > today -> "ещё впереди"
-            days[index] < since -> "дни ещё не считались"
-            else -> "чтения не было"
+        return when {
+            bar.seconds > 0 -> saidTogether(listOf(duration(bar.seconds), words(bar.words.toLong())) + bar.books.indices.filter { bar.books[it] > 0 }.map { report.books[it].title })
+            days[index] > today -> t("app.charts.days.ahead.spoken")
+            days[index] < since -> t("app.charts.days.uncounted.spoken")
+            else -> t("app.charts.days.none.spoken")
         }
     }
-    contentDescription = "Чтение по дням. " + if (best < 0) "Чтения не было" else "Больше всего ${said(best)}"
-    stateDescription = if (chosen < 0) "день не выбран" else said(chosen)
+    contentDescription = if (best < 0) t("app.charts.days.spoken.none") else t("app.charts.days.spoken", "day" to name(best), "said" to said(best))
+    stateDescription = if (chosen < 0) t("app.charts.days.unchosen.spoken") else t("app.charts.said.spoken", "what" to name(chosen), "said" to said(chosen))
     pieces(days.size, maxOf(chosen, 0)) { onDay(days[it]) }
-    if (chosen >= 0) customActions = listOf(CustomAccessibilityAction("Закрыть день") { onDay(null); true })
+    if (chosen >= 0) customActions = listOf(CustomAccessibilityAction(t("app.charts.days.close.spoken")) { onDay(null); true })
 }

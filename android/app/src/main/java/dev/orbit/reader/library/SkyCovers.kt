@@ -39,6 +39,7 @@ import dev.orbit.reader.look.Out
 import dev.orbit.reader.look.Tint
 import dev.orbit.reader.look.between
 import dev.orbit.reader.look.coverFilter
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.Cover
 import dev.orbit.reader.stats.rememberCover
 import kotlin.math.roundToInt
@@ -98,7 +99,7 @@ internal fun SkyCover(rider: Rider, frame: Frame, state: SkyState, press: () -> 
                     contentDescription = said
                     role = Role.Button
                     onClick(does) { act(); true }
-                    if (menu != null) onLongClick("Меню книги") { menu(); true }
+                    if (menu != null) onLongClick(t("app.library.sky.menu.spoken")) { menu(); true }
                 }
         )
     }

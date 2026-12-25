@@ -25,11 +25,10 @@ pub(super) fn minutes(seconds: f64) -> u32 {
     (seconds / 60. + 1e-3) as u32
 }
 
-/// "10 days" as a number with its unit.
-fn counted(words: SharedString) -> Vec<(SharedString, SharedString)> {
-    // From the end: a thousand has a space inside.
-    let (number, unit) = words.rsplit_once(char::is_whitespace).unwrap_or((&words, ""));
-    vec![(number.to_owned().into(), unit.to_owned().into())]
+/// So many days as a number with its unit.
+fn days(count: u64) -> Vec<(SharedString, SharedString)> {
+    let [_, number, unit] = counted("ui.days", count);
+    vec![(number, unit)]
 }
 
 impl Stats {
@@ -73,21 +72,21 @@ impl Stats {
                 Told { book: Some(self.shining(book, cx)), ..told }
             }
             (Some(Under::Device(device)), _) => {
-                self.sum_told(sum, pick("stats.devices.on", device as usize).replace('_', "\u{a0}").into(), vec![share()])
+                self.sum_told(sum, pick("stats.devices.on", device as usize), vec![share()])
             }
             (Some(Under::Row | Under::Record), Some((from, to))) => {
-                let count = plural("ui.days", numbers::between(from, to) as u64 + 1);
+                let figures = days(numbers::between(from, to) as u64 + 1);
                 let lines = vec![numbers::span(minutes(sum.seconds))];
-                Told { name: numbers::range(from, to, today), figures: counted(count), lines, ..Told::default() }
+                Told { name: numbers::range(from, to, today), figures, lines, ..Told::default() }
             }
             (Some(Under::Shade(shade)), _) => {
-                let count = plural("ui.days", light.some.as_ref().map_or(0, |days| days.len()) as u64);
-                Told { name: words::shade(shade, self.around.bounds), figures: counted(count), ..Told::default() }
+                let figures = days(light.some.as_ref().map_or(0, |days| days.len()) as u64);
+                Told { name: words::shade(shade, self.around.bounds), figures, ..Told::default() }
             }
             (Some(Under::Active), _) => {
                 let each = numbers::span(minutes(sum.seconds / f64::from(sum.active().max(1))));
                 let lines = vec![fill("stats.such.days", &[("span", &each)])];
-                Told { figures: counted(plural("ui.days", sum.active() as u64)), lines, ..Told::default() }
+                Told { figures: days(sum.active() as u64), lines, ..Told::default() }
             }
             (_, Some((day, last))) if day == last && light.is_of_days() => {
                 let name = numbers::day_month_year(day, today);
@@ -122,7 +121,7 @@ impl Stats {
         }
         if let Some(larger) = self.larger().filter(|_| self.under == Some(Under::Hub)) {
             told.lines.truncate(1);
-            told.lines.push(words::inside(&words::whole(larger, self.today)));
+            told.lines.push(words::whole_in(larger, self.today));
             told.way = true;
         }
         told
@@ -135,8 +134,9 @@ impl Stats {
             _ => None,
         };
         if let Some((day, sum)) = day {
-            let line = format!("{}, {}", pick("ui.weekdays.short", numbers::weekday(day)), numbers::day_month(day));
-            return Told { lines: vec![line.into()], ..self.sum_told(sum, SharedString::default(), Vec::new()) };
+            let (weekday, date) = (pick("ui.weekdays.short", numbers::weekday(day)), numbers::day_month(day));
+            let line = fill("stats.day.short", &[("weekday", &weekday), ("date", &date)]);
+            return Told { lines: vec![line], ..self.sum_told(sum, SharedString::default(), Vec::new()) };
         }
         if let (Some(Under::Hours(from, count)), Some((_, sum))) = (self.under, &self.told) {
             let told = self.sum_told(sum, SharedString::default(), vec![words::hours(from, (from + count - 1) % 24 + 1)]);
@@ -349,9 +349,11 @@ mod tests {
 
     #[test]
     fn a_count_is_a_number_with_its_unit() {
-        assert_eq!(counted("12\u{a0}days".into()), [("12".into(), "days".into())]);
-        assert_eq!(counted("6\u{202f}700\u{a0}pages".into()), [("6\u{202f}700".into(), "pages".into())]);
-        assert_eq!(counted("12".into()), [("12".into(), "".into())]);
+        // A thousand has a space inside.
+        for count in [1, 12, 6700] {
+            let [(number, unit)] = &days(count)[..] else { panic!("one number is expected") };
+            assert!(*number == numbers::grouped(count) && !unit.is_empty() && !unit.contains(char::is_whitespace), "{number} {unit}");
+        }
         assert_eq!((minutes(59.9), minutes(60.), minutes(3599.99999)), (0, 1, 60));
     }
 }

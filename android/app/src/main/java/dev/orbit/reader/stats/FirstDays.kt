@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.say.t
 
 // The page before days are counted. Only totals are known then, but the books are there: the one
 // that is read now with its chapters, and the pile of those read before. Neither needs a history.
@@ -40,16 +41,16 @@ internal fun CurrentPart(
             val size = if (beside) min(maxWidth * 0.52f, min(330.dp, space.figure)) else min(maxWidth, 330.dp)
             val picture: @Composable () -> Unit = {
                 BookOrbit(
-                    book.title, book.coverPath, book.percent, page.map, size, cursor = cursor, onCover = about, coverLabel = "О${NBSP}книге",
+                    book.title, book.coverPath, book.percent, page.map, size, cursor = cursor, onCover = about, coverLabel = t("ui.about"),
                     book = remember(book) { book.bare }
                 )
             }
-            if (beside) Beside(picture, 28.dp, Modifier, { BookTitle(book, Room.Wide, read, inside = true) }, { Link("О${NBSP}книге", open = about) })
+            if (beside) Beside(picture, 28.dp, Modifier, { BookTitle(book, Room.Wide, read, inside = true) }, { Link(tied(t("ui.about")), open = about) })
             else Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 picture()
                 Spacer(Modifier.height(6.dp))
                 BookTitle(book, Room.Phone, read)
-                Link("О${NBSP}книге", open = about)
+                Link(tied(t("ui.about")), open = about)
             }
         }
     }
@@ -70,7 +71,7 @@ internal fun BeforePart(all: ReadingReport, state: StatsState, settings: Setting
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Figures(if (state.byWords) wordsParts(words) else durationParts(all.seconds), 78, 320.dp, Modifier.alignByBaseline(), color = LocalInks.current.large)
             Text(
-                if (state.byWords) "за${NBSP}всё${NBSP}время" else "чтения за${NBSP}всё${NBSP}время", Modifier.alignByBaseline(),
+                if (state.byWords) t("app.stats.before.words") else t("app.stats.before.time"), Modifier.alignByBaseline(),
                 style = MaterialTheme.typography.bodyLarge, color = LocalInks.current.quiet
             )
         }
@@ -84,10 +85,10 @@ internal fun BeforePart(all: ReadingReport, state: StatsState, settings: Setting
 @Composable
 internal fun NothingYet(show: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
-        Text("Здесь появится ваше чтение", Modifier.semantics { heading() }, style = figureStyle(40))
+        Text(t("app.stats.first"), Modifier.semantics { heading() }, style = figureStyle(40))
         Spacer(Modifier.height(8.dp))
-        Remark("Откройте книгу. Время, слова и${NBSP}скорость посчитаются сами, по${NBSP}дням и${NBSP}часам.", Modifier.widthIn(max = 480.dp))
+        Remark(t("app.stats.first.how"), Modifier.widthIn(max = 480.dp))
         Spacer(Modifier.height(18.dp))
-        MainButton("Посмотреть на${NBSP}примере", action = show)
+        MainButton(t("app.stats.example.show.button"), action = show)
     }
 }

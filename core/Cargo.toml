@@ -13,7 +13,8 @@ rustls = ["reqwest/rustls-tls"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Without the feature about every sixth number of seconds comes back out of a file as its neighbour, and files that say the same are not equal.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"] }
 sha2 = "0.10"
 base64 = "0.22"

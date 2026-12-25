@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.OrbitLibrary
+import dev.orbit.reader.say.t
 
 /** With fewer days of reading in a year its ring says nothing that the columns do not say. */
 private const val RING_DAYS = 7
@@ -39,7 +40,7 @@ internal fun YearBeside(
     val year = loaded?.takeIf { it.date / 10000 == number && it.sample == answer.sample }
     if (year != null && year.report.activeDays.toInt() < RING_DAYS) return
     var day by rememberSaveable(number) { mutableStateOf<Int?>(null) }
-    Section("$number${NBSP}год", aside = { Link("Весь год") { openYear(number) } }) {
+    Section(t("app.charts.year", "year" to number), aside = { Link(t("app.charts.year.whole.button")) { openYear(number) } }) {
         // The place is kept until the year is there, so that nothing below it jumps.
         Box(Modifier.fillMaxWidth().heightIn(min = RING_SIDE), contentAlignment = Alignment.TopCenter) {
             if (year != null) YearRing(

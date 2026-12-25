@@ -19,13 +19,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.say.t
 
 // The first lines of the page: where one is, the neighbour periods, and the switch to the others.
 
 @Composable
 internal fun Header(state: StatsState, overview: Overview?, today: Int, space: Space, back: () -> Unit) {
     if (overview?.dated != true) {
-        TopLine("Статистика", back) { if (overview != null && !state.sample) Link("Пример", Modifier.padding(start = 12.dp)) { state.showExample(true) } }
+        TopLine(t("ui.nav.stats"), back) {
+            if (overview != null && !state.sample) Link(t("app.stats.example.button"), Modifier.padding(start = 12.dp)) { state.showExample(true) }
+        }
         return
     }
     val date = if (state.date == 0) today else state.date
@@ -34,7 +37,7 @@ internal fun Header(state: StatsState, overview: Overview?, today: Int, space: S
     val title: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier.padding(start = 6.dp)) {
             PageTitle(name.title)
-            val detail = if (state.span == Span.All) "по дням с${NBSP}${dayMonth(overview.since, today)}" else name.detail
+            val detail = if (state.span == Span.All) t("app.stats.title.all.under", "date" to dayMonth(overview.since, today)) else name.detail
             if (detail.isNotEmpty()) {
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = LocalInks.current.quiet, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
@@ -42,8 +45,8 @@ internal fun Header(state: StatsState, overview: Overview?, today: Int, space: S
     }
     val steps: @Composable () -> Unit = {
         if (state.span != Span.All) {
-            Step(-1, "Раньше", action = move(-1))
-            Step(1, "Позже", action = move(1))
+            Step(-1, t("app.stats.earlier.spoken"), action = move(-1))
+            Step(1, t("app.stats.later.spoken"), action = move(1))
         }
     }
     if (space.wide) {
@@ -71,14 +74,14 @@ internal fun Header(state: StatsState, overview: Overview?, today: Int, space: S
 @Composable
 private fun SpanSwitch(state: StatsState, today: Int, pad: Dp = 17.dp, short: Boolean = false, side: Dp = 0.dp) {
     // "Today" would be a lie over the hours of another day.
-    val day = if (state.span == Span.Day && state.date != 0 && state.date != today) "День" else "Сегодня"
+    val day = if (state.span == Span.Day && state.date != 0 && state.date != today) t("ui.span.this.day") else t("ui.span.day")
     val scroll = rememberScrollState()
     // Large letters do not fit side by side: the chosen period is brought into sight.
     LaunchedEffect(state.span, scroll.maxValue) {
         if (scroll.maxValue in 1..<Int.MAX_VALUE) scroll.scrollTo(scroll.maxValue * state.span.ordinal / Span.entries.lastIndex)
     }
     Choices(
-        listOf(day, "Неделя", "Месяц", "Год", if (short) "Всё" else "Всё время"),
+        listOf(day, t("ui.span.week"), t("ui.span.month"), t("ui.span.year"), if (short) t("app.stats.span.all.short") else t("ui.span.all")),
         state.span.ordinal,
         // What scrolls is cut at its edge, and half of the outline would be missing there on e-ink.
         (if (side > 0.dp) Modifier.bleed(side) else Modifier).horizontalScroll(scroll).padding(horizontal = maxOf(side, 1.dp)),

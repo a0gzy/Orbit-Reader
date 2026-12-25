@@ -1,7 +1,7 @@
 //! The program: one window, four screens, the way between them, keys that mean the same everywhere.
 use crate::{
     book::Place,
-    cloud::Cloud,
+    cloud::{Cloud, Kind},
     keys, link, look,
     model::{self, Book, Model, Pictures},
     play,
@@ -38,7 +38,7 @@ pub enum Topic {
     Look,
     Page,
     Reading,
-    Dropbox,
+    Clouds,
     Books,
     About,
 }
@@ -61,7 +61,7 @@ pub struct Kit {
     pub model: Entity<Model>,
     pub reader: Entity<Reader>,
     pub pictures: Entity<Pictures>,
-    /// Dropbox and the books folder.
+    /// Dropbox, Google Drive and the books folder.
     pub cloud: Entity<Cloud>,
     /// New versions of the program.
     pub updates: Entity<Updates>,
@@ -69,8 +69,9 @@ pub struct Kit {
     pub chosen: Rc<Cell<usize>>,
     /// Words that the library shall look for when it is seen next.
     pub asked: Rc<RefCell<Option<SharedString>>>,
-    /// The group of the settings that is shown.
+    /// The group of the settings that is shown, and the cloud that is meant there, when somebody has come for one.
     pub topic: Rc<Cell<Topic>>,
+    pub wanted: Rc<Cell<Option<Kind>>>,
     /// The screen this kit belongs to.
     pub screen: Screen,
     /// Who has it gets the keys of the screen; `page` puts it into place.
@@ -93,6 +94,12 @@ impl Kit {
     pub fn settings(&self, topic: Topic, window: &mut Window, cx: &mut App) {
         self.topic.set(topic);
         self.go(Screen::Settings, window, cx);
+    }
+
+    /// The same for the clouds. `wanted`: the one that has to know who asks.
+    pub fn clouds(&self, wanted: Option<Kind>, window: &mut Window, cx: &mut App) {
+        self.wanted.set(wanted);
+        self.settings(Topic::Clouds, window, cx);
     }
 
     /// From the settings to the screen where one was before.
@@ -118,7 +125,7 @@ impl Kit {
         true
     }
 
-    /// Brings a book here that lies in Dropbox or in the books folder. `cloud` tells how it goes.
+    /// Brings a book here that lies in a cloud or in the books folder. `cloud` tells how it goes.
     pub fn fetch(&self, book: usize, cx: &mut App) {
         self.cloud.update(cx, |cloud, cx| cloud.fetch(book, cx));
     }
@@ -242,6 +249,7 @@ pub struct Orbit {
     chosen: Rc<Cell<usize>>,
     asked: Rc<RefCell<Option<SharedString>>>,
     topic: Rc<Cell<Topic>>,
+    wanted: Rc<Cell<Option<Kind>>>,
     screen: Screen,
     /// Where one was before the settings.
     before: Screen,
@@ -289,6 +297,7 @@ fn kit(app: &Entity<Orbit>, screen: Screen, focus: FocusHandle, cx: &App) -> Kit
         chosen: known.chosen.clone(),
         asked: known.asked.clone(),
         topic: known.topic.clone(),
+        wanted: known.wanted.clone(),
         screen,
         focus,
     }
@@ -377,9 +386,19 @@ pub fn warm(app: &Entity<Orbit>, cx: &mut App) {
 }
 
 impl Orbit {
-    /// The root of the window with its first screen.
-    pub fn open(model: Entity<Model>, screen: Screen, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    /// The root of the window with its first screen. `tongue`: what this start has settled about the language, see `start::tongue`.
+    pub fn open(
+        model: Entity<Model>,
+        screen: Screen,
+        tongue: Option<prefs::Tongue>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
         prefs::load(&model, cx);
+        if tongue.is_some() {
+            // It holds for the next starts too.
+            prefs::change(cx, |prefs| prefs.language = tongue);
+        }
         let (reader, current) = (link::reader(&model, cx), model.read(cx).shelf().current);
         let (pictures, cloud) = (cx.new(|cx| Pictures::new(&model, cx)), cx.new(|cx| Cloud::new(&model, cx)));
         let updates = cx.new(Updates::new);
@@ -392,6 +411,7 @@ impl Orbit {
             chosen: Rc::new(Cell::new(current)),
             asked: Rc::default(),
             topic: Rc::default(),
+            wanted: Rc::default(),
             screen,
             before: Screen::Library,
             pages: HashMap::new(),
@@ -422,7 +442,13 @@ impl Orbit {
                 }),
                 // Whoever had the keyboard is gone: the screen gets it.
                 cx.on_focus_lost(window, |app, window, cx| app.focus_page(window, cx)),
-                cx.observe_global_in::<Prefs>(window, |_, window, _| ui::chrome::edge(window, look::edge())),
+                cx.observe_global_in::<Prefs>(window, |_, window, cx| {
+                    ui::chrome::edge(window, look::edge());
+                    if prefs::speak(prefs::prefs(cx).language) {
+                        let app = cx.entity();
+                        window.defer(cx, move |window, cx| Orbit::speak(&app, window, cx));
+                    }
+                }),
                 // The example or the own books, or the library of the old program has come over: every index means another book.
                 cx.subscribe_in(&app.model.clone(), window, |_, _, event: &model::Event, window, cx| {
                     if *event == model::Event::Swapped {
@@ -611,6 +637,23 @@ impl Orbit {
         make(app, screen, window, cx);
         app.update(cx, |app, cx| {
             app.screen = screen;
+            app.arrive(window, cx);
+            cx.notify();
+        });
+        warm(app, cx);
+    }
+
+    /// Another language is chosen. Words that were measured and hints of fields are made once, so every screen is made anew; the reader, the
+    /// model and what the settings show stay, and the screen stands there at once.
+    fn speak(app: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        ui::fonts::forget_widths();
+        let screen = app.update(cx, |app, _| {
+            app.pages.clear();
+            (app.change, app.came, app.returns) = (None, None, 0.);
+            app.screen
+        });
+        make(app, screen, window, cx);
+        app.update(cx, |app, cx| {
             app.arrive(window, cx);
             cx.notify();
         });

@@ -41,8 +41,9 @@ import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.turning
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.Finger
-import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.duration
 import dev.orbit.reader.stats.durationParts
 import dev.orbit.reader.stats.pieces
@@ -149,7 +150,7 @@ private fun Dial(settings: Settings, today: Float?, size: Dp, free: () -> Boolea
         Modifier
             .size(size)
             .semantics {
-                contentDescription = "Цель на день"
+                contentDescription = SettingsPart.Goal.label
                 stateDescription = goalTold(goal)
                 pieces(DIAL_MINUTES / DIAL_STEP + 1, (goal / DIAL_STEP).coerceAtMost(DIAL_MINUTES / DIAL_STEP)) { settings.dailyGoal = it * DIAL_STEP }
             }
@@ -209,7 +210,7 @@ private fun Dial(settings: Settings, today: Float?, size: Dp, free: () -> Boolea
             drawLampAt(onCircle(middle, r, share), lamp.grip.value, dp, c)
         })
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (goal <= 0) Words("Без цели", figureLetters(38f), align = TextAlign.Center) { title }
+            if (goal <= 0) Words(t("app.settings.goal.none.short"), figureLetters(38f), align = TextAlign.Center) { title }
             else Row {
                 val parts = durationParts(goal * 60.0)
                 val large = figureLetters(if (parts.size > 1) 52f else 64f)
@@ -226,7 +227,7 @@ private fun Dial(settings: Settings, today: Float?, size: Dp, free: () -> Boolea
 
 /** A goal on a button or on the dial: "1,5 ч". */
 private fun shortGoal(minutes: Int): String = when {
-    minutes == 0 -> "Без цели"
-    minutes > 60 && minutes % 60 != 0 -> "${decimalTold(minutes / 60f, 1)}${NBSP}ч"
+    minutes == 0 -> t("app.settings.goal.none.short")
+    minutes > 60 && minutes % 60 != 0 -> t("ui.h", "h" to decimal(minutes / 60.0))
     else -> duration(minutes * 60.0)
 }

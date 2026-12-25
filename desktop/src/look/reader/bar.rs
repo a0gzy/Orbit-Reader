@@ -122,15 +122,10 @@ impl Reading {
             .child(if running { icon_on(24., PAUSE, 21., 2.8, paper.ink, false) } else { icon_on(24., PLAY, 21., 1., paper.ink, true) })
             .tooltip(paper.hint(t(if running { "ui.auto.pause" } else { "ui.auto" })))
             .on_click(cx.listener(|this, _, window, cx| this.play(window, cx)));
-        let words = plural("ui.speed", speed as u64);
-        let (number, rest) = words.split_once(char::is_whitespace).unwrap_or((&words, ""));
-        let pace_words = div()
-            .px(px(3.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(figure(22., 24., number.to_owned()))
-            .child(say(500., 14., 18., rest.to_owned()).whitespace_nowrap().text_color(paper.hush));
+        let [before, number, after] = counted("ui.speed", speed as u64);
+        let beside = |words: SharedString| (!words.is_empty()).then(|| say(500., 14., 18., words).whitespace_nowrap().text_color(paper.hush));
+        let pace_words = div().px(px(3.)).flex().items_center().gap(px(6.)).children(beside(before));
+        let pace_words = pace_words.child(figure(22., 24., number)).children(beside(after));
         let pace_group = div()
             .flex()
             .flex_none()

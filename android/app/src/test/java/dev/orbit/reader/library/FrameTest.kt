@@ -75,7 +75,7 @@ class FrameTest {
     @Test
     fun aFlightBeginsAndEndsInItsSeats() {
         val frame = frameOf(1280f, 752f)
-        val book = bookOf(dev.orbit.reader.core.RemoteBook("a.epub", 1uL, "", null, "", null), null)
+        val book = bookOf(remote("a.epub"), null)
         val spine = Seat(300f, 560f, 200f, 60f, 0f, dim = 1f)
         for ((rises, from, to) in listOf(Triple(true, spine, frame.inTheSky()), Triple(false, frame.inTheSky(), spine))) {
             val flight = Flight(book, rises, from, 1f)
@@ -89,7 +89,7 @@ class FrameTest {
     /** Neighbours on the shelf change places with the book in the sky: one passes beside the other. */
     @Test
     fun twoBooksGoAroundEachOther() {
-        val book = bookOf(dev.orbit.reader.core.RemoteBook("a.epub", 1uL, "", null, "", null), null)
+        val book = bookOf(remote("a.epub"), null)
         for ((w, h) in listOf(1280f to 752f, 411f to 905f)) {
             val frame = frameOf(w, h)
             val home = Seat(w * 0.4f, frame.floor - 70f, 140f, 50f, 0f, dim = 1f)

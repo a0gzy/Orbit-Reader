@@ -1,6 +1,7 @@
 //! New versions of Orbit Reader: the latest release on GitHub. Only the
 //! public release list is read; nothing about the reader is sent.
 
+use crate::trouble::{Code, Trouble};
 use serde_json::Value;
 
 /// Where the releases are published.
@@ -42,9 +43,10 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 }
 
 /// Reads the reply of the GitHub API for the latest release.
-pub fn parse_latest(body: &str, current: &str) -> Result<Option<Release>, String> {
-    let value: Value = serde_json::from_str(body).map_err(|e| format!("Ответ GitHub не читается: {e}"))?;
-    let tag = value["tag_name"].as_str().ok_or("В ответе GitHub нет версии")?;
+pub fn parse_latest(body: &str, current: &str) -> Result<Option<Release>, Trouble> {
+    let strange = || Trouble::new(Code::GithubStrange);
+    let value: Value = serde_json::from_str(body).map_err(|e| strange().because(e))?;
+    let tag = value["tag_name"].as_str().ok_or_else(|| strange().because("no version in it"))?;
     if value["draft"] == true || value["prerelease"] == true || !is_newer(tag, current) {
         return Ok(None);
     }
@@ -75,7 +77,8 @@ fn plain_notes(body: &str) -> String {
 }
 
 /// The latest release on GitHub when it is newer than `current`, else None.
-pub fn check(current: &str) -> Result<Option<Release>, String> {
+pub fn check(current: &str) -> Result<Option<Release>, Trouble> {
+    let offline = |e| Trouble::new(Code::GithubOffline).because(crate::http::cause(e));
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .user_agent("OrbitReader-update-check")
@@ -85,14 +88,14 @@ pub fn check(current: &str) -> Result<Option<Release>, String> {
         .get(format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"))
         .header("Accept", "application/vnd.github+json")
         .send()
-        .map_err(|e| format!("Нет связи с GitHub: {e}"))?;
+        .map_err(offline)?;
     if reply.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !reply.status().is_success() {
-        return Err(format!("GitHub ответил {}", reply.status()));
+        return Err(Trouble::new(Code::GithubRefused).with("status", reply.status().as_u16()));
     }
-    let body = reply.text().map_err(|e| e.to_string())?;
+    let body = reply.text().map_err(offline)?;
     parse_latest(&body, current)
 }
 
@@ -121,5 +124,6 @@ mod tests {
         assert_eq!(parse_latest(body, "0.4.0").unwrap(), None);
         let pre = body.replace("\"prerelease\":false", "\"prerelease\":true");
         assert_eq!(parse_latest(&pre, "0.3.0").unwrap(), None);
+        assert!(["{}", "<html>"].iter().all(|body| parse_latest(body, "0.3.0").unwrap_err().code == Code::GithubStrange));
     }
 }

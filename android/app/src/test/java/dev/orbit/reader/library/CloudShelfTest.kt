@@ -1,6 +1,5 @@
 package dev.orbit.reader.library
 
-import dev.orbit.reader.core.RemoteBook
 import dev.orbit.reader.core.RemotePeek
 import dev.orbit.reader.stats.NBSP
 import kotlinx.coroutines.CompletableDeferred
@@ -14,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CloudShelfTest {
-    private fun file(name: String, here: String? = null) = RemoteBook(name, 1_000uL, "r", "h", "2026-12-20", here)
+    private fun file(name: String, here: String? = null) = remote(name, here)
     private fun book(name: String) = bookOf(file("$name.epub"), null)
 
     // ---- What the page shows.
@@ -93,14 +92,6 @@ class CloudShelfTest {
         assertEquals("" to "Хроники побережья", of("Хроники побережья", null))
         // A number without a series says nothing.
         assertEquals("" to "Лев Островский", of(null, 3f))
-    }
-
-    @Test
-    fun readsTheJournal() {
-        assertEquals("12:40" to "Позиция отправлена: Маяк", journalLine("12:40 · Позиция отправлена: Маяк"))
-        assertEquals("" to "Без времени", journalLine("Без времени"))
-        // A sign in the middle of the words is not the one behind the time.
-        assertEquals("" to "Позиция синхронизирована с Dropbox · 12:40", journalLine("Позиция синхронизирована с Dropbox · 12:40"))
     }
 
     // ---- Bringing books.

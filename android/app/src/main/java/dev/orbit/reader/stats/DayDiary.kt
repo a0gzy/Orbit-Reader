@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBook
 import dev.orbit.reader.look.mix
+import dev.orbit.reader.say.sentence
+import dev.orbit.reader.say.t
 import java.time.LocalTime
 
 /**
@@ -74,16 +76,17 @@ private fun SittingRow(book: ReportBook, row: Sitting, named: Boolean, faded: Bo
     val large = scale > 1.3f
     val seen = animateFloatAsState(if (faded && !inks.eink) 0.38f else 1f, following(), label = "seen")
     val time = "${row.from}–${row.to}"
+    val told = listOf(row.partOfDay(), hourRange(row.from, row.to - row.from)).listed()
     Row(
         Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = seen.value }
             .clip(RoundedCornerShape(TOUCH_ROUND))
-            .clickable(onClickLabel = "О книге", role = Role.Button, onClick = open)
+            .clickable(onClickLabel = t("ui.about"), role = Role.Button, onClick = open)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (!large) Column(Modifier.width(66.dp * scale.coerceAtLeast(1f)).clearAndSetSemantics { contentDescription = "${row.partOfDay()}, $time${NBSP}ч" }) {
+        if (!large) Column(Modifier.width(66.dp * scale.coerceAtLeast(1f)).clearAndSetSemantics { contentDescription = told }) {
             Text(time, behind, style = figureStyle(21, if (pill) inks.surface else inks.text), maxLines = 1, softWrap = false)
             if (named) Text(row.partOfDay(), style = MaterialTheme.typography.bodySmall, color = inks.quiet, maxLines = 1, softWrap = false)
         }
@@ -91,7 +94,7 @@ private fun SittingRow(book: ReportBook, row: Sitting, named: Boolean, faded: Bo
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             if (large) Text(
-                "${row.partOfDay().replaceFirstChar(Char::uppercase)}, $time${NBSP}ч", behind,
+                sentence(told), behind,
                 style = MaterialTheme.typography.bodySmall, color = if (pill) inks.surface else inks.quiet
             )
             Text(book.name, style = bookStyle(18), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -136,14 +139,14 @@ internal fun DayStrip(
         val inside = bar.seconds > 0
         val widest = remember(period, today) { period.bars.map { shortDay(it.key.toInt(), today) }.maxBy { it.length } }
         OpenPanel(
-            title = PanelTitle(fullDay(chosen, today).replaceFirstChar(Char::uppercase), shortDay(chosen, today), widest),
+            title = PanelTitle(sentence(fullDay(chosen, today)), shortDay(chosen, today), widest),
             detail = when {
                 inside -> amounts(bar.seconds, bar.words.toLong())
-                coming -> "ещё впереди"
-                chosen < since -> "дни ещё не считались"
-                else -> "чтения не было"
+                coming -> t("app.stats.day.coming")
+                chosen < since -> t("app.stats.day.uncounted")
+                else -> t("app.stats.day.none")
             },
-            action = "Открыть день", open = if (inside) ({ onOpen(chosen) }) else null,
+            action = t("app.stats.day.open.button"), open = if (inside) ({ onOpen(chosen) }) else null,
             books = remember(period, bar) { booksOf(period, bar) }, about = onBook
         ) { HourStrip(shown, if (chosen == today) LocalTime.now().hour else if (coming || chosen < since) -1 else HOURS, Modifier.keepsSwipe()) }
     }
@@ -204,8 +207,12 @@ private val STRIP = 44.dp
 @Composable
 private fun stripHigh(): Dp = STRIP + 5.dp + with(LocalDensity.current) { axisStyle().lineHeight.toDp() }
 
+/** The last week of September with a Sunday at its end: no day has a longer name than one of these, whatever the language. */
+private val LONG_NAMES = 20290930 downTo 20290924
+
 /** As high as the panel of a day, and nothing to be seen: whoever shares out the room of a screen asks it before any day is open. */
 @Composable
 internal fun DayPanelRoom() = Box(Modifier.clearAndSetSemantics { }) {
-    OpenPanel(PanelTitle("Воскресенье, 30${NBSP}сентября"), amounts(0.0, 0), "Открыть день", {}, emptyList(), {}) { Spacer(Modifier.fillMaxWidth().height(stripHigh())) }
+    val longest = remember { sentence(LONG_NAMES.map { fullDay(it, it) }.maxBy { it.length }) }
+    OpenPanel(PanelTitle(longest), amounts(0.0, 0), t("app.stats.day.open.button"), {}, emptyList(), {}) { Spacer(Modifier.fillMaxWidth().height(stripHigh())) }
 }

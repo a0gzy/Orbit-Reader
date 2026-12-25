@@ -1,5 +1,6 @@
 package dev.orbit.reader
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -18,10 +19,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.data.Speech
+import dev.orbit.reader.data.told
 import dev.orbit.reader.look.OrbitTheme
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sky
+import dev.orbit.reader.say.Say
+import dev.orbit.reader.say.t
 import dev.orbit.reader.ui.KeepScreenLock
 
 class MainActivity : ComponentActivity() {
@@ -34,6 +39,16 @@ class MainActivity : ComponentActivity() {
     /** A book file another app asked us to open ("Открыть с помощью"). */
     private var incoming by mutableStateOf<Uri?>(null)
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Made anew after somebody has chosen a language, here or in the system: from now on everything is said in it.
+        val app = base.applicationContext as OrbitApp
+        val before = Say.language
+        Speech.begin(app.settings)
+        if (Say.language != before) runCatching { Speech.names() }
+        Speech.dress()?.let(::applyOverrideConfiguration)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -43,9 +58,9 @@ class MainActivity : ComponentActivity() {
             app.program.fold(
                 onSuccess = { program ->
                     KeepScreenLock(this, app.settings)
-                    Orbit(program, incoming) { incoming = null }
+                    Orbit(program, incoming, speak = ::recreate) { incoming = null }
                 },
-                onFailure = { OrbitTheme(app.settings.look, app.settings.lampPalette) { Broken(it.message ?: it.toString()) } },
+                onFailure = { OrbitTheme(app.settings.look, app.settings.lampPalette) { Broken(told(it)) } },
             )
         }
     }
@@ -81,6 +96,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Broken(message: String) {
     Box(Modifier.fillMaxSize().sky().safeDrawingPadding().padding(32.dp), contentAlignment = Alignment.Center) {
-        Words("Библиотека не открылась.\n$message", sayLetters(17f))
+        Words(t("app.library.broken") + "\n" + message, sayLetters(17f))
     }
 }

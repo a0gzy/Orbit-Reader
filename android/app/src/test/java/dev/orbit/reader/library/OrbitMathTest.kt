@@ -46,6 +46,9 @@ class OrbitMathTest {
         val path = OrbitPath(BookMap(chapters.map { MapChapter(it, 1000u, 0u) }, 0u, 0f, 200), 0f, Way.Unread)
         assertArrayEquals(intArrayOf(0, 1, 2, 3), path.numbers)
         assertEquals(listOf("Пролог", "Глава\u00A01. Начало", "Глава\u00A02", "Глава\u00A03. Конец"), chapters.indices.map(path::title))
+        // Number and name are known apart, too.
+        assertEquals(listOf("" to "Пролог", "1" to "Начало", "2" to "", "3" to "Конец"), chapters.indices.map { path.name(it) }.map { it.number to it.name })
+        assertEquals("Глава\u00A03. Конец", path.title(99))
     }
 
     @Test

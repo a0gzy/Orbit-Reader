@@ -6,15 +6,27 @@ import dev.orbit.reader.core.ChapterInfo
 import dev.orbit.reader.core.Outline
 import dev.orbit.reader.core.SearchHit
 import dev.orbit.reader.core.TocItem
+import dev.orbit.reader.data.ReaderTheme
+import dev.orbit.reader.data.RussianClock
 import dev.orbit.reader.data.ScreenLock
+import dev.orbit.reader.data.TapAction
+import dev.orbit.reader.data.Texture
 import dev.orbit.reader.data.ToolButton
+import dev.orbit.reader.data.Went
+import dev.orbit.reader.look.Signs
+import dev.orbit.reader.say.Language
+import dev.orbit.reader.say.Say
+import dev.orbit.reader.settings.OptionsTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** What the layers of the reader say and where they stand. */
 class ReaderWordsOnScreenTest {
+    @get:Rule val russian = RussianClock()
+
     private val outline = Outline(
         "Маяк", "", "r", listOf(ChapterInfo("Обложка", 10u, 0uL), ChapterInfo("Глава 1. Лёд", 990u, 10uL), ChapterInfo("Глава 12. Ветер", 1000u, 1000uL)),
         listOf(TocItem("Глава 1. Лёд", 1u, 0u), TocItem("Глава 2. Чужая лампа", 1u, 490u), TocItem("Глава 12. Ветер", 2u, 0u)), 2000uL,
@@ -74,13 +86,17 @@ class ReaderWordsOnScreenTest {
 
     @Test
     fun itSaysWhereThePlaceIsKept() {
+        val done = Went(Went.How.Done, russian.at(12, 40))
         assertEquals("Сохранено на устройстве", kept(false, false, false, null).words)
-        assertEquals("Обмен с Dropbox…", kept(true, true, false, "Синхронизировано в 12:40").words)
-        assertEquals("Синхронизировано в 12:40", kept(true, false, false, "Синхронизировано в 12:40").words)
-        assertFalse(kept(true, false, false, "Синхронизировано в 12:40").wrong)
-        assertTrue(kept(true, false, true, "Войдите в Dropbox заново").wrong)
-        assertTrue(kept(true, false, false, "Нет связи с Dropbox (12:40)").wrong)
-        assertFalse(kept(true, false, false, null).wrong)
+        assertEquals(dev.orbit.reader.settings.cloudTold(true, false, true, done), kept(true, true, false, done).words)
+        assertEquals(dev.orbit.reader.settings.cloudTold(true, false, false, done), kept(true, false, false, done).words)
+        assertFalse(kept(true, false, false, done).wrong)
+        assertEquals(Kept(Signs.CLOUD_WRONG, dev.orbit.reader.settings.cloudTold(true, true, false, done), wrong = true), kept(true, false, true, done.copy(how = Went.How.SignedOut)))
+        assertEquals(Kept(Signs.CLOUD_WRONG, "Нет связи с Dropbox (12:40)", wrong = true), kept(true, false, false, done.copy(how = Went.How.Offline)))
+        assertEquals(Kept(Signs.CLOUD, "Сохранено на устройстве", wrong = false), kept(true, false, false, null))
+        // The sign goes by how it went, and only a round that brought everything has the good one.
+        assertEquals(listOf(Went.How.Done), Went.How.entries.filter { kept(true, false, false, done.copy(how = it)).sign == Signs.SYNCED })
+        assertEquals(Went.How.entries - Went.How.Done, Went.How.entries.filter { kept(true, false, false, done.copy(how = it)).wrong })
     }
 
     private val state = ToolState(auto = false, warm = false, eink = false, scroll = false, dark = true, lock = ScreenLock.Free, syncing = false)
@@ -102,7 +118,23 @@ class ReaderWordsOnScreenTest {
         val orders = listOf("Выключить", "Остановить", "Разрешить", "Включить")
         for (button in ToolButton.entries.filter(::isSwitch)) for (state in states) assertFalse("$button", toolSentence(button, state).split(' ').first() in orders)
         assertEquals("Тёплый свет", toolSentence(ToolButton.Filter, states[1]))
+        assertEquals("Обменяться сейчас" to "Идёт обмен…", toolSentence(ToolButton.Sync, states[0]) to toolSentence(ToolButton.Sync, states[1]))
+        assertEquals("Обмен", ToolButton.Sync.label)
         assertFalse(isSwitch(ToolButton.Search) || isSwitch(ToolButton.Sync) || isSwitch(ToolButton.DayNight))
+    }
+
+    /** A label that was made once, when its class was loaded, would stay in the language of that moment. */
+    @Test
+    fun namesOfChoicesAreAskedAnew() {
+        fun all() = ToolButton.entries.map { it.label } + PanelTab.entries.map { it.label } + OptionsTab.entries.map { it.label } + TapAction.entries.map { it.label } +
+            Texture.entries.map { it.label } + ReaderTheme.entries.map { it.label } + Fonts.builtIn.map { it.second }
+        val russian = all()
+        assertTrue("$russian", russian.none { "app.reader" in it })
+        assertEquals(listOf("Главы", "Закладки", "Картинки", "Поиск"), PanelTab.entries.map { it.label })
+        assertEquals(listOf("Текст", "Тема", "Управление", "Прочее"), OptionsTab.entries.map { it.label })
+        Say.language = Language.En
+        try { assertEquals("Serif", Fonts.builtIn.first { it.first == "serif" }.second) } finally { Say.language = Language.Ru }
+        assertEquals(russian, all())
     }
 
     @Test

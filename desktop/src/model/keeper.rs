@@ -6,7 +6,12 @@
 //! shelf learns up to which one it holds (`read`).
 use super::bell::{Bell, lock};
 use crate::{book::Place, disk};
-use orbit_core::{catalog::Edits, history::Hour, shelf::Shelf};
+use orbit_core::{
+    catalog::Edits,
+    history::Hour,
+    shelf::Shelf,
+    trouble::{Code, Trouble},
+};
 use std::{
     cell::Cell,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -216,7 +221,7 @@ fn queue(pending: &mut Vec<Change>, change: Change) {
 }
 
 /// False when the disk has another place of the book than the window knows of: then nothing was written.
-fn write(shelf: &mut Shelf, change: &Change) -> Result<bool, String> {
+fn write(shelf: &mut Shelf, change: &Change) -> Result<bool, Trouble> {
     let pair = |place: Place| (place.chapter, place.offset);
     if change.book().is_some_and(|id| shelf.book(id).is_err()) {
         // It was deleted meanwhile.
@@ -247,7 +252,7 @@ fn write(shelf: &mut Shelf, change: &Change) -> Result<bool, String> {
     Ok(true)
 }
 
-fn edit(shelf: &mut Shelf, id: &str, change: impl FnOnce(&mut Edits)) -> Result<(), String> {
+fn edit(shelf: &mut Shelf, id: &str, change: impl FnOnce(&mut Edits)) -> Result<(), Trouble> {
     let mut edits = shelf.book(id)?.edits.clone();
     change(&mut edits);
     shelf.set_edits(id, edits).map(drop)
@@ -267,12 +272,12 @@ struct Told {
     /// A place was not written, because another one is on the disk.
     refused: AtomicBool,
     /// Why something is not on the disk, and whether that is news.
-    trouble: Mutex<(Option<String>, bool)>,
+    trouble: Mutex<(Option<Trouble>, bool)>,
     bell: Bell,
 }
 
 impl Told {
-    fn say(&self, trouble: Option<String>) {
+    fn say(&self, trouble: Option<Trouble>) {
         let mut known = lock(&self.trouble);
         if known.0 != trouble {
             *known = (trouble, true);
@@ -356,7 +361,7 @@ impl Keeper {
         let (held, tells) = (shelf.clone(), told.clone());
         let thread = std::thread::Builder::new().name("keeper".into()).spawn(move || run(&messages, &held, &tells));
         if let Err(error) = thread {
-            told.say(Some(error.to_string()));
+            told.say(Some(Trouble::new(Code::Save).because(error)));
         }
         Self { sender, shelf, sent: Cell::new(0), told }
     }
@@ -392,7 +397,7 @@ impl Keeper {
     }
 
     /// Whether the last changes are on the disk, and why not; None as long as that is no news.
-    pub fn trouble(&self) -> Option<Option<String>> {
+    pub fn trouble(&self) -> Option<Option<Trouble>> {
         let mut known = lock(&self.told.trouble);
         std::mem::take(&mut known.1).then(|| known.0.clone())
     }

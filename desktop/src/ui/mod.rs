@@ -38,7 +38,7 @@ pub use scale::{Room, design, picture_scale, px, room, scale};
 pub use scroll::{Bar, Scroll, bar, rows, strip};
 pub use scrub::{Phase, Scrub, ScrubArea, scrub};
 pub use shade::{day, set_day, shade};
-pub use text::{fill, pick, plural, plural_with, sentence, t};
+pub use text::{counted, fill, listed, pick, plural, plural_with, sentence, t};
 
 /// A box at a place of its parent.
 pub fn at(x: f32, y: f32) -> gpui::Div {

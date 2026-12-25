@@ -44,6 +44,7 @@ import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.localDay
 import dev.orbit.reader.look.LocalTints
+import dev.orbit.reader.say.t
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -268,10 +269,10 @@ private fun Page(
     }
     val hours: @Composable () -> Unit = {
         // Two evenings are not a habit yet, and the days above already show them.
-        if (report.activeDays >= 3u) Section("Когда вы читаете") { WhenYouRead(report) }
+        if (report.activeDays >= 3u) Section(t("app.charts.when")) { WhenYouRead(report) }
     }
     val devices: @Composable () -> Unit = {
-        if (report.devices.size > 1) Section("Устройства") { DeviceShares(deviceTimes(overview, report)) }
+        if (report.devices.size > 1) Section(t("app.charts.devices")) { DeviceShares(deviceTimes(overview, report)) }
     }
     val offer: @Composable () -> Unit = {
         if (!overview.sample && overview.counted < OFFER_DAYS) ExampleOffer(library, state, today)
@@ -288,7 +289,7 @@ private fun Page(
         }
     }
     val speed: @Composable () -> Unit = {
-        if (hasSpeed(report)) Section("Скорость чтения") { SpeedLine(report) { kind, day -> state.enter(kind, anchor(kind, day, today)) } }
+        if (hasSpeed(report)) Section(t("app.charts.speed")) { SpeedLine(report) { kind, day -> state.enter(kind, anchor(kind, day, today)) } }
     }
     // Nothing was read yet in the present period: then the book to go on with is there, beside the figure of a wide screen in
     // full size, else in one line. In the first days the page of the day has it in any case.
@@ -316,13 +317,13 @@ private fun Page(
                         hint = !settings.statsTouched, unknown = answer.date < overview.knownSince, alone = space.wide
                     )
                     Spacer(Modifier.height(14.dp))
-                    if (!settings.statsTouched) Hint("Поведите стрелку по${NBSP}кругу", Modifier.padding(bottom = 10.dp))
+                    if (!settings.statsTouched) Hint(t("app.charts.day.hint"), Modifier.padding(bottom = 10.dp))
                     if (read) LitLine(litBook(state, answer), state, named = true) { Details(state, overview, answer, TextAlign.Center) }
                     else NothingRead(state, overview, answer)
                     readOn()
                 }
             }
-            val diary: @Composable () -> Unit = { if (read) Section("Дневник") { DayDiary(report, state.hour, about) } }
+            val diary: @Composable () -> Unit = { if (read) Section(t("app.charts.diary")) { DayDiary(report, state.hour, about) } }
             val before: @Composable () -> Unit = { if (early && overview.all.undatedSeconds >= 60) BeforePart(overview.all, state, settings) }
             Columns(
                 space, state, swipe, exchange, listOf(circle),
@@ -368,7 +369,7 @@ private fun Page(
             listOf { Together({ Total(state, overview, space.number) }, { Pile(state, settings, report, large = true) }) },
             listOf(
                 months,
-                { if (overview.counted >= OFFER_DAYS && hasRecords(report)) Section("Рекорды") { Records(report, overview.streak, today, enterDay, enterMonth) } },
+                { if (overview.counted >= OFFER_DAYS && hasRecords(report)) Section(t("app.charts.records")) { Records(report, overview.streak, today, enterDay, enterMonth) } },
                 hours, speed, devices, offer
             )
         )
@@ -402,11 +403,14 @@ private fun Caption(state: StatsState, settings: Settings, overview: Overview, a
     val best = answer.report.bestDay
     LitLine(litBook(state, answer), state, named = true) {
         when {
-            !settings.statsTouched -> Hint("Проведите пальцем по${NBSP}кольцу")
+            !settings.statsTouched -> Hint(t("app.charts.year.hint"))
             best != null && !noted -> {
                 val day = best.date.toInt()
                 val amount = if (state.byWords) words(best.words.toLong()) else duration(best.seconds)
-                Link("Больше всего ${dayWhen(day, overview.today, answer.span)}, $amount") { state.chooseDay(day) }
+                Link(
+                    if (day == overview.today) t("app.charts.year.best.today", "amount" to amount)
+                    else t("app.charts.year.best", "day" to dayMonth(day, overview.today), "amount" to amount)
+                ) { state.chooseDay(day) }
             }
         }
     }
@@ -442,7 +446,7 @@ private fun DaysFigure(
         panel = { day -> OpenedDay(library, state, answer, today, since, day, enterDay, about) }, panelRoom = { DayPanelRoom() },
         sums = {
             Spacer(Modifier.height(14.dp))
-            if (!settings.statsTouched) Hint("Проведите пальцем по${NBSP}столбикам") else if (read) Details(state, overview, answer)
+            if (!settings.statsTouched) Hint(t("app.charts.days.hint")) else if (read) Details(state, overview, answer)
         }
     )
     if (space.wide && read) return OnOneScreen(space.column, state.day, first, leastDays(!month), parts)
@@ -470,10 +474,10 @@ private fun OpenedDay(library: OrbitLibrary, state: StatsState, answer: Answer, 
 }
 
 private fun booksHeading(span: Span): String = when (span) {
-    Span.Day -> "Книги дня"
-    Span.Week -> "Книги недели"
-    Span.Month -> "Книги месяца"
-    else -> "Книги года"
+    Span.Day -> t("app.charts.books.day")
+    Span.Week -> t("ui.books.week")
+    Span.Month -> t("app.charts.books.month")
+    else -> t("app.charts.books.year")
 }
 
 /** So many books come out of the bundle on top of the pile at once. */

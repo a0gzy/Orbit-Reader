@@ -1,0 +1,5 @@
+{
+  "fell.title": "Orbit Reader",
+  "fell.words": "Das Programm ist gestolpert und wird beendet. Deine Bücher, Positionen und Lesestunden sind sicher gespeichert, starte es einfach noch einmal.\n\nWas passiert ist, steht in dieser Datei:\n{file}\n\nWenn es wieder vorkommt, schick sie hierher:\n{page}",
+  "fell.graphics": "Die Grafikkarte antwortet nicht, deshalb lässt sich das Fenster nicht öffnen. Das Programm braucht DirectX 11.\n\nVersuch es mit einem neueren Grafiktreiber oder starte den Computer neu.\n\nWas passiert ist, steht in dieser Datei:\n{file}"
+}

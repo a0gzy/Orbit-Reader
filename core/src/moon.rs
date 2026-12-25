@@ -5,7 +5,10 @@
 //! line inside the text Moon builds from the chapter HTML. That text differs
 //! from ours only in whitespace, so `Model` rebuilds it next to our own text
 //! and keeps, for every Moon unit, the matching offset in our chapter.
-use crate::books::{self, Book};
+use crate::{
+    books::{self, Book},
+    trouble::{Code, Trouble},
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -270,26 +273,23 @@ impl BookMaps {
     }
 }
 
-fn maps(book: &BookVersion) -> Result<Arc<BookMaps>, String> {
+fn maps(book: &BookVersion) -> Result<Arc<BookMaps>, Trouble> {
     static CACHE: Mutex<BTreeMap<String, Arc<BookMaps>>> = Mutex::new(BTreeMap::new());
-    let key = format!("{}:{}", book.id, book.text_revision);
+    let key = format!("{}:{}", book.file_id, book.text_revision);
     if let Some(found) = CACHE.lock().unwrap().get(&key) {
         return Ok(found.clone());
     }
     let path = book
         .source
         .as_deref()
-        .ok_or("Нужен исходный файл этой книги")?;
+        .ok_or(Code::MoonNoSource)?;
     let bytes = books::source_bytes(Path::new(path))?;
-    if books::digest(&bytes) != book.id {
-        return Err("Исходный файл книги изменился после импорта".into());
+    if books::digest(&bytes) != book.file_id {
+        return Err(Code::MoonSourceChanged.into());
     }
     let parsed = books::moon_models(&bytes)?;
     if books::text_revision(parsed.iter().map(|(text, _)| text.as_str())) != book.text_revision {
-        return Err(
-            "Текст книги разобран иначе, чем при импорте. Откройте «О книге» и прочитайте исходный файл заново."
-                .into(),
-        );
+        return Err(Trouble::new(Code::MoonOtherText).because("the parser makes another text of the file than it did"));
     }
     let mut starts = vec![0];
     let mut chapters = Vec::with_capacity(parsed.len());
@@ -316,12 +316,12 @@ pub struct Located {
     pub decisive: bool,
 }
 
-pub fn locate(book: &BookVersion, position: &Position) -> Result<Located, String> {
+pub fn locate(book: &BookVersion, position: &Position) -> Result<Located, Trouble> {
     let (chapter, split, offset, _) = crate::progress::legacy_coordinates(&position.raw)?;
     let chapter = usize::try_from(chapter)
         .ok()
         .and_then(|index| book.chapter_map.get(index).copied())
-        .ok_or("Нет соответствия оглавлению Moon+ Reader (нужен EPUB с оглавлением NCX)")?;
+        .ok_or_else(|| Trouble::new(Code::MoonNoContents).because("a chapter that our contents do not know"))?;
     let hint = book.spacing.unwrap_or_default();
     if offset == 0 && split == 0 {
         return Ok(Located {
@@ -332,14 +332,14 @@ pub fn locate(book: &BookVersion, position: &Position) -> Result<Located, String
         });
     }
     if split != 0 {
-        return Err("Moon+ Reader разбил эту главу на части; перенос внутри неё недоступен".into());
+        return Err(Code::MoonSplit.into());
     }
     let maps = maps(book)?;
     let models = maps
         .chapters
         .get(chapter)
         .and_then(Option::as_ref)
-        .ok_or("Эта глава слишком велика или её разметка не разобрана")?;
+        .ok_or(Code::MoonChapter)?;
     let offset = offset as usize;
     let fits: Vec<Spacing> = Spacing::ALL
         .into_iter()
@@ -353,7 +353,7 @@ pub fn locate(book: &BookVersion, position: &Position) -> Result<Located, String
     let found = models[spacing.index()].to_orbit(offset);
     if let Some(percent) = position.percent() {
         if (maps.fraction(chapter, found) * 100. - percent).abs() > 8. {
-            return Err("Позиция в .po не совпадает с этой книгой".into());
+            return Err(Code::MoonNoFit.into());
         }
     }
     let mut places: Vec<usize> = fits
@@ -370,13 +370,13 @@ pub fn locate(book: &BookVersion, position: &Position) -> Result<Located, String
 }
 
 /// Our position expressed as Moon's chapter index and offset.
-pub fn encode(book: &BookVersion, chapter: usize, offset: usize) -> Result<(usize, usize), String> {
+pub fn encode(book: &BookVersion, chapter: usize, offset: usize) -> Result<(usize, usize), Trouble> {
     // Several entries can point at one file; Moon keeps the text in the last.
     let moon_chapter = book
         .chapter_map
         .iter()
         .rposition(|mapped| *mapped == chapter)
-        .ok_or("У этой главы нет соответствия в оглавлении Moon+ Reader")?;
+        .ok_or_else(|| Trouble::new(Code::MoonNoContents).because("a chapter that the contents of Moon+ Reader do not know"))?;
     if offset == 0 {
         return Ok((moon_chapter, 0));
     }
@@ -385,7 +385,7 @@ pub fn encode(book: &BookVersion, chapter: usize, offset: usize) -> Result<(usiz
         .chapters
         .get(chapter)
         .and_then(Option::as_ref)
-        .ok_or("Эта глава слишком велика или её разметка не разобрана")?;
+        .ok_or(Code::MoonChapter)?;
     let model = &models[book.spacing.unwrap_or_default().index()];
     Ok((moon_chapter, model.from_orbit(offset)))
 }
@@ -581,7 +581,7 @@ pub enum Offered {
     /// without Moon+, and no failure of the exchange.
     Nobody,
     /// Cannot be written, and asking again from the same page changes nothing.
-    Refused(String),
+    Refused(Trouble),
 }
 
 pub struct Written {
@@ -592,11 +592,11 @@ pub struct Written {
     pub read_at: u64,
     pub spacing: Spacing,
     /// An error is a passing one (no network, trouble at Dropbox): worth another try.
-    pub result: Result<Offered, String>,
+    pub result: Result<Offered, Trouble>,
 }
 
 impl WriteRequest {
-    pub fn failed(self, error: String) -> Written {
+    pub fn failed(self, error: Trouble) -> Written {
         Written {
             book_id: self.progress.book_id,
             chapter: self.progress.chapter,
@@ -617,7 +617,7 @@ impl WriteRequest {
         );
         Written {
             result,
-            ..self.failed(String::new())
+            ..self.failed(Code::Inner.into())
         }
     }
 }
@@ -716,6 +716,7 @@ fn basename(path: &str) -> &str {
 #[derive(Clone)]
 pub struct BookVersion {
     pub id: String,
+    pub file_id: String,
     pub source: Option<String>,
     pub chapter_map: Vec<usize>,
     pub dropbox_hash: Option<String>,
@@ -727,6 +728,7 @@ impl BookVersion {
     pub fn new(book: &Book, text_revision: String, spacing: Option<Spacing>) -> Self {
         Self {
             id: book.id.clone(),
+            file_id: book.id.clone(),
             source: book.source.clone(),
             chapter_map: book.moon_chapters.clone(),
             dropbox_hash: book.dropbox_hash.clone(),
@@ -735,22 +737,22 @@ impl BookVersion {
         }
     }
 
-    pub fn verify(&mut self, cloud_hash: Option<&str>) -> Result<(), String> {
-        let cloud_hash = cloud_hash.ok_or("Dropbox не подтвердил контрольную сумму книги")?;
+    pub fn verify(&mut self, cloud_hash: Option<&str>) -> Result<(), Trouble> {
+        let cloud_hash = cloud_hash.ok_or_else(|| crate::dropbox::trouble(Code::Strange).because("no hash of the book"))?;
         if self.dropbox_hash.is_none() {
             let path = self
                 .source
                 .as_deref()
-                .ok_or("Нужен исходный файл этой книги")?;
+                .ok_or(Code::MoonNoSource)?;
             let book = books::import(Path::new(path))?;
-            if self.id != book.id || self.text_revision != crate::text_revision(&book) {
-                return Err("Локальное издание или разбивка текста изменились".into());
+            if self.file_id != book.id || self.text_revision != crate::text_revision(&book) {
+                return Err(Trouble::new(Code::MoonOtherText).because("the file here is another one, or it gives another text"));
             }
             self.dropbox_hash = book.dropbox_hash;
             self.chapter_map = book.moon_chapters;
         }
         if self.dropbox_hash.as_deref() != Some(cloud_hash) {
-            return Err("Файл книги в Dropbox отличается от локального".into());
+            return Err(Code::MoonOtherFile.into());
         }
         Ok(())
     }
@@ -1053,6 +1055,6 @@ mod tests {
         version.spacing = Some(found.spacing);
         assert_eq!(encode(&version, 1, found.offset).unwrap(), (1, offset - 1));
         let wrong = Position::parse("tablet*1@0#40:5.0%").unwrap();
-        assert!(locate(&version, &wrong).is_err());
+        assert_eq!(locate(&version, &wrong).unwrap_err().code, Code::MoonNoFit);
     }
 }

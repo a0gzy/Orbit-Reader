@@ -112,7 +112,7 @@ pub(super) fn of_chapter(named: &[Named], file: &str, index: usize, chapter: &Ch
         };
         // Some books say everything twice.
         if !found.iter().any(|entry| entry.offset == offset && core(&entry.title) == core(&line.label)) {
-            found.push(TocEntry { title: line.label.clone(), chapter: index, offset, level: line.level, made: false });
+            found.push(TocEntry { title: line.label.clone(), chapter: index, offset, level: line.level, ..TocEntry::default() });
         }
     }
     found.sort_by_key(|entry| entry.offset);
@@ -141,7 +141,7 @@ fn headings(index: usize, chapter: &Chapter) -> Vec<TocEntry> {
                 last.title = format!("{}. {title}", last.title.trim_end_matches(['.', ':']));
                 *end = form.to;
             }
-            _ => found.push((form.to, TocEntry { title, chapter: index, offset: form.from, level: form.heading, made: false })),
+            _ => found.push((form.to, TocEntry { title, chapter: index, offset: form.from, level: form.heading, ..TocEntry::default() })),
         }
     }
     found.into_iter().map(|(_, entry)| entry).collect()
@@ -166,7 +166,8 @@ pub(super) fn from_headings(chapters: &[Chapter]) -> Option<Vec<TocEntry>> {
         let bare = list.first().is_some_and(|first| chapter.text.chars().take(first.offset).all(char::is_whitespace));
         if !bare {
             let title = list.first().map_or_else(|| chapter.title.clone(), |first| own(chapter, first));
-            out.push(TocEntry { title, chapter: index, offset: 0, level: 0, made: index > 0 });
+            let unnamed = chapter.unnamed && title == chapter.title;
+            out.push(TocEntry { title, chapter: index, offset: 0, level: 0, made: index > 0, unnamed });
         }
         out.extend(list.into_iter().map(|entry| TocEntry { level: entry.level - highest + u8::from(!bare && chapters.len() == 1), ..entry }));
     }

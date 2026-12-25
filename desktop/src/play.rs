@@ -27,7 +27,8 @@
 //!
 //! | Step | What it does |
 //! |---|---|
-//! | `pretend account in` | Dropbox at once in a state: `out`, `asked`, `checking`, `in`, `refused` |
+//! | `pretend account in` | Dropbox at once in a state: `out`, `asked`, `checking`, `in`, `refused`, `lost` (no network to it) |
+//! | `pretend account google in` | the same with Google Drive; `none`: a program that was built without the ids of Google |
 //! | `pretend elsewhere 47` | as if the tablet had read the open book up to 47 % |
 //! | `pretend moving 2 4` | as if two of four books of the old library had been taken over; `pretend moving off` |
 //! | `pretend release 9.0.0` | as if this version had been found |
@@ -58,13 +59,13 @@
 //! | `arrow off` `arrow on` | whether the arrow of the mouse is seen |
 use crate::{
     app::Orbit,
-    cloud::Account,
+    cloud::{Account, Kind},
     model::aside,
     record::{
         Film, Wish,
         stage::{Path as Way, View, soft},
     },
-    ui::{self, design, px, room, scale, t, win32},
+    ui::{self, design, px, room, scale, text, win32},
 };
 use gpui::*;
 use image::RgbaImage;
@@ -160,7 +161,7 @@ impl Player {
 
     /// The Russian layout: the letter on the same key as a Latin one, and back.
     fn other_letter(&self, letter: char, to_russian: bool) -> Option<char> {
-        let (latin, russian) = (t("ui.keys.latin"), t("ui.keys.russian"));
+        let (latin, russian) = (text::plain("books.keys.latin"), text::plain("books.keys.russian"));
         let (from, to) = if to_russian { (latin, russian) } else { (russian, latin) };
         let lower = letter.to_lowercase().next()?;
         from.chars().position(|c| c == lower).and_then(|i| to.chars().nth(i))
@@ -472,7 +473,19 @@ impl Player {
         let (model, cloud, updates) = (app.model().clone(), app.cloud().clone(), app.updates().clone());
         match what {
             "account" => {
+                let (which, rest) = match rest.split_once(' ') {
+                    Some(("google", rest)) => (Kind::Drive, rest.trim()),
+                    Some(("dropbox", rest)) => (Kind::Dropbox, rest.trim()),
+                    _ => (Kind::Dropbox, rest),
+                };
                 let account = match rest {
+                    "none" | "lost" => {
+                        cloud.update(cx, |cloud, cx| match rest {
+                            "none" => cloud.pretend_none(which, cx),
+                            _ => cloud.pretend_lost(which, cx),
+                        });
+                        return Some(());
+                    }
                     "out" => Account::Out,
                     "asked" => Account::Asked,
                     "checking" => Account::Checking,
@@ -480,7 +493,7 @@ impl Player {
                     "refused" => Account::Refused,
                     _ => return None,
                 };
-                cloud.update(cx, |cloud, cx| cloud.pretend(account, cx));
+                cloud.update(cx, |cloud, cx| cloud.pretend(which, account, cx));
             }
             "elsewhere" => {
                 let share = rest.parse::<f32>().ok()? / 100.;
@@ -812,6 +825,7 @@ mod tests {
 
     #[test]
     fn both_layouts_have_the_same_keys() {
-        assert_eq!(t("ui.keys.latin").chars().count(), t("ui.keys.russian").chars().count());
+        let [latin, russian] = ["books.keys.latin", "books.keys.russian"].map(|key| text::plain(key).chars().count());
+        assert!(latin > 30 && latin == russian);
     }
 }

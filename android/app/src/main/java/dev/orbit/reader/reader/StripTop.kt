@@ -40,8 +40,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.ScreenLock
+import dev.orbit.reader.data.Went
+import dev.orbit.reader.data.named
+import dev.orbit.reader.data.wentTold
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.Night
 import dev.orbit.reader.look.Sign
@@ -52,24 +56,26 @@ import dev.orbit.reader.look.fittingTitle
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.soft
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.ui.lockLabel
 
 // The quiet line above the page while the menu is there: the way out, what is read, where the place is kept, and everything else.
 
-/** Where the place in the book is kept: on this device at once, in Dropbox as the last round said. */
+/** Where the place in the book is kept: on this device at once, in the clouds as the last round said. */
 @Immutable
 internal data class Kept(val sign: String, val words: String, /** Something has to be done, or the last round did not arrive. */ val wrong: Boolean = false)
 
-internal fun kept(signedIn: Boolean, syncing: Boolean, refused: Boolean, status: String?): Kept = when {
-    !signedIn -> Kept(Signs.CHECK, "Сохранено на устройстве")
-    syncing -> Kept(Signs.CLOUD, "Обмен с Dropbox…")
-    refused -> Kept(Signs.CLOUD_WRONG, "Войдите в Dropbox заново", wrong = true)
-    status == null -> Kept(Signs.CLOUD, "Сохранено на устройстве")
-    status.startsWith("Синхронизировано") -> Kept(Signs.SYNCED, status)
-    else -> Kept(Signs.CLOUD_WRONG, status, wrong = true)
+/** `cloud`: the one that wants something, or whose round went wrong. */
+internal fun kept(signedIn: Boolean, syncing: Boolean, refused: Boolean, went: Went?, cloud: CloudKind = CloudKind.DROPBOX): Kept = when {
+    !signedIn -> Kept(Signs.CHECK, t("app.reader.kept.here"))
+    syncing -> Kept(Signs.CLOUD, t("app.reader.kept.exchanging"))
+    refused -> Kept(Signs.CLOUD_WRONG, t("cloud.refused", *named(cloud)), wrong = true)
+    went == null -> Kept(Signs.CLOUD, t("app.reader.kept.here"))
+    went.wrong -> Kept(Signs.CLOUD_WRONG, wentTold(went, cloud), wrong = true)
+    else -> Kept(Signs.SYNCED, wentTold(went, cloud))
 }
 
-internal fun kept(cloud: Cloud): Kept = kept(cloud.signedIn, cloud.syncing, cloud.refused, cloud.status)
+internal fun kept(cloud: Cloud): Kept = cloud.worst.let { kept(cloud.signedIn, cloud.syncing, it?.refused == true, cloud.went, it?.kind ?: CloudKind.DROPBOX) }
 
 @Immutable
 internal class UpperHands(
@@ -134,11 +140,11 @@ internal fun BoxScope.UpperLine(
             Modifier.fillMaxWidth().padding(top = covered.top.dp).height(high.dp).padding(start = frame.side.dp, end = frame.sideEnd.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SignButton(Signs.BACK, "Закрыть книгу", action = hands.close) { text }
+            SignButton(Signs.BACK, t("app.reader.close.spoken"), action = hands.close) { text }
             if (roomy) {
                 Names(title, titleLetters(21f, FontWeight.Normal), section, null, null, Modifier.weight(1f), hands.contents)
                 Row(
-                    Modifier.height(TOUCH).clip(CircleShape).clickable(role = Role.Button, onClickLabel = EXCHANGE, onClick = hands.exchange).padding(horizontal = 14.dp),
+                    Modifier.height(TOUCH).clip(CircleShape).clickable(role = Role.Button, onClickLabel = t("app.cloud.now"), onClick = hands.exchange).padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Sign(kept.sign, size = 19.dp) { if (kept.wrong) wrong else quiet }
@@ -162,29 +168,27 @@ internal fun BoxScope.UpperLine(
                     Box(
                         Modifier
                             .offset(x = x.dp).width(TOUCH).fillMaxHeight().clip(RoundedCornerShape(16.dp))
-                            .clickable(role = Role.Button, onClickLabel = EXCHANGE, onClick = hands.exchange).semantics { contentDescription = kept.words }
+                            .clickable(role = Role.Button, onClickLabel = t("app.cloud.now"), onClick = hands.exchange).semantics { contentDescription = kept.words }
                     )
                     // What is wrong can be pressed where it is written.
                     if (kept.wrong) Box(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth().height(high.dp * 0.44f).clickable(role = Role.Button, onClickLabel = EXCHANGE, onClick = hands.exchange)
+                        Modifier.align(Alignment.BottomStart).fillMaxWidth().height(high.dp * 0.44f).clickable(role = Role.Button, onClickLabel = t("app.cloud.now"), onClick = hands.exchange)
                     )
                 }
             }
-            SignButton(Signs.FLAG, if (marked) "Убрать закладку" else "Добавить закладку", filled = marked, action = hands.mark) { if (marked) lamp else quiet }
+            SignButton(Signs.FLAG, if (marked) t("ui.mark.off") else t("app.reader.mark.add.spoken"), filled = marked, action = hands.mark) { if (marked) lamp else quiet }
             SignButton(if (lock == ScreenLock.Free) Signs.SCREEN else Signs.HELD, lockLabel(lock), action = hands.lock) { if (lock == ScreenLock.Free) quiet else lamp }
             val at = remember { arrayOf(Rect.Zero) }
-            SignButton(Signs.MORE, "Всё остальное", Modifier.onGloballyPositioned { at[0] = it.boundsInWindow() }, line = 2.8f, action = { hands.more(at[0]) }) { quiet }
+            SignButton(Signs.MORE, t("app.reader.more.spoken"), Modifier.onGloballyPositioned { at[0] = it.boundsInWindow() }, line = 2.8f, action = { hands.more(at[0]) }) { quiet }
         }
         if (!open) Box(Modifier.fillMaxSize().deaf())
     }
 }
 
-private const val EXCHANGE = "Синхронизировать сейчас"
-
 /** The name of the book and the chapter under it. `sign` stands behind the name; `wrong` are words that matter more now than the chapter. */
 @Composable
 private fun Names(title: String, letters: TextStyle, section: String, sign: Kept?, wrong: String?, modifier: Modifier, open: () -> Unit) = Column(
-    modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Содержание", role = Role.Button, onClick = open).padding(horizontal = AIR.dp, vertical = 3.dp)
+    modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = t("ui.contents"), role = Role.Button, onClick = open).padding(horizontal = AIR.dp, vertical = 3.dp)
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Words(title, letters, Modifier.weight(1f, fill = false).semantics { heading() }, maxLines = 1) { this.title }

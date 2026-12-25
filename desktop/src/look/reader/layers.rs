@@ -352,7 +352,7 @@ impl Reading {
             let line = |at: usize| {
                 let mark = marks[at].clone();
                 let peek = this.kit.reader.read(cx).at(mark.place);
-                let place = format!("{}, {}", peek.heading.title(), fill("ui.page", &[("n", &peek.page.to_string())]));
+                let place = listed(&peek.heading.title(), &fill("ui.page", &[("n", &peek.page.to_string())]));
                 let words = div()
                     .flex_1()
                     .min_w_0()
@@ -404,7 +404,8 @@ impl Reading {
         let sum = if count >= MOST {
             fill("reader.search.most", &[("n", &numbers::grouped(count as u64))])
         } else {
-            [plural("reader.search.sum", count as u64), plural("reader.search.chapters", chapters as u64)].join(" ").into()
+            let (sum, chapters) = (plural("reader.search.sum", count as u64), plural("reader.search.chapters", chapters as u64));
+            fill("reader.search.sum.in", &[("sum", &sum), ("chapters", &chapters)])
         };
         let all = lines.len();
         let make = cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| {

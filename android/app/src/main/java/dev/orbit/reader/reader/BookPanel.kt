@@ -74,6 +74,7 @@ import dev.orbit.reader.core.BookmarkInfo
 import dev.orbit.reader.core.Outline
 import dev.orbit.reader.core.SearchHit
 import dev.orbit.reader.core.TocItem
+import dev.orbit.reader.data.ToolButton
 import dev.orbit.reader.look.Drawer
 import dev.orbit.reader.look.Field
 import dev.orbit.reader.look.LocalLook
@@ -88,10 +89,11 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.ChapterName
 import dev.orbit.reader.stats.bookName
 import dev.orbit.reader.stats.chapterNames
-import dev.orbit.reader.stats.counted
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -99,7 +101,12 @@ import kotlinx.coroutines.withContext
 // The drawer of the open book: its chapters, bookmarks and pictures, and the search in its text. As in the other drawers a finger closes
 // it; what one types into stands at its foot, beside the thumb and above the keyboard.
 
-enum class PanelTab(val label: String) { Chapters("Главы"), Bookmarks("Закладки"), Pictures("Картинки"), Search("Поиск") }
+/** The parts of the drawer. Each is called as the button that opens it. */
+enum class PanelTab(private val button: ToolButton) {
+    Chapters(ToolButton.Chapters), Bookmarks(ToolButton.Bookmarks), Pictures(ToolButton.Pictures), Search(ToolButton.Search);
+
+    val label: String get() = button.label
+}
 
 @Composable
 internal fun BookPanel(
@@ -109,9 +116,8 @@ internal fun BookPanel(
     var reversed by rememberSaveable { mutableStateOf(false) }
     val name = remember(controller.outline) { bookName(controller.outline?.title.orEmpty(), "", "").title }
     Drawer(name, close, wide = 460.dp, aside = {
-        if (tab == PanelTab.Chapters) SignButton(ReaderSigns.ORDER, if (reversed) "С начала книги" else "С конца книги", action = { reversed = !reversed }) {
-            if (reversed) lamp else quiet
-        }
+        val turn = if (reversed) t("app.reader.contents.from.first.spoken") else t("app.reader.contents.from.last.spoken")
+        if (tab == PanelTab.Chapters) SignButton(ReaderSigns.ORDER, turn, action = { reversed = !reversed }) { if (reversed) lamp else quiet }
     }) {
         Tabs(tab, controller.bookmarks.size) { tab = it }
         Column(Modifier.weight(1f).fillMaxWidth()) {
@@ -222,7 +228,7 @@ internal fun lineAt(entries: List<Entry>, chapter: Int, offset: Int): Int = entr
 
 /** "9 из 34": how many of the chapters in the list were begun. Names of parts are none; and a plain text is one chapter to the core, a book of FB2 has one for every note. */
 internal fun countedTo(entries: List<Entry>, here: Int): String =
-    "${entries.take(here + 1).count { it.counted }.coerceAtLeast(1)} из ${entries.count { it.counted }}"
+    t("app.reader.number.of.all", "n" to entries.take(here + 1).count { it.counted }.coerceAtLeast(1), "all" to entries.count { it.counted })
 
 /** For comparing words: small letters, and "ё" is "е". */
 internal fun folded(text: String): String = text.trim().lowercase().replace('ё', 'е')
@@ -248,7 +254,7 @@ private fun ColumnScope.Contents(controller: ReaderController, reversed: Boolean
     }
     // A column for the numbers as wide as the longest of them; without numbers there is none.
     val figures = remember(entries) { entries.maxOfOrNull { it.name.number.length } ?: 0 }
-    if (shown.isEmpty()) Nothing(Signs.LIST, "Такой главы нет", "Введите её номер или слово из названия")
+    if (shown.isEmpty()) Nothing(Signs.LIST, t("app.reader.contents.none"), t("app.reader.contents.none.hint"))
     else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         // The open one stands in the upper third, whatever height there is and however long the names before it are. Above it whole lines: where all
         // names are short the list opens without one that is cut.
@@ -268,11 +274,11 @@ private fun ColumnScope.Contents(controller: ReaderController, reversed: Boolean
     }
     Foot {
         Field(
-            typed, { typed = it }, hint = "Номер или название", sign = Signs.SEARCH, round = 25f,
+            typed, { typed = it }, hint = t("app.reader.contents.field.hint"), sign = Signs.SEARCH, round = 25f,
             options = KeyboardOptions(imeAction = ImeAction.Go), actions = KeyboardActions(onGo = { shown.firstOrNull()?.value?.let { open(it.chapter, it.offset) } }),
             after = {
                 if (typed.isEmpty()) Words(countedTo(entries, here), sayLetters(14f), Modifier.padding(horizontal = 14.dp), maxLines = 1, softWrap = false) { quiet }
-                else SignButton(Signs.CROSS, "Все главы", action = { typed = "" }) { quiet }
+                else SignButton(Signs.CROSS, t("app.reader.contents.all.spoken"), action = { typed = "" }) { quiet }
             },
         )
     }
@@ -307,7 +313,7 @@ private fun EntryLine(entry: Entry, figures: Int, on: Boolean, passed: Boolean, 
     val (number, name) = entry.name
     val column = ((6 + 9 * figures) * LocalDensity.current.fontScale).dp
     if (figures > 0) Words(number, figureLetters(20f), Modifier.widthIn(min = column), TextAlign.End, maxLines = 1, softWrap = false) { if (on) lamp else quiet }
-    Words(name.ifEmpty { "Глава $number" }, titleLetters(17f), Modifier.weight(1f).padding(horizontal = 14.dp), maxLines = 2) { if (passed) quiet else text }
+    Words(name.ifEmpty { t("app.reader.chapter.number", "n" to number) }, titleLetters(17f), Modifier.weight(1f).padding(horizontal = 14.dp), maxLines = 2) { if (passed) quiet else text }
     if (flagged) Sign(Signs.FLAG, Modifier.padding(end = 10.dp), size = 15.dp, filled = true) { quiet }
     Words(exactPercent(entry.share), sayLetters(13.5f, FontWeight.Medium), maxLines = 1, softWrap = false) { quiet }
 }
@@ -330,7 +336,7 @@ private fun ColumnScope.Bookmarks(controller: ReaderController, open: (Int, Int)
         val third = -list.layoutInfo.viewportSize.height / 3
         if (still) list.scrollToItem(new, third) else list.animateScrollToItem(new, third)
     }
-    if (marks.isEmpty()) Nothing(Signs.FLAG, "Закладок нет", "Нажмите в правый верхний угол страницы, и закладка ляжет туда")
+    if (marks.isEmpty()) Nothing(Signs.FLAG, t("app.reader.marks.none"), t("app.reader.marks.none.hint"))
     else LazyColumn(Modifier.weight(1f).fillMaxWidth().softEnds(list), state = list, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
         // They are in the order of the book. Should two of them ever stand in one place, the list must not fall over it.
         fun again(at: Int) = at > 0 && marks[at].chapter == marks[at - 1].chapter && marks[at].offset == marks[at - 1].offset
@@ -345,9 +351,9 @@ private fun ColumnScope.Bookmarks(controller: ReaderController, open: (Int, Int)
                 Sign(Signs.FLAG, Modifier.padding(top = (line - 20.dp) / 2), size = 20.dp, filled = true) { lamp }
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Words(mark.snippet, passage, maxLines = 4)
-                    Words("${mark.section}, ${exactPercent(mark.percent)}", sayLetters(13.5f, FontWeight.Medium), Modifier.padding(top = 5.dp), maxLines = 2) { quiet }
+                    Words(listed(mark.section, exactPercent(mark.percent)), sayLetters(13.5f, FontWeight.Medium), Modifier.padding(top = 5.dp), maxLines = 2) { quiet }
                 }
-                SignButton(Signs.CROSS, "Убрать закладку", Modifier.offset(y = (line - TOUCH) / 2), action = {
+                SignButton(Signs.CROSS, t("ui.mark.off"), Modifier.offset(y = (line - TOUCH) / 2), action = {
                     removed = mark
                     controller.removeBookmark(mark)
                 }) { quiet }
@@ -357,10 +363,10 @@ private fun ColumnScope.Bookmarks(controller: ReaderController, open: (Int, Int)
     val marked = controller.current?.let { controller.marksOn(it).isNotEmpty() } == true
     Foot {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SoftButton(if (marked) "Убрать с этой страницы" else "Закладка на эту страницу", sign = Signs.FLAG, high = TOUCH) { controller.toggleBookmark() }
+            SoftButton(if (marked) t("app.reader.marks.remove.button") else t("app.reader.marks.add.button"), sign = Signs.FLAG, high = TOUCH) { controller.toggleBookmark() }
             Spacer(Modifier.weight(1f))
             removed?.let { mark ->
-                PlainButton("Вернуть", sign = Signs.RETURN) {
+                PlainButton(t("app.reader.marks.undo.button"), sign = Signs.RETURN) {
                     controller.addBookmarkAt(mark.chapter.toInt(), mark.offset.toInt())
                     removed = null
                 }
@@ -378,11 +384,10 @@ private fun ColumnScope.PictureGrid(controller: ReaderController, view: (Int) ->
     val look = LocalLook.current.goal
     when {
         images == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Waiting(Modifier, look.quiet, look.lamp) }
-        images.isEmpty() -> Nothing(Signs.PICTURE, "В книге нет картинок")
+        images.isEmpty() -> Nothing(Signs.PICTURE, t("app.reader.pictures.none"))
         else -> {
             val outline = controller.outline
-            val many = counted(images.size.toLong(), "картинка", "картинки", "картинок")
-            Words("$many по порядку в книге", sayLetters(14f, FontWeight.Medium), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), maxLines = 1) { quiet }
+            Words(many("app.reader.pictures.count", images.size), sayLetters(14f, FontWeight.Medium), Modifier.padding(horizontal = 24.dp, vertical = 6.dp), maxLines = 1) { quiet }
             LazyVerticalGrid(
                 GridCells.Adaptive(124.dp), Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -458,14 +463,14 @@ private fun ColumnScope.Search(controller: ReaderController, open: (Int, Int) ->
     val look = LocalLook.current.goal
     when {
         hits == null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Waiting(Modifier, look.quiet, look.lamp) }
-        hits.isEmpty() && asked -> Nothing(Signs.SEARCH, "Ничего не найдено", "Регистр и «ё» не важны")
-        hits.isEmpty() && typed.length in 1 until SHORTEST -> Nothing(Signs.SEARCH, "Ещё одна буква", "Или нажмите стрелку, и найдётся каждая такая буква")
-        hits.isEmpty() -> Nothing(Signs.SEARCH, "Слово или фраза", "Регистр и «ё» не важны. Найденное загорится над главами")
+        hits.isEmpty() && asked -> Nothing(Signs.SEARCH, t("app.reader.search.none"), t("app.reader.search.none.hint"))
+        hits.isEmpty() && typed.length in 1 until SHORTEST -> Nothing(Signs.SEARCH, t("app.reader.search.one.more"), t("app.reader.search.one.more.hint"))
+        hits.isEmpty() -> Nothing(Signs.SEARCH, t("app.reader.search.begin"), t("app.reader.search.begin.hint"))
         else -> {
             Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                val places = counted(hits.size.toLong(), "место", "места", "мест")
-                val chapters = counted(lines.count { it is FoundLine.Of }.toLong(), "главе", "главах", "главах")
-                val found = if (hits.size >= MOST) "Больше $MOST мест, показаны первые" else "$places в $chapters"
+                val places = many("app.reader.search.places", hits.size)
+                val chapters = many("app.reader.search.chapters", lines.count { it is FoundLine.Of })
+                val found = if (hits.size >= MOST) t("app.reader.search.most", "n" to MOST) else t("app.reader.search.places.chapters", "places" to places, "chapters" to chapters)
                 Words(found, sayLetters(14f, FontWeight.Medium), Modifier.weight(1f), maxLines = 1) { quiet }
             }
             val list = rememberLazyListState()
@@ -489,12 +494,12 @@ private fun ColumnScope.Search(controller: ReaderController, open: (Int, Int) ->
     }
     Foot {
         Field(
-            query, { query = it }, Modifier.focusRequester(focus), hint = "Найти в книге", sign = Signs.SEARCH, round = 25f,
+            query, { query = it }, Modifier.focusRequester(focus), hint = t("app.reader.search.field.hint"), sign = Signs.SEARCH, round = 25f,
             options = KeyboardOptions(imeAction = ImeAction.Search), actions = KeyboardActions(onSearch = { go() }),
             after = if (query.isEmpty()) null else { {
                 // As long as these words were not looked for.
-                if (typed.isNotEmpty() && typed != controller.searchQuery.trim()) SignButton(Signs.ARROW, "Найти", action = go) { lamp }
-                SignButton(Signs.CROSS, "Стереть", action = { query = ""; controller.search("") }) { quiet }
+                if (typed.isNotEmpty() && typed != controller.searchQuery.trim()) SignButton(Signs.ARROW, t("app.reader.search.go.spoken"), action = go) { lamp }
+                SignButton(Signs.CROSS, t("app.reader.search.clear.spoken"), action = { query = ""; controller.search("") }) { quiet }
             } },
         )
     }

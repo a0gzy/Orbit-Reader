@@ -1,56 +1,84 @@
-//! Dropbox: who is signed in, the rounds of the exchange, what lies there and in the books folder, downloads and uploads.
+//! The clouds of a person, Dropbox and Google Drive: who is signed in, the rounds of the exchange, what lies there and in the books folder,
+//! downloads and uploads.
 //!
 //! | file | |
 //! |---|---|
-//! | here | the account, the journal, what the screens ask |
-//! | `rounds` | when the devices exchange, and what comes of it |
+//! | here | the accounts, the journal, what the screens ask |
+//! | `side` | one of the clouds: its account, its pauses |
+//! | `rounds` | when the devices exchange, and what comes of it: one round for all clouds |
+//! | `guest` | what such a round is made of, on its thread |
 //! | `away` | books that are not on this shelf |
 //! | `fetch` | bringing them here, and sending a book there |
-//! | `door`, `vault` | the session, and the sign-in in the Credential Manager of Windows |
-//! | `words` | trouble as a sentence |
-//! | `stand_in` | what only looks like Dropbox: the book of the invented shelf, plays without a server |
+//! | `door`, `vault` | the sessions, and the sign-ins in the Credential Manager of Windows |
+//! | `browser` | the sign-in to Google: its page in the browser, and what that sends back |
+//! | `words`, `names` | trouble as a sentence, and what the clouds are called |
+//! | `stand_in` | what only looks like a cloud: the book of the invented shelf, plays without a server |
 //! | `check` | `--moon-check`: how places of Moon+ Reader fall onto the books of this library |
 //!
+//! Somebody may be signed in to one of them or to both. Then both are asked in one round, what one of them knows reaches the other, and a page
+//! that is turned here counts when both have answered (`orbit_core::cloud::exchange`). Only places, bookmarks, hours and names go from cloud to
+//! cloud, never a book.
+//!
 //! Everything that waits for a network does so on a thread of its own, and the shelf is locked only between the requests. The example shelf
-//! exchanges with nobody. A folder for trials (`start::is_trial`) never comes to the real Dropbox: with `--server http://127.0.0.1:8791`, or
-//! `prefs.cloud.test_server`, it speaks to the stand-in of the core, otherwise to the one here.
+//! exchanges with nobody. A folder for trials (`start::is_trial`) never comes to a real cloud: with `--server http://127.0.0.1:8791`, or
+//! `prefs.cloud.test_server`, it speaks to the stand-ins of the core, otherwise to the one here.
 mod away;
+mod browser;
 pub mod check;
 mod door;
 mod fetch;
-/// The stand-in for Dropbox of the core, for the tests of this program. It is laid out as the core is, not as the files here.
+mod guest;
+/// The stand-ins for both clouds of the core, for the tests of this program. They are laid out as the core is, not as the files here.
 #[cfg(test)]
 #[rustfmt::skip]
-#[path = "../../../core/examples/mock_dropbox.rs"]
-pub mod mock;
+#[path = "../../../core/examples/mock_clouds.rs"]
+pub mod mock_clouds;
+pub mod names;
 mod rounds;
+mod side;
 mod stand_in;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod two;
 mod vault;
 mod words;
 
+#[cfg(test)]
+pub use mock_clouds::{drive as mock_drive, dropbox as mock};
+
 use crate::{
-    model::{Away, Event, Model, Stir, aside, clock, is_written},
+    model::{Event, Model, Stir, aside, clock, is_written, lock},
     prefs::{self, CloudPrefs, Prefs, prefs},
     start,
+    told::of_windows,
     ui::{
         fill,
         numbers::{between, day_month},
         t,
     },
 };
-use away::Lists;
-use door::Door;
+use away::{Look, Place};
+use door::{Door, With};
 use fetch::Coming;
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Task};
+use names::fill_of;
+pub use orbit_core::partner::Kind;
 use orbit_core::{
+    drive,
     dropbox::{self, Config},
     legacy,
+    trouble::{Code, Trouble},
 };
 use rounds::Rounds;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, rc::Rc};
+use side::{Health, KeptSide, Side};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Account {
@@ -61,8 +89,20 @@ pub enum Account {
     Asked,
     Checking,
     In,
-    /// Dropbox wants a new sign-in.
+    /// The cloud wants a new sign-in.
     Refused,
+}
+
+/// What all clouds together say in the bar of the window.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Sign {
+    pub words: SharedString,
+    /// A round goes on, or a sign-in is looked at.
+    pub busy: bool,
+    /// Something has to be done, or did not work.
+    pub calls: bool,
+    /// Somebody is signed in, and all is well: a tick stands in the cloud.
+    pub tick: bool,
 }
 
 /// A line of the journal.
@@ -76,12 +116,14 @@ pub struct Line {
 /// Told besides `cx.notify()`: what a screen may want to answer once.
 #[derive(Clone, PartialEq, Debug)]
 pub enum CloudEvent {
+    Edition(String, String, u64),
     /// A book was fetched, it can be read.
     Here(usize),
-    Sent(usize),
+    /// It lies in this cloud now.
+    Sent(usize, Kind),
     /// Something that somebody asked for did not come; a sentence.
     Failed(SharedString),
-    SignedIn,
+    SignedIn(Kind),
 }
 
 /// The journal keeps so many lines.
@@ -90,37 +132,43 @@ const LINES: usize = 60;
 const KEY: &str = "cloud";
 const VIEW: &str = "library.view";
 
-/// What is found again at the next start.
+/// What is found again at the next start. Up to 0.7.1 Dropbox was alone: its fields stand where they always stood.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
-    /// Somebody has signed in with this key of an app; the sign-in itself lies in the vault.
-    signed: Option<String>,
-    /// The end of the last round that went well, seconds since 1970, and the folder in Dropbox it went to.
-    exchanged: Option<u64>,
-    root: String,
+    #[serde(flatten)]
+    dropbox: KeptSide,
+    google: KeptSide,
     journal: Vec<(u64, String)>,
 }
 
-/// So begins an error of the place where Windows keeps the sign-in: Dropbox has taken the code, and a new one would end in the same way.
-const NOT_KEPT: &str = "not kept: ";
+/// Why a sign-in did not go through.
+enum NotIn {
+    /// Windows does not keep it, and says why: the cloud has taken the code, and a new one would end in the same way.
+    Kept(String),
+    Taken(Trouble),
+}
 
-/// What becomes of a sign-in that did not go through: the account, and a sentence.
-fn not_signed_in(error: &str) -> (Account, SharedString) {
-    if let Some(why) = error.strip_prefix(NOT_KEPT) {
-        let why = why.split(" (os error").next().unwrap_or(why).trim_end_matches('.');
-        return (Account::Out, fill("cloud.trouble.keep", &[("error", why)]));
-    }
-    let says = |parts: &[&str]| parts.iter().any(|part| error.contains(part));
-    match () {
+/// What becomes of a sign-in to Dropbox that did not go through: the account, and a sentence.
+fn not_signed_in(why: &NotIn) -> (Account, SharedString) {
+    let trouble = match why {
+        NotIn::Kept(error) => return (Account::Out, not_kept(Kind::Dropbox, error)),
+        NotIn::Taken(trouble) => trouble,
+    };
+    match trouble.code {
         // As long as Dropbox has not looked at the code it is still good.
-        _ if says(&[dropbox::OFFLINE, dropbox::LATE]) => (Account::Asked, t("cloud.trouble.code.network")),
-        _ if says(&["HTTP 5", "HTTP 429"]) => (Account::Asked, t("cloud.trouble.code.later")),
+        Code::Offline | Code::Late => (Account::Asked, t("cloud.trouble.code.network")),
+        Code::Busy => (Account::Asked, t("cloud.trouble.code.later")),
         _ => (Account::Refused, t("cloud.trouble.code")),
     }
 }
 
-/// The first half of a sign-in: with whom, and the secret that belongs to the code.
+/// The cloud has let somebody in, and Windows does not keep that.
+fn not_kept(cloud: Kind, error: &str) -> SharedString {
+    fill_of(cloud, "cloud.trouble.keep", &[("error", of_windows(error))])
+}
+
+/// The first half of a sign-in to Dropbox: with whom, and the secret that belongs to the code.
 struct Login {
     config: Config,
     verifier: String,
@@ -128,23 +176,24 @@ struct Login {
 
 pub struct Cloud {
     model: Entity<Model>,
-    account: Account,
-    kept: Kept,
-    /// What is wrong, as long as it is.
-    trouble: Option<SharedString>,
+    /// In the order of `Kind::ALL`, which is that of preference.
+    sides: [Side; 2],
     journal: Rc<[Line]>,
-    door: Door,
     login: Option<Login>,
-    signing: Option<Task<()>>,
+    /// The page of Google, while it is open, and the way to show one in the browser.
+    page: Option<browser::Page>,
+    show: fn(&str),
     rounds: Rounds,
-    lists: Lists,
-    /// Books on their way here and on their way there; and those of the other shelf, which is not seen just now.
+    /// Only one thread exchanges at a time; the one that comes later waits here.
+    turn: Arc<Mutex<()>>,
+    /// The books folder, as the last look into it has found it.
+    files: Look,
+    /// Books on their way here; and those of the other shelf, which is not seen just now.
     fetching: HashMap<usize, Coming>,
-    sending: HashMap<usize, Task<()>>,
-    parked: (HashMap<usize, Coming>, HashMap<usize, Task<()>>),
+    parked: HashMap<usize, Coming>,
     /// The settings that were seen last.
     set: CloudPrefs,
-    folder: Option<std::path::PathBuf>,
+    folder: Option<PathBuf>,
 }
 
 impl EventEmitter<CloudEvent> for Cloud {}
@@ -156,18 +205,43 @@ fn app_key(set: &CloudPrefs) -> String {
     Some(set.app_key.trim()).filter(|key| !key.is_empty()).unwrap_or(own).to_owned()
 }
 
-/// Whether there is a key at all. A program that was built without one asks for that of its reader; a trial needs none.
-pub fn has_key(set: &CloudPrefs) -> bool {
-    start::is_trial() || !app_key(set).is_empty()
+/// By what Google knows this program. Both words come from the environment of the build and stand nowhere else.
+fn google(set: &CloudPrefs) -> drive::Config {
+    const OWN: [Option<&str>; 2] = [option_env!("GOOGLE_CLIENT_ID"), option_env!("GOOGLE_CLIENT_SECRET")];
+    let test_server = server(set);
+    let [id, secret] = if test_server.is_some() { ["mock"; 2] } else { OWN.map(Option::unwrap_or_default) };
+    drive::Config { client_id: id.trim().to_owned(), client_secret: secret.trim().to_owned(), test_server }
 }
 
-/// The stand-in for Dropbox that a trial speaks to.
+/// Whether the program has what a sign-in to this cloud takes; a trial needs nothing. Without a key for Dropbox it asks its reader for one,
+/// and one that was built without the ids of Google knows no Google at all: nothing of it is shown then.
+pub fn has_key(cloud: Kind, set: &CloudPrefs) -> bool {
+    start::is_trial() || is_known(&with(cloud, set))
+}
+
+/// Google takes no sign-in without the second of its two words.
+fn is_known(with: &With) -> bool {
+    match with {
+        With::Dropbox(config) => !config.app_key.is_empty(),
+        With::Drive(config) => !config.client_id.is_empty() && !config.client_secret.is_empty(),
+    }
+}
+
+/// The stand-in for the clouds that a trial speaks to.
 fn server(set: &CloudPrefs) -> Option<String> {
     set.test_server.clone().filter(|server| !server.trim().is_empty()).or_else(start::server)
 }
 
 fn config(set: &CloudPrefs) -> Config {
     Config { app_key: app_key(set), root: set.root.clone(), enabled: true, test_server: server(set), moon: set.moon }
+}
+
+/// With what a session with this cloud is opened.
+fn with(cloud: Kind, set: &CloudPrefs) -> With {
+    match cloud {
+        Kind::Dropbox => With::Dropbox(config(set)),
+        Kind::Drive => With::Drive(google(set)),
+    }
 }
 
 impl Cloud {
@@ -186,43 +260,60 @@ impl Cloud {
         let this = cx.weak_entity();
         cx.on_system_wake(move |cx| _ = this.update(cx, |this, cx| this.back(cx))).detach();
         let kept: Kept = model.read(cx).recall(KEY).unwrap_or_default();
+        let nobody = CloudPrefs::default();
+        let side = |cloud: Kind, kept: KeptSide| Side::new(Door::new(with(cloud, &nobody)), kept);
         let mut this = Self {
             model: model.clone(),
-            account: Account::Out,
-            trouble: None,
             journal: kept.journal.iter().map(|(at, text)| Line { at: *at, text: text.clone().into() }).collect(),
-            kept,
-            door: Door::default(),
+            sides: [side(Kind::Dropbox, kept.dropbox), side(Kind::Drive, kept.google)],
             login: None,
-            signing: None,
+            page: None,
+            show: start::browse,
             rounds: Rounds::default(),
-            lists: Lists::default(),
+            turn: Arc::default(),
+            files: Look::default(),
             fetching: HashMap::new(),
-            sending: HashMap::new(),
-            parked: Default::default(),
-            set: CloudPrefs::default(),
+            parked: HashMap::new(),
+            set: nobody,
             folder: None,
         };
         this.settle_in(cx);
         this.set = prefs(cx).cloud.clone();
         this.folder.clone_from(&prefs(cx).books.folder);
-        if this.kept.signed.as_ref() == Some(&app_key(&this.set)) {
-            this.account = Account::In;
-        }
+        this.come_in(cx);
         this.tell_of_others(cx);
         this.begin(cx);
         this
     }
 
+    fn side(&self, cloud: Kind) -> &Side {
+        &self.sides[cloud as usize]
+    }
+
+    fn side_mut(&mut self, cloud: Kind) -> &mut Side {
+        &mut self.sides[cloud as usize]
+    }
+
+    /// Whoever has signed in once, with the key that is set now, is in.
+    fn come_in(&mut self, cx: &App) {
+        let set = &prefs(cx).cloud;
+        for side in &mut self.sides {
+            if side.account == Account::Out && side.kept.signed.as_deref() == Some(with(side.cloud, set).key()) {
+                side.account = Account::In;
+            }
+        }
+    }
+
     /// As long as somebody is signed in, there may be others who have read on, also when they cannot be asked just now: without a network, with
     /// rounds only by hand, or until he has signed in again.
     fn tell_of_others(&mut self, cx: &mut Context<Self>) {
-        let there = self.account != Account::Out && self.has_partner(cx);
+        let there = self.sides.iter().any(Side::is_somebodys) && self.has_partner(cx);
         self.model.update(cx, |model, _| model.others(there));
     }
 
     /// The settings of the old program, when its library has just come over, or when the last start ended before they were written. They
     /// are forgotten there only when they are on the disk here: a disk that does not write for a moment must not cost anybody his sign-in.
+    /// That program knew Dropbox alone.
     fn settle_in(&mut self, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         if model.example() || model.moving_in().is_some() {
@@ -231,20 +322,22 @@ impl Cloud {
         let (library, data) = (model.library(), model.data().to_owned());
         let Some(carried) = start::carried(library.folder()) else { return };
         prefs::change(cx, |prefs| start::settings(&carried, prefs));
-        self.kept.signed = carried.dropbox.enabled.then(|| app_key(&prefs(cx).cloud));
-        self.kept.exchanged = Some(carried.exchanged_at).filter(|at| *at > 0);
+        let kept = &mut self.side_mut(Kind::Dropbox).kept;
+        kept.signed = carried.dropbox.enabled.then(|| app_key(&prefs(cx).cloud));
+        kept.exchanged = Some(carried.exchanged_at).filter(|at| *at > 0);
+        let signed = kept.signed.clone();
         self.remember(cx);
         if let Some(view) = start::view(&carried) {
             self.model.update(cx, |model, _| model.remember(VIEW, &view));
         }
         // The key of the app is among them: nobody finds that again.
         self.model.read(cx).keep_copy();
-        let (key, signed) = (prefs(cx).cloud.app_key.clone(), self.kept.signed.clone());
+        let key = prefs(cx).cloud.app_key.clone();
         let written = aside("settling in", move || {
             // As long as they are not, the next start takes them once more.
             for _ in 0..100 {
                 library.flush();
-                if is_written(&data, KEY, |kept: Kept| kept.signed == signed)
+                if is_written(&data, KEY, |kept: Kept| kept.dropbox.signed == signed)
                     && prefs::is_written(&data, |prefs| prefs.cloud.app_key == key)
                 {
                     return legacy::forget(library.folder());
@@ -258,22 +351,27 @@ impl Cloud {
     /// Another shelf is seen: every index means another book.
     fn swapped(&mut self, cx: &mut Context<Self>) {
         // What is on its way for the other one goes on, and is seen again together with that.
-        std::mem::swap(&mut self.fetching, &mut self.parked.0);
-        std::mem::swap(&mut self.sending, &mut self.parked.1);
-        self.lists = Lists::default();
+        std::mem::swap(&mut self.fetching, &mut self.parked);
+        for side in &mut self.sides {
+            std::mem::swap(&mut side.sending, &mut side.parked);
+            (side.look, side.health) = (Look::default(), Health::default());
+        }
+        self.files = Look::default();
         self.rounds = self.rounds.anew();
         self.settle_in(cx);
-        if self.account == Account::Out && self.kept.signed.as_ref() == Some(&app_key(&prefs(cx).cloud)) {
-            self.account = Account::In;
-        }
+        self.come_in(cx);
         self.tell_of_others(cx);
         self.begin(cx);
         cx.notify();
     }
 
     fn remember(&mut self, cx: &mut Context<Self>) {
-        self.kept.journal = self.journal.iter().map(|line| (line.at, line.text.to_string())).collect();
-        self.model.update(cx, |model, _| model.remember(KEY, &self.kept));
+        let kept = Kept {
+            dropbox: self.side(Kind::Dropbox).kept.clone(),
+            google: self.side(Kind::Drive).kept.clone(),
+            journal: self.journal.iter().map(|line| (line.at, line.text.to_string())).collect(),
+        };
+        self.model.update(cx, |model, _| model.remember(KEY, &kept));
     }
 
     /// Somebody has changed the settings, here or on another screen.
@@ -281,39 +379,54 @@ impl Cloud {
         let (new, folder) = (prefs(cx).cloud.clone(), prefs(cx).books.folder.clone());
         let old = std::mem::replace(&mut self.set, new.clone());
         if std::mem::replace(&mut self.folder, folder) != self.folder {
-            self.look(cx);
+            self.look_into(Place::Folder, cx);
         }
         if old == new {
             return;
         }
-        if app_key(&old) != app_key(&new) || server(&old) != server(&new) {
-            // The sign-in belongs to the app it was made for.
-            self.door.close();
-            let signed = self.kept.signed.as_ref() == Some(&app_key(&new));
-            (self.account, self.trouble, self.login) = (if signed { Account::In } else { Account::Out }, None, None);
+        for side in &mut self.sides {
+            if with(side.cloud, &old).key() != with(side.cloud, &new).key() || server(&old) != server(&new) {
+                // The sign-in belongs to the app it was made for.
+                side.door.close();
+                (side.account, side.trouble) = (Account::Out, None);
+                self.login = None;
+            }
         }
-        let more =
-            new.auto && !old.auto || new.moon && !old.moon || new.root != old.root || self.account == Account::In && self.trouble.is_none();
+        self.come_in(cx);
+        let is_well = self.sides.iter().any(|side| side.is_in() && side.trouble.is_none());
+        let more = new.auto && !old.auto || new.moon && !old.moon || new.root != old.root || is_well;
         if more && self.goes_by_itself(cx) {
             self.soon(cx);
         }
         if new.root != old.root {
             // Whether it is there shall be known while he still looks at its name.
             self.back(cx);
-            self.look(cx);
+            self.look_into(Place::Cloud(Kind::Dropbox), cx);
         }
         cx.notify();
     }
 
     // -------------------------------------------------------------- to see
 
-    pub fn account(&self) -> Account {
-        self.account
+    pub fn account(&self, cloud: Kind) -> Account {
+        self.side(cloud).account
     }
 
-    /// Somebody has signed in, but with another key than the one that is written now: with that one back he is in again.
+    /// The clouds that this program can sign in to, Dropbox first. Dropbox is always among them.
+    pub fn offered(&self) -> Vec<Kind> {
+        let known = |side: &&Side| side.cloud == Kind::Dropbox || has_key(side.cloud, &self.set) && !side.hidden;
+        self.sides.iter().filter(known).map(|side| side.cloud).collect()
+    }
+
+    /// The clouds that somebody is signed in to, Dropbox first; also one that wants a new sign-in just now.
+    pub fn connected(&self) -> Vec<Kind> {
+        self.sides.iter().filter(|side| side.is_somebodys()).map(|side| side.cloud).collect()
+    }
+
+    /// Somebody has signed in to Dropbox, but with another key than the one that is written now: with that one back he is in again.
     pub fn knows_another_key(&self) -> bool {
-        self.account == Account::Out && self.kept.signed.as_ref().is_some_and(|key| *key != app_key(&self.set))
+        let dropbox = self.side(Kind::Dropbox);
+        dropbox.account == Account::Out && dropbox.kept.signed.as_ref().is_some_and(|key| *key != app_key(&self.set))
     }
 
     /// A round is going on.
@@ -321,25 +434,54 @@ impl Cloud {
         self.rounds.goes()
     }
 
-    /// How it stands, in a few words.
-    pub fn sentence(&self) -> SharedString {
-        if self.account == Account::In && self.busy() { t("cloud.busy") } else { self.standing() }
+    /// How it stands with this cloud, in a few words.
+    pub fn sentence(&self, cloud: Kind) -> SharedString {
+        if self.side(cloud).is_in() && self.busy() { t("cloud.busy") } else { self.standing(cloud) }
     }
 
-    /// The same as if no round were going on, for the bar of the window: there a lamp shows it, and the words stay.
-    pub fn standing(&self) -> SharedString {
-        match self.account {
-            Account::Out => t("cloud.out"),
-            Account::Asked => t("cloud.asked"),
-            Account::Checking => t("cloud.checking"),
-            Account::Refused => t("cloud.refused"),
-            Account::In => self.kept.exchanged.map_or_else(|| t("cloud.never"), last),
+    /// The same as if no round were going on: there a lamp shows it, and the words stay.
+    pub fn standing(&self, cloud: Kind) -> SharedString {
+        let (side, dropbox) = (self.side(cloud), cloud == Kind::Dropbox);
+        match side.account {
+            Account::Out => fill_of(cloud, "cloud.out", &[]),
+            // Dropbox shows a code, Google sends its answer by itself.
+            Account::Asked => t(if dropbox { "cloud.asked" } else { "cloud.asked.answer" }),
+            Account::Checking => t(if dropbox { "cloud.checking" } else { "cloud.checking.answer" }),
+            Account::Refused => fill_of(cloud, "cloud.refused", &[]),
+            Account::In => side.kept.exchanged.map_or_else(|| t("cloud.never"), last),
         }
     }
 
-    /// What is wrong at the moment, a sentence that stays until it is right again.
-    pub fn trouble(&self) -> Option<SharedString> {
-        self.trouble.clone()
+    /// What is wrong with this cloud at the moment, a sentence that stays until it is right again.
+    pub fn trouble(&self, cloud: Kind) -> Option<SharedString> {
+        self.side(cloud).trouble.clone()
+    }
+
+    /// What the bar of the window says about all of them. Its room is that of a few words: with two clouds the one that needs somebody is
+    /// named, and otherwise the older of the two times tells how far everything is the same.
+    pub fn sign(&self) -> Sign {
+        let is_refused = |side: &Side| side.account == Account::Refused;
+        let is_wrong = |side: &Side| side.trouble.is_some() || is_refused(side);
+        // Also one whose very first sign-in was not taken: there somebody has to do something. Whoever has said no on the page of Google does not.
+        let ours: Vec<&Side> = self.sides.iter().filter(|side| side.is_somebodys() || is_refused(side)).collect();
+        let find = |is: &dyn Fn(&Side) -> bool| ours.iter().copied().find(|side| is(side));
+        let signs = [Account::Checking, Account::Asked].into_iter().find_map(|now| self.sides.iter().find(|side| side.account == now));
+        let words = match (signs, find(&is_refused).or_else(|| find(&is_wrong))) {
+            (Some(side), _) => self.standing(side.cloud),
+            (None, Some(worst)) => {
+                let refused = is_refused(worst);
+                // Its name says nothing when there is only one, or when both have the same trouble.
+                match ours.iter().all(|side| is_wrong(side) && is_refused(side) == refused) {
+                    true => t(if refused { "sync.refused" } else { "sync.trouble" }),
+                    false => fill_of(worst.cloud, if refused { "sync.refused.of" } else { "sync.trouble.of" }, &[]),
+                }
+            }
+            (None, None) if ours.is_empty() && self.offered().len() > 1 => t("cloud.none"),
+            (None, None) if ours.is_empty() => self.standing(Kind::Dropbox),
+            (None, None) => ours.iter().filter_map(|side| side.kept.exchanged).min().map_or_else(|| t("cloud.never"), last),
+        };
+        let (calls, checks) = (ours.iter().any(|side| is_wrong(side)), self.sides.iter().any(|side| side.account == Account::Checking));
+        Sign { words, busy: self.busy() || checks, calls, tick: !calls && ours.iter().any(|side| side.is_in()) }
     }
 
     /// What happened, the newest first.
@@ -349,11 +491,19 @@ impl Cloud {
 
     // --------------------------------------------------------- signing in
 
-    /// Opens the page of Dropbox in the browser; it shows a code there that comes back with `give_code`.
-    pub fn ask_code(&mut self, cx: &mut Context<Self>) {
-        self.trouble = None;
+    /// Opens the page of this cloud in the browser. That of Dropbox shows a code, which comes back with `give_code`; that of Google sends its
+    /// answer by itself.
+    pub fn sign_in(&mut self, cloud: Kind, cx: &mut Context<Self>) {
+        match cloud {
+            Kind::Dropbox => self.ask_code(cx),
+            Kind::Drive => self.ask_google(cx),
+        }
+    }
+
+    fn ask_code(&mut self, cx: &mut Context<Self>) {
+        self.side_mut(Kind::Dropbox).trouble = None;
         if self.is_played(cx) {
-            self.account = Account::Asked;
+            self.stands(Kind::Dropbox, Account::Asked, None);
             return cx.notify();
         }
         let config = config(&prefs(cx).cloud);
@@ -361,17 +511,18 @@ impl Cloud {
             Ok(login) => {
                 start::browse(&login.url);
                 self.login = Some(Login { config, verifier: login.verifier });
-                self.account = Account::Asked;
+                self.stands(Kind::Dropbox, Account::Asked, None);
             }
             Err(error) => {
-                let (why, _) = words::sentence(&[error]);
-                self.trouble = Some(why.clone());
+                let (why, _) = words::sentence(&error);
+                self.side_mut(Kind::Dropbox).trouble = Some(why.clone());
                 cx.emit(CloudEvent::Failed(why));
             }
         }
         cx.notify();
     }
 
+    /// The code that the page of Dropbox has shown.
     pub fn give_code(&mut self, code: &str, cx: &mut Context<Self>) {
         let code = code.trim().to_owned();
         if code.is_empty() {
@@ -381,78 +532,118 @@ impl Cloud {
             return self.play_code(&code, cx);
         }
         let Some(login) = &self.login else { return self.ask_code(cx) };
-        let (door, verifier) = (self.door.with(login.config.clone()), login.verifier.clone());
-        (self.account, self.trouble) = (Account::Checking, None);
+        let (config, verifier) = (login.config.clone(), login.verifier.clone());
+        let door = self.side(Kind::Dropbox).door.with(With::Dropbox(config.clone()));
+        self.stands(Kind::Dropbox, Account::Checking, None);
         let checked = aside("sign-in", move || {
-            let token = dropbox::finish_login_with(door.config(), &verifier, &code)?;
-            door.keep(&token).map_err(|error| format!("{NOT_KEPT}{error}"))
+            let token = dropbox::finish_login_with(&config, &verifier, &code).map_err(NotIn::Taken)?;
+            door.keep(&token).map_err(NotIn::Kept)
         });
-        self.signing = Some(cx.spawn(async move |this, cx| {
-            let checked = checked.await.unwrap_or_else(|| Err(String::new()));
+        let signing = cx.spawn(async move |this, cx| {
+            let checked = checked.await.unwrap_or_else(|| Err(NotIn::Taken(Code::Inner.into())));
             let _ = this.update(cx, |this, cx| {
-                this.signing = None;
+                this.side_mut(Kind::Dropbox).signing = None;
                 match checked {
-                    Ok(()) => this.signed_in(cx),
-                    Err(error) => {
-                        let (account, why) = not_signed_in(&error);
+                    Ok(()) => this.signed_in(Kind::Dropbox, cx),
+                    Err(why) => {
+                        let (account, why) = not_signed_in(&why);
                         // Pages of somebody who was in go on waiting for the others.
-                        let account = if account == Account::Out && this.kept.signed.is_some() { Account::Refused } else { account };
-                        (this.account, this.trouble) = (account, Some(why));
+                        let account = if account == Account::Out && this.was_in(Kind::Dropbox) { Account::Refused } else { account };
+                        this.stands(Kind::Dropbox, account, Some(why));
                     }
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.side_mut(Kind::Dropbox).signing = Some(signing);
         cx.notify();
     }
 
-    fn signed_in(&mut self, cx: &mut Context<Self>) {
-        (self.account, self.trouble, self.login) = (Account::In, None, None);
-        self.kept.signed = Some(app_key(&prefs(cx).cloud));
+    /// How a sign-in stands, and what is wrong with it.
+    fn stands(&mut self, cloud: Kind, account: Account, trouble: Option<SharedString>) {
+        let side = self.side_mut(cloud);
+        (side.account, side.trouble) = (account, trouble);
+    }
+
+    /// Whether somebody has signed in to this cloud here before. A new sign-in that fails leaves him `Refused` then, and not `Out`: his pages go
+    /// on waiting for the others.
+    fn was_in(&self, cloud: Kind) -> bool {
+        self.side(cloud).kept.signed.is_some()
+    }
+
+    /// The sign-in lies in the vault now (`Door::keep`).
+    fn signed_in(&mut self, cloud: Kind, cx: &mut Context<Self>) {
+        let key = with(cloud, &prefs(cx).cloud).key().to_owned();
+        self.stands(cloud, Account::In, None);
+        let side = self.side_mut(cloud);
+        side.kept.signed = Some(key);
         // It may be another account, where nobody has seen the folder of the last one.
-        self.kept.root.clear();
-        self.rounds.forget_failures();
-        self.write(t("cloud.journal.in"), cx);
-        cx.emit(CloudEvent::SignedIn);
-        self.first_round(cx);
+        side.kept.root.clear();
+        side.health.forget_failures();
+        match cloud {
+            Kind::Dropbox => self.login = None,
+            Kind::Drive => self.page = None,
+        }
+        self.write(fill_of(cloud, "cloud.journal.in", &[]), cx);
+        cx.emit(CloudEvent::SignedIn(cloud));
+        self.first_round(cloud, cx);
         self.look(cx);
     }
 
-    /// Signs out. Nothing that is here or there goes away.
-    pub fn leave(&mut self, cx: &mut Context<Self>) {
-        (self.account, self.trouble, self.login) = (Account::Out, None, None);
-        (self.signing, self.kept.signed) = (None, None);
-        self.rounds = self.rounds.anew();
+    /// Signs out of this cloud on this computer. Nothing that is here or there goes away, and the other one goes on as if nothing had happened.
+    pub fn leave(&mut self, cloud: Kind, cx: &mut Context<Self>) {
+        self.stands(cloud, Account::Out, None);
+        let side = self.side_mut(cloud);
+        // Whatever a thread still brings from there is about somebody who is gone.
+        side.door.close();
+        (side.signing, side.kept.signed) = (None, None);
+        side.health = Health::default();
+        side.sending.clear();
+        side.look.end();
+        // The next one may sign in somewhere else, where nobody has seen this folder.
+        side.kept.root.clear();
+        match cloud {
+            Kind::Dropbox => self.login = None,
+            Kind::Drive => self.page = None,
+        }
+        self.rounds.leave(cloud);
         self.tell_of_others(cx);
-        // What lies in the books folder needs no sign-in.
-        let model = self.model.read(cx);
+        // What lies in the books folder or in the other cloud needs no sign-in to this one.
+        let (model, sides) = (self.model.read(cx), &self.sides);
         self.fetching.retain(|book, coming| {
-            let stays = model.away(*book).is_some_and(|away| away.lies() == Away::Folder);
+            let lies = model.away(*book).map(|away| away.lies()).unwrap_or_default();
+            let stays = lies.folder || lies.clouds().any(|cloud| sides[cloud as usize].is_in());
             if !stays {
                 coming.end();
             }
             stays
         });
-        self.sending.clear();
-        // The next one may sign in somewhere else, where nobody has seen this folder.
-        self.kept.root.clear();
-        self.write(t("cloud.journal.out"), cx);
-        let door = self.door.with(config(&prefs(cx).cloud));
+        self.write(fill_of(cloud, "cloud.journal.out", &[]), cx);
+        let door = self.way_to(cloud, cx);
         let forgotten = aside("sign-out", move || door.forget());
         cx.spawn(async move |this, cx| {
             if let Some(Err(error)) = forgotten.await {
                 eprintln!("sign-in not forgotten: {error}");
-                let _ = this.update(cx, |_, cx| cx.emit(CloudEvent::Failed(t("cloud.trouble.vault"))));
+                let _ = this.update(cx, |_, cx| cx.emit(CloudEvent::Failed(fill_of(cloud, "cloud.trouble.vault", &[]))));
             }
         })
         .detach();
+        // The next one there has heard nothing yet. A round that goes on may still tell this one something: that comes first.
+        let (library, turn) = (self.model.read(cx).library(), self.turn.clone());
+        drop(aside("forgetting a cloud", move || {
+            let _turn = lock(&turn);
+            if let Err(error) = lock(library.shelf()).left(cloud) {
+                eprintln!("what this cloud was told is not forgotten: {error}");
+            }
+        }));
         cx.notify();
     }
 
-    /// Dropbox takes this sign-in no longer.
-    fn refused(&mut self) {
-        self.account = Account::Refused;
-        self.door.close();
+    /// This cloud takes the sign-in no longer.
+    fn refused(&mut self, cloud: Kind) {
+        let side = self.side_mut(cloud);
+        side.account = Account::Refused;
+        side.door.close();
     }
 
     // --------------------------------------------------------- the journal
@@ -471,9 +662,17 @@ impl Cloud {
         model.moving_in().is_none() && !model.is_broken() && (!model.example() || self.is_played(cx) || server(&prefs(cx).cloud).is_some())
     }
 
-    /// The door with the settings of this moment.
-    fn way(&self, cx: &App) -> Door {
-        self.door.with(config(&prefs(cx).cloud))
+    /// The door of this cloud with the settings of this moment, for a thread.
+    fn way_to(&self, cloud: Kind, cx: &App) -> Door {
+        self.side(cloud).door.with(with(cloud, &prefs(cx).cloud))
+    }
+
+    pub fn edition_client(&self, cx: &App) -> impl FnOnce(&str) -> Result<Option<std::sync::Arc<orbit_core::dropbox::Dropbox>>, orbit_core::trouble::Trouble> + Send + use<> {
+        let door = (self.has_partner(cx) && self.connected().contains(&Kind::Dropbox)).then(|| self.way_to(Kind::Dropbox, cx));
+        move |device| match door.map(|door| door.open(device)).transpose()? {
+            Some(door::Client::Dropbox(client)) => Ok(Some(client)),
+            _ => Ok(None),
+        }
     }
 }
 

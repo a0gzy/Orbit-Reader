@@ -1,10 +1,15 @@
 package dev.orbit.reader.stats
 
-import java.util.Locale
+import dev.orbit.reader.say.Language
+import dev.orbit.reader.say.Say
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.pick
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
-// Words around the numbers of the statistics. Plain functions without Android.
+// Words around the numbers of the statistics; they stand in text/<language>/app.stats.json. Plain functions without Android.
 
 /** Keeps a number with its unit on one line. */
 const val NBSP = "\u00A0"
@@ -13,68 +18,70 @@ const val THIN = "\u202F"
 /** Between two facts of equal weight: "54 мин · 12 091 слово". It may end a line, but never begins one. */
 const val DOT = "$NBSP\u00B7 "
 
-/** The Russian form for a count: "1 день", "2 дня", "5 дней". */
-fun plural(count: Long, one: String, few: String, many: String): String {
-    val tens = abs(count) % 100
-    val last = tens % 10
-    return when {
-        tens in 11..14 -> many
-        last == 1L -> one
-        last in 2..4 -> few
-        else -> many
-    }
-}
+fun days(count: Int): String = many("ui.days", count)
+fun words(count: Long): String = many("ui.words", count)
 
-/** "5 дней": the number with its word. */
-fun counted(count: Long, one: String, few: String, many: String): String =
-    "${grouped(count)}$NBSP${plural(count, one, few, many)}"
-
-fun days(count: Int): String = counted(count.toLong(), "день", "дня", "дней")
-fun words(count: Long): String = counted(count, "слово", "слова", "слов")
+// Large numbers go by thousands and millions. In Chinese they go by ten thousands and by hundred millions, and its words for them mean these.
+internal val thousand: Long get() = if (Say.language == Language.Zh) 10_000 else 1000
+internal val million: Long get() = thousand * thousand
 
 /** Words where there is little room: "940", "45,9 тыс.", "312 тыс.", "5,5 млн"; that they are words is said elsewhere. */
 fun shortWords(count: Long, between: String = NBSP): String = when {
-    count >= 999_500 -> "${short(Math.round(count / 100_000.0) / 10.0)}${between}млн"
-    count >= 99_950 -> "${Math.round(count / 1000.0)}${between}тыс."
-    count >= 1000 -> "${short(Math.round(count / 100.0) / 10.0)}${between}тыс."
+    count >= million - thousand / 2 -> t("ui.million.short", "n" to decimal(count.toDouble() / million))
+    count >= thousand * 100 - thousand / 20 -> t("ui.thousand.short", "n" to decimal(count.toDouble() / thousand, 0))
+    count >= thousand -> t("ui.thousand.short", "n" to decimal(count.toDouble() / thousand))
     else -> grouped(count)
-}
+}.replace(NBSP, between)
 
 /** "5,5 млн слов", "312 тыс. слов", and every digit as long as they are few. */
-fun briefWords(count: Long): String = if (count < 99_950) words(count) else "${shortWords(count)}${NBSP}слов"
+fun briefWords(count: Long): String = when {
+    count < 99_950 -> words(count)
+    count < million - thousand / 2 -> t("app.stats.words.thousands", "n" to decimal(count.toDouble() / thousand, 0))
+    else -> t("app.stats.words.millions", "n" to decimal(count.toDouble() / million))
+}
 
 /** 14200 as "14 200"; four digits are split too, so columns of numbers look the same. */
-fun grouped(number: Long): String {
-    val digits = abs(number).toString()
-    val text = digits.reversed().chunked(3).joinToString(THIN).reversed()
-    return if (number < 0) "-$text" else text
-}
+fun grouped(number: Long): String = dev.orbit.reader.say.grouped(number)
 
 /** A number and its unit, apart: large figures draw the unit smaller. */
 data class Figure(val number: String, val unit: String)
 
-/** Hours and minutes of a time; from 100 hours on, minutes say nothing any more. */
-fun durationParts(seconds: Double): List<Figure> {
+/** A phrase taken apart into its number, which is drawn large, and its words, which are not. */
+private fun apart(phrase: String, number: String) = listOf(Figure(number, phrase.replace(number, "").trim()))
+
+/** Full hours of a time and the minutes over them; from 100 hours on, minutes say nothing any more. */
+private fun clockOf(seconds: Double): Pair<Long, Long> {
     val minutes = (seconds.coerceAtLeast(0.0) / 60).toLong()
-    val hours = minutes / 60
-    val rest = minutes % 60
-    return when {
-        hours >= 100 -> listOf(Figure(grouped(hours), "ч"))
-        hours > 0 && rest == 0L -> listOf(Figure("$hours", "ч"))
-        hours > 0 -> listOf(Figure("$hours", "ч"), Figure("$rest", "мин"))
-        else -> listOf(Figure("$rest", "мин"))
-    }
+    return minutes / 60 to if (minutes >= 6000) 0L else minutes % 60
+}
+
+/** Hours and minutes of a time, each with its unit. */
+fun durationParts(seconds: Double): List<Figure> {
+    val (hours, minutes) = clockOf(seconds)
+    return listOfNotNull(
+        if (hours > 0) Figure(grouped(hours), t("ui.unit.h")) else null,
+        if (hours == 0L || minutes > 0) Figure("$minutes", t("ui.unit.m")) else null,
+    )
 }
 
 /** Words in large figures; from a million on nobody counts the hundreds: "2,23 млн слов". */
-fun wordsParts(count: Long): List<Figure> =
-    if (count < 1_000_000) listOf(Figure(grouped(count), plural(count, "слово", "слова", "слов")))
-    else listOf(Figure(String.format(Locale.forLanguageTag("ru"), "%.2f", count / 1_000_000.0).trimEnd('0').trimEnd(','), "млн${NBSP}слов"))
+fun wordsParts(count: Long): List<Figure> = when {
+    count < 1_000_000 -> grouped(count).let { apart(many("ui.words", count), it) }
+    // Only in Chinese: 5 521 102 are 552 times ten thousand.
+    count < million -> decimal(count.toDouble() / thousand, 0).let { apart(t("app.stats.words.thousands", "n" to it), it) }
+    else -> decimal(count.toDouble() / million, 2).let { apart(t("app.stats.words.millions", "n" to it), it) }
+}
 
 /** "5 ч 20 мин", "7 мин", "меньше минуты", "0 мин". */
-fun duration(seconds: Double): String =
-    if (seconds > 0 && seconds < 60) "меньше минуты"
-    else durationParts(seconds).joinToString(NBSP) { "${it.number}$NBSP${it.unit}" }
+fun duration(seconds: Double): String {
+    if (seconds > 0 && seconds < 60) return t("ui.less.than.minute")
+    val (hours, minutes) = clockOf(seconds)
+    return when {
+        hours == 0L -> t("ui.m", "m" to minutes)
+        minutes == 0L -> t("ui.h", "h" to grouped(hours))
+        else -> t("ui.hm", "h" to hours, "m" to minutes)
+    }
+}
 
 /** More parts than these nobody adds up in his head; then each rather keeps the number it has on its own page. */
 private const val SUMMANDS = 4
@@ -108,7 +115,7 @@ fun roughDuration(minutes: Int): String {
 /** "28 %"; a share that is there but rounds to nothing is "< 1 %". */
 fun percent(fraction: Double): String {
     val value = (fraction * 100).roundToLong()
-    return if (value == 0L && fraction > 0) "<${NBSP}1$NBSP%" else "$value$NBSP%"
+    return if (value == 0L && fraction > 0) t("ui.percent.less") else t("ui.percent", "n" to value)
 }
 
 /** How much of a book is read; 100 % only at the very end, as on the shelf. */
@@ -117,16 +124,35 @@ fun progress(fraction: Float): Int {
     return if (value >= 99.95f) 100 else value.toInt().coerceAtMost(99)
 }
 
-/** Stands before the name of the week before: the page draws one of its pale columns there, so that the words explain the figure. */
+/** Stands before the name of the week before: the page draws one of its pale columns there, so that the words explain the figure. In the tables "{column}". */
 const val COLUMN_SIGN = "\uFFFC"
 
-/** The period before, as it goes after "чем" and "сколько". */
-private fun before(span: Span, current: Boolean): String = when (span) {
-    Span.Day -> if (current) "вчера" else "накануне"
-    // A period that goes on is compared with the same elapsed part of the one before.
-    Span.Week -> if (current) "к${NBSP}этому дню $COLUMN_SIGN${NBSP}прошлой недели" else "$COLUMN_SIGN${NBSP}неделей раньше"
-    Span.Month -> if (current) "к${NBSP}этому числу прошлого месяца" else "месяцем раньше"
-    Span.Year -> if (current) "к${NBSP}этому дню прошлого года" else "годом раньше"
+// The period before in three sentences. One that goes on is compared with the same elapsed part of the one before.
+
+/** "чем вчера", after "на 40 мин больше". */
+private fun then(span: Span, current: Boolean): String = when (span) {
+    Span.Day -> if (current) t("app.stats.then.yesterday") else t("app.stats.then.day")
+    Span.Week -> if (current) t("app.stats.then.this.week", "column" to COLUMN_SIGN) else t("app.stats.then.week", "column" to COLUMN_SIGN)
+    Span.Month -> if (current) t("app.stats.then.this.month") else t("app.stats.then.month")
+    Span.Year -> if (current) t("app.stats.then.this.year") else t("app.stats.then.year")
+    Span.All -> ""
+}
+
+/** "столько же, сколько вчера" */
+private fun same(span: Span, current: Boolean): String = when (span) {
+    Span.Day -> if (current) t("app.stats.same.yesterday") else t("app.stats.same.day")
+    Span.Week -> if (current) t("app.stats.same.this.week", "column" to COLUMN_SIGN) else t("app.stats.same.week", "column" to COLUMN_SIGN)
+    Span.Month -> if (current) t("app.stats.same.this.month") else t("app.stats.same.month")
+    Span.Year -> if (current) t("app.stats.same.this.year") else t("app.stats.same.year")
+    Span.All -> ""
+}
+
+/** "вчера чтения не было": then there are no columns to explain either. */
+private fun none(span: Span, current: Boolean): String = when (span) {
+    Span.Day -> if (current) t("app.stats.none.yesterday") else t("app.stats.none.day")
+    Span.Week -> if (current) t("app.stats.none.this.week") else t("app.stats.none.week")
+    Span.Month -> if (current) t("app.stats.none.this.month") else t("app.stats.none.month")
+    Span.Year -> if (current) t("app.stats.none.this.year") else t("app.stats.none.year")
     Span.All -> ""
 }
 
@@ -146,55 +172,54 @@ private fun compared(
     span: Span, current: Boolean, amount: Double, previous: Double, earlier: Boolean, least: Double, say: (Double) -> String,
 ): String? {
     if (span == Span.All || !earlier && previous <= 0) return null
-    val name = before(span, current)
-    // Then there are no columns to explain either.
-    if (previous < least) return if (amount < least) null else "${name.replace("$COLUMN_SIGN$NBSP", "")} чтения не было"
+    if (previous < least) return if (amount < least) null else none(span, current)
     val difference = amount - previous
     return when {
-        abs(difference) < least -> "столько же, сколько $name"
+        abs(difference) < least -> same(span, current)
         // The day is not over: "less than yesterday" at breakfast would be a reproach.
-        span == Span.Day && current && difference < 0 -> "до вчерашнего ещё *${say(-difference)}*"
-        difference > 0 -> "на *${say(difference)}* больше, чем $name"
-        else -> "на *${say(-difference)}* меньше, чем $name"
+        span == Span.Day && current && difference < 0 -> t("app.stats.until.yesterday", "amount" to say(-difference))
+        difference > 0 -> t("app.stats.more", "amount" to say(difference), "then" to then(span, current))
+        else -> t("app.stats.less", "amount" to say(-difference), "then" to then(span, current))
     }
 }
 
 /** Names of the devices of a report by id: phones and tablets cannot be told apart. */
 fun deviceNames(devices: List<Pair<String, Boolean>>): Map<String, String> {
     val names = LinkedHashMap<String, String>()
-    val others = devices.filter { (id, own) -> if (own) names[id] = "Это устройство"; !own }
+    val others = devices.filter { (id, own) -> if (own) names[id] = t("app.stats.device.own"); !own }
         .map { it.first }.sorted()
+    // By the words themselves: whatever a language calls alike gets numbers.
     for ((kind, ids) in others.groupBy(::deviceKind)) {
-        ids.forEachIndexed { index, id -> names[id] = if (ids.size == 1) kind else "$kind$NBSP${index + 1}" }
+        ids.forEachIndexed { index, id -> names[id] = if (ids.size == 1) kind else t("app.stats.device.numbered", "name" to kind, "n" to index + 1) }
     }
     return names
 }
 
 private fun deviceKind(id: String): String = when {
-    id.startsWith("desktop") -> "Компьютер"
-    id.startsWith("android") -> "Другой Android"
-    else -> "Другое устройство"
+    id.startsWith("desktop") -> t("app.stats.device.computer")
+    id.startsWith("android") -> t("app.stats.device.android")
+    else -> t("app.stats.device.other")
 }
 
 /** "21–22 ч": one hour of the day, or a longer stretch when `length` says so. */
-fun hourRange(hour: Int, length: Int = 1): String = "$hour–${(hour + length - 1) % 24 + 1}${NBSP}ч"
+fun hourRange(hour: Int, length: Int = 1): String = t("ui.hours.range", "from" to hour, "to" to (hour + length - 1) % 24 + 1)
 
 /** The heading of the block with the goal; one day is not a row yet. */
 fun streakTitle(current: Int, readToday: Boolean): String = when {
-    current > 1 -> "${days(current)} подряд"
-    current == 0 -> "Серия дней"
-    readToday -> "Серия началась сегодня"
-    else -> "Серия: ${days(1)}"
+    current > 1 -> many("app.stats.row.days", current)
+    current == 0 -> t("app.stats.row.none")
+    readToday -> t("app.stats.row.today")
+    else -> t("app.stats.row.yesterday")
 }
 
 /** The row of days in words, for the block with the goal. */
 fun streakText(current: Int, best: Int, readToday: Boolean): String = when {
-    current == 0 && best == 0 -> "Она начнётся с первой минуты чтения"
-    current == 0 -> "Начнётся заново с${NBSP}первой минуты чтения, рекорд$NBSP${days(best)}"
-    current >= best && best > 1 -> "Это ваш рекорд"
-    best > current -> "Рекорд$NBSP${days(best)}"
-    readToday -> "Почитайте завтра, и серия вырастет"
-    else -> "Почитайте сегодня, и серия вырастет"
+    current == 0 && best == 0 -> t("app.stats.row.none.how")
+    current == 0 -> t("app.stats.row.again", "days" to days(best))
+    current >= best && best > 1 -> t("app.stats.row.best")
+    best > current -> t("app.stats.row.record", "days" to days(best))
+    readToday -> t("app.stats.row.tomorrow")
+    else -> t("app.stats.row.go.on")
 }
 
 private val SMALL_WORD = Regex("""(?<![\p{L}\d])(\p{L}{1,2}) """)
@@ -232,30 +257,41 @@ fun bookName(title: String, series: String, number: String): BookName {
 }
 
 /** "«Долгая серия», книга 4", or nothing for a book on its own and for one whose title says it already. */
-fun BookName.place(): String =
-    if (series.isEmpty() || title.startsWith(series, ignoreCase = true)) "" else "«$series»" + if (number.isEmpty()) "" else ", книга$NBSP$number"
+fun BookName.place(): String = when {
+    series.isEmpty() || title.startsWith(series, ignoreCase = true) -> ""
+    number.isEmpty() -> t("app.stats.book.series", "series" to series)
+    else -> t("app.stats.book.place", "series" to series, "n" to number)
+}
 
 // ---- Sentences with numbers in them -----------------------------------------
 // The numbers stand between asterisks: the page sets them in stronger letters.
 
+private val COLUMN = Regex("$COLUMN_SIGN[ $NBSP]?")
+
 /** What a screen reader says, and what the tests compare. */
-fun unmarked(text: String): String = text.replace("*", "").replace("$COLUMN_SIGN$NBSP", "")
+fun unmarked(text: String): String = text.replace("*", "").replace(COLUMN, "")
+
+/** Two remarks after each other, "Читали каждый день. Больше всего по субботам": the last one has no full stop. */
+internal fun List<String>.sentences(): String = reduceOrNull { all, next -> t("app.stats.sentences", "first" to all, "second" to next) }.orEmpty()
+
+/** Parts of a list with commas between them. */
+internal fun List<String>.listed(): String = reduceOrNull { all, next -> t("ui.list", "a" to all, "b" to next) }.orEmpty()
 
 /** "*53 566* слов, *224* в минуту"; without a speed only the words. */
 fun wordsText(words: Long, speed: Int): String =
-    strong(words, "слово", "слова", "слов") + if (speed > 0) ", *$speed* в${NBSP}минуту" else ""
+    if (speed > 0) many("app.stats.words.read.speed", words, "speed" to speed) else many("app.stats.words.read", words)
 
 /** "1 ч 11 мин · 15 820 слов". */
 fun amounts(seconds: Double, words: Long): String = "${duration(seconds)}$DOT${words(words)}"
 
 /** What was read before days were counted: it belongs to the total, but to no month. */
 fun undatedText(byWords: Boolean, seconds: Double, words: Long, since: String): String =
-    if (byWords) "До${NBSP}$since вы${NBSP}прочли ещё *${words(words)}*, по${NBSP}месяцам они не${NBSP}разложены."
-    else "До${NBSP}$since вы${NBSP}читали ещё *${duration(seconds)}*, по${NBSP}месяцам это время не${NBSP}разложено."
+    if (byWords) t("app.stats.undated.words", "date" to since, "words" to words(words))
+    else t("app.stats.undated.time", "date" to since, "time" to duration(seconds))
 
 /** The same the other way round, when the words stand in large figures above. */
 fun timeText(seconds: Double, speed: Int): String =
-    "*${duration(seconds)}*" + if (speed > 0) ", *$speed* ${plural(speed.toLong(), "слово", "слова", "слов")} в${NBSP}минуту" else ""
+    if (speed > 0) many("app.stats.time.speed", speed, "time" to duration(seconds)) else "*${duration(seconds)}*"
 
 /** What the large figures leave out: the words while they show time, the time while they show words. */
 fun otherText(byWords: Boolean, seconds: Double, words: Long, speed: Int): String =
@@ -263,14 +299,14 @@ fun otherText(byWords: Boolean, seconds: Double, words: Long, speed: Int): Strin
 
 /** "Читали *16* дней из *23*, в такие дни по *52 мин*". */
 fun activeText(active: Int, days: Int, seconds: Double): String {
-    if (active <= 0) return ""
-    val each = if (active > 1) ", в${NBSP}такие дни по${NBSP}*${duration(seconds / active)}*" else ""
-    if (active >= days) return if (days == 1) "" else "Читали каждый день, по${NBSP}*${duration(seconds / active)}*"
-    return "Читали$NBSP*$active*$NBSP${plural(active.toLong(), "день", "дня", "дней")} из$NBSP*$days*$each"
+    if (active <= 0 || days == 1) return ""
+    val each = duration(seconds / active)
+    return when {
+        active >= days -> t("app.stats.active.every", "time" to each)
+        active == 1 -> t("app.stats.active.one", "all" to days)
+        else -> many("app.stats.active", active, "all" to days, "time" to each)
+    }
 }
-
-private fun strong(count: Long, one: String, few: String, many: String): String =
-    "*${grouped(count)}*$NBSP${plural(count, one, few, many)}"
 
 /** Words on a page of a printed book. */
 private const val PAGE_WORDS = 250.0
@@ -290,17 +326,16 @@ fun paperMillimetres(words: Long): Double = words / PAGE_WORDS * PAGE_MILLIMETRE
 fun paperHeight(words: Long): String {
     val millimetres = paperMillimetres(words)
     return when {
-        millimetres < 9.5 -> "${millimetres.roundToLong().coerceAtLeast(1)}${NBSP}мм"
-        millimetres < 995 -> "${(millimetres / 10).roundToLong()}${NBSP}см"
-        else -> "${short((millimetres / 100).roundToLong() / 10.0)}${NBSP}м"
+        millimetres < 9.5 -> t("app.stats.paper.mm", "n" to millimetres.roundToLong().coerceAtLeast(1))
+        millimetres < 995 -> t("app.stats.paper.cm", "n" to (millimetres / 10).roundToLong())
+        else -> t("app.stats.paper.m", "n" to decimal(millimetres / 1000))
     }
 }
 
 /** "Это около *8 900* страниц, стопка бумаги в *45 см*"; null for the first pages. */
 fun paperText(words: Long): String? {
     val pages = pagesOf(words)
-    if (pages < 20) return null
-    return "Это около ${strong(pages, "страницы", "страниц", "страниц")}, стопка бумаги в$NBSP*${paperHeight(words)}*"
+    return if (pages < 20) null else many("app.stats.paper", pages, "height" to paperHeight(words))
 }
 
 /**
@@ -311,18 +346,14 @@ fun habitText(hours: List<Double>): String? {
     val (from, length) = peakHours(hours) ?: return null
     val end = (from + length - 1) % 24 + 1
     val part = when ((from + length / 2) % 24) {
-        in 5..10 -> "по утрам"
-        in 11..16 -> "днём"
-        in 17..22 -> "по вечерам"
-        else -> "ночью"
+        in 5..10 -> 0
+        in 11..16 -> 1
+        in 17..22 -> 2
+        else -> 3
     }
     val share = (0 until length).sumOf { hours[(from + it) % 24] } / hours.sum()
-    return "Чаще всего $part, с${NBSP}*$from* до$NBSP*$end*, это *${percent(share)}* чтения"
+    return t("app.stats.habit", "part" to pick("app.stats.habit.parts", part), "from" to from, "to" to end, "share" to percent(share))
 }
-
-private val WEEKDAYS_OFTEN = listOf(
-    "по понедельникам", "по вторникам", "по средам", "по четвергам", "по пятницам", "по субботам", "по воскресеньям"
-)
 
 /** "Больше всего по субботам", when one day of the week really stands out; `week` as in the report, 7 x 24. */
 fun favouriteDay(week: List<Double>): String? {
@@ -330,30 +361,22 @@ fun favouriteDay(week: List<Double>): String? {
     val days = week.chunked(24) { it.sum() }
     val best = days.indices.maxBy { days[it] }
     val others = (days.sum() - days[best]) / 6
-    return if (others > 0 && days[best] > others * 1.3) "Больше всего ${WEEKDAYS_OFTEN[best]}" else null
+    return if (others > 0 && days[best] > others * 1.3) t("app.stats.habit.day", "days" to pick("app.stats.habit.weekdays", best)) else null
 }
 
 /** One place after the comma and only when needed: "1,5". */
-internal fun short(number: Double): String =
-    if (number == Math.rint(number)) grouped(number.toLong())
-    else String.format(Locale.forLanguageTag("ru"), "%.1f", number)
-
-private val WEEKDAYS_ON = listOf(
-    "в${NBSP}понедельник", "во${NBSP}вторник", "в${NBSP}среду", "в${NBSP}четверг", "в${NBSP}пятницу", "в${NBSP}субботу", "в${NBSP}воскресенье"
-)
+internal fun short(number: Double): String = decimal(number)
 
 /** "в понедельник", "во вторник". */
-fun onWeekday(day: Int): String = WEEKDAYS_ON[weekday(day)]
+fun onWeekday(day: Int): String = pick("app.stats.on.weekday", weekday(day))
 
 /** A day inside a sentence: "сегодня", in a week "в понедельник", in a month "20 декабря". */
 fun dayWhen(day: Int, today: Int, span: Span): String = when {
-    day == today -> "сегодня"
+    day == today -> t("ui.today")
     span == Span.Week -> onWeekday(day)
     else -> dayMonth(day, today)
 }
 
 /** "Начато *9* книг, дочитано *3*". */
-fun shelfText(begun: Int, finished: Int): String {
-    val verb = if (plural(begun.toLong(), "one", "", "").isEmpty()) "Начато" else "Начата"
-    return "$verb ${strong(begun.toLong(), "книга", "книги", "книг")}, " + if (finished > 0) "дочитано$NBSP*$finished*" else "до конца пока ни одной"
-}
+fun shelfText(begun: Int, finished: Int): String =
+    if (finished > 0) many("app.stats.shelf", begun, "finished" to finished) else many("app.stats.shelf.none", begun)

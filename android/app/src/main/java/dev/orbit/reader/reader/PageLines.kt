@@ -32,7 +32,7 @@ import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.answering
 import dev.orbit.reader.look.contrast
 import dev.orbit.reader.look.sayLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 
 // The lines above and below the page that is read: where one is, how late it is, how much is left. They are always there, so they are quiet:
@@ -52,29 +52,30 @@ private fun footLetters(): TextStyle = sayLetters(12.5f, FontWeight.Medium)
 
 /** "1 ч 51 мин", "7 мин", and "меньше минуты" at the end of a chapter. */
 internal fun leftOf(minutes: Int): String = when {
-    minutes <= 0 -> "меньше минуты"
-    minutes >= 60 -> "${minutes / 60}${NBSP}ч" + if (minutes % 60 == 0) "" else "$NBSP${minutes % 60}${NBSP}мин"
-    else -> "$minutes${NBSP}мин"
+    minutes <= 0 -> t("ui.less.than.minute")
+    minutes < 60 -> t("ui.m", "m" to minutes)
+    minutes % 60 == 0 -> t("ui.h", "h" to minutes / 60)
+    else -> t("ui.hm", "h" to minutes / 60, "m" to minutes % 60)
 }
 
 /** What is told about the chapter, from the longest way to say it to the shortest. Numbers stand between asterisks. */
 internal fun chapterTold(left: Int?, page: Int?, pages: Int): List<String> {
     val where = page?.let { "*$it*/$pages" }
-    val time = left?.let { "*${leftOf(it)}*" }
+    val time = left?.let(::leftOf)
     return listOf(
-        listOfNotNull(time?.let { "$it до${NBSP}конца главы" }, where).joinToString(", "),
-        listOfNotNull(time?.let { "глава $it" }, where).joinToString(", "),
-        listOfNotNull(time, where).joinToString(", "),
-        where ?: time.orEmpty(),
+        listed(time?.let { t("app.reader.foot.chapter", "time" to it) }, where),
+        listed(time?.let { t("app.reader.foot.chapter.short", "time" to it) }, where),
+        listed(time?.let { "*$it*" }, where),
+        where ?: time?.let { "*$it*" }.orEmpty(),
     )
 }
 
 internal fun bookTold(left: Int?, page: Int? = null, pages: Int = 0): List<String> {
     val where = page?.let { "*$it*/$pages" }
-    val time = left?.let { "*${leftOf(it)}*" }
+    val time = left?.let(::leftOf)
     return listOf(
-        listOfNotNull(time?.let { "$it до${NBSP}конца книги" }, where).joinToString(", "),
-        listOfNotNull(time?.let { "книга $it" }, where).joinToString(", "),
+        listed(time?.let { t("app.reader.foot.book", "time" to it) }, where),
+        listed(time?.let { t("app.reader.foot.book.short", "time" to it) }, where),
         where.orEmpty(),
     )
 }

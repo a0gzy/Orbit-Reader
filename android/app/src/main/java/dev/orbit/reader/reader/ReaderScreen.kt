@@ -81,6 +81,7 @@ import dev.orbit.reader.data.TapAction
 import dev.orbit.reader.data.ThemeMode
 import dev.orbit.reader.data.ToolButton
 import dev.orbit.reader.data.TurnStyle
+import dev.orbit.reader.data.named
 import dev.orbit.reader.look.Above
 import dev.orbit.reader.look.Drawer
 import dev.orbit.reader.look.LampButton
@@ -93,6 +94,7 @@ import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.settings.NamesDialog
 import dev.orbit.reader.settings.OptionsTab
 import dev.orbit.reader.settings.ReaderOptionsTabs
@@ -293,7 +295,7 @@ private fun OpenBook(
             open = now
         }
     }
-    // As in Moon+: every page is saved on the device at once; Dropbox gets the
+    // As in Moon+: every page is saved on the device at once; the clouds get the
     // position when the app leaves the screen (home, screen off) and is asked
     // for news when it comes back.
     var resumes by remember { mutableIntStateOf(0) }
@@ -318,7 +320,7 @@ private fun OpenBook(
             snapshotFlow { cloud.syncing }.first { !it }
         } != null
         asking = false
-        controller.asks(false, here = !away && !counting, answered = over && !cloud.failed)
+        controller.asks(false, here = !away && !counting, answered = over && cloud.heard)
     }
     // Time under the menu, a drawer, a picture or the statistics is no reading: the clock stands until the page is free again. The words of the
     // page are not lost, the time before counts for them.
@@ -727,11 +729,11 @@ private fun OpenBook(
                     Modifier.align(Alignment.Center).padding(24.dp).widthIn(max = 460.dp).floating(RoundedCornerShape(24.dp)).padding(horizontal = 28.dp, vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Words("Книга не открылась", titleLetters(24f)) { title }
+                    Words(t("app.reader.failed"), titleLetters(24f)) { title }
                     Spacer(Modifier.height(8.dp))
                     Words(failure, sayLetters(15f)) { quiet }
                     Spacer(Modifier.height(22.dp))
-                    LampButton("К библиотеке", high = 48.dp, large = false, action = leave)
+                    LampButton(t("app.reader.failed.leave.button"), high = 48.dp, large = false, action = leave)
                 }
             }
         } else {
@@ -862,7 +864,7 @@ private fun OpenBook(
                         as android.content.ClipboardManager
                     clip.setPrimaryClip(android.content.ClipData.newPlainText("Orbit", words))
                     // Newer systems say it themselves.
-                    if (android.os.Build.VERSION.SDK_INT < 33) say("Скопировано")
+                    if (android.os.Build.VERSION.SDK_INT < 33) say(t("app.reader.selection.copied"))
                 },
                 find = once {
                     controller.search(words)
@@ -905,8 +907,8 @@ private fun OpenBook(
         val foot = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp + cutout.calculateBottomPadding(), start = 12.dp, end = 12.dp)
         Passing(back.takeIf { !menu && strip.bare }, foot) { left ->
             BackPill(
-                chapters?.let { wayBackWords(it.share(it.place(left.chapter, left.offset)), controller.fraction()) } ?: "Вернуться",
-                if (left.chosen) null else "Место с другого устройства",
+                chapters?.let { wayBackWords(it.share(it.place(left.chapter, left.offset)), controller.fraction()) } ?: t("app.reader.back.button"),
+                if (left.chosen) null else t("app.reader.back.other.device"),
                 go = { controller.goBack() }, forget = { controller.forgetBack() },
             )
         }
@@ -1029,7 +1031,7 @@ private fun OpenBook(
                         val others = ToolButton.entries.filter { it !in shown }
                         // With all of them in the bar there is nothing more but their order.
                         if (others.isEmpty()) editingButtons = true
-                        else asked = Asked(at, others.map { lineOf(it, false) } + Line("Настроить кнопки", Signs.PEN, apart = true) { editingButtons = true })
+                        else asked = Asked(at, others.map { lineOf(it, false) } + Line(t("app.reader.menu.buttons.arrange"), Signs.PEN, apart = true) { editingButtons = true })
                     },
                     leap = leap,
                     goBack = { controller.goBack() },
@@ -1050,8 +1052,8 @@ private fun OpenBook(
                     close = leave, contents = { press(ToolButton.Chapters) },
                     exchange = {
                         when {
-                            !cloud.signedIn -> say("Место сохранено на этом устройстве")
-                            cloud.refused -> say("Dropbox просит войти заново: откройте настройки")
+                            !cloud.signedIn -> say(t("app.reader.kept.here.message"))
+                            cloud.refused -> say(t("app.reader.kept.sign.in.message", *named(cloud.connected.first().kind)))
                             else -> {
                                 // On a phone the sign stands alone: only this tells what it means.
                                 if (!roomy) say(kept(cloud).words)
@@ -1064,13 +1066,13 @@ private fun OpenBook(
                     more = { at ->
                         val others = ToolButton.entries.filter { it !in shown && it != ToolButton.Look && it != ToolButton.Themes && it != ToolButton.Control }
                         asked = Asked(at, listOf(
-                            Line("Статистика книги", Signs.STATS) { count() },
-                            Line("Оформление текста", ReaderSigns.LETTERS) { press(ToolButton.Look) },
-                            Line("Темы и яркость", Signs.COLOURS) { press(ToolButton.Themes) },
-                            Line("Управление", Signs.TOUCH) { press(ToolButton.Control) },
-                            Line("Прочие настройки", Signs.TUNE) { sheet = OptionsTab.Other; menu = false },
-                            Line("Кнопки меню", ReaderSigns.BAR) { editingButtons = true },
-                            Line("Замена имён", Signs.SWAP) { editingNames = true },
+                            Line(t("app.reader.statistics"), Signs.STATS) { count() },
+                            Line(t("app.reader.menu.text"), ReaderSigns.LETTERS) { press(ToolButton.Look) },
+                            Line(t("app.reader.menu.themes"), Signs.COLOURS) { press(ToolButton.Themes) },
+                            Line(ToolButton.Control.label, Signs.TOUCH) { press(ToolButton.Control) },
+                            Line(t("app.reader.menu.options"), Signs.TUNE) { sheet = OptionsTab.Other; menu = false },
+                            Line(t("app.reader.menu.buttons"), ReaderSigns.BAR) { editingButtons = true },
+                            Line(t("app.reader.menu.names"), Signs.SWAP) { editingNames = true },
                         ) + others.mapIndexed { at, button -> lineOf(button, at == 0) })
                     },
                 ),
@@ -1094,12 +1096,12 @@ private fun OpenBook(
         // A newer position from another device: go there or stay, as in Moon+.
         controller.offered?.let { saved ->
             val (chapter, offset) = controller.offeredHere
-            Question("Новое место в книге", "Перейти", act = { controller.acceptOffered() }, close = { controller.declineOffered() }, no = "Остаться") {
+            Question(t("app.reader.there.ask"), t("app.reader.there.go.button"), act = { controller.acceptOffered() }, close = { controller.declineOffered() }, no = t("app.reader.there.stay.button")) {
                 if (chapters != null) TwoPlaces(chapters, chapters.place(chapter, offset), chapters.place(saved.chapter.toInt(), saved.offset.toInt()), Modifier.fillMaxWidth())
                 // A position taken from Moon+ is recorded as this device's own.
-                PlaceLine(if (saved.own) "В Moon+ Reader" else deviceName(saved.device), saved.percent, controller.sectionAt(saved.chapter.toInt(), saved.offset.toInt()), far = true)
+                PlaceLine(if (saved.own) t("app.reader.there.moon") else deviceName(saved.device), saved.percent, controller.sectionAt(saved.chapter.toInt(), saved.offset.toInt()), far = true)
                 Spacer(Modifier.height(12.dp))
-                PlaceLine("На этом устройстве", controller.offeredFrom ?: controller.fraction(), controller.sectionAt(chapter, offset), far = false)
+                PlaceLine(t("app.reader.there.this"), controller.offeredFrom ?: controller.fraction(), controller.sectionAt(chapter, offset), far = false)
             }
         }
 
@@ -1108,7 +1110,7 @@ private fun OpenBook(
             val aside = maxWidth >= 700.dp
             val half = maxHeight * 0.5f
             CompositionLocalProvider(program) {
-                Drawer(if (aside) "Настройки чтения" else null, { sheet = null }, veil = false) {
+                Drawer(if (aside) t("app.reader.options") else null, { sheet = null }, veil = false) {
                     Box(if (aside) Modifier else Modifier.heightIn(max = half)) { ReaderOptionsTabs(settings, tab, cloud, library) }
                 }
             }
@@ -1178,8 +1180,8 @@ private fun OpenBook(
 
 /** Who read to a position, in words. */
 private fun deviceName(device: String): String = when {
-    device.startsWith("desktop") -> "На компьютере"
-    device.startsWith("android") -> "На другом Android-устройстве"
-    device.all { it.isDigit() } || device.isBlank() -> "В Moon+ Reader"
-    else -> "На устройстве $device"
+    device.startsWith("desktop") -> t("app.reader.there.computer")
+    device.startsWith("android") -> t("app.reader.there.android")
+    device.all { it.isDigit() } || device.isBlank() -> t("app.reader.there.moon")
+    else -> t("app.reader.there.device", "device" to device)
 }

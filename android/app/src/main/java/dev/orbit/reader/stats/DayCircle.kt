@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.min
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBook
 import dev.orbit.reader.look.mix
+import dev.orbit.reader.say.t
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -317,7 +318,7 @@ private fun Face(
             if (still) pieces(report, byWords, dial, density).groupBy { it.hour }.mapValues { (_, all) -> all.maxOf { it.outer } } else emptyMap()
         }
         Hand(dial, paint, now, hour, hint && hour == null, clear, { grip.value }) { place }
-        if (unknown) Text("Не считалось", style = headingStyle())
+        if (unknown) Text(t("app.charts.day.uncounted"), style = headingStyle())
         else Heart(report, goal, lit, byWords, now, hour, paint, with(density) { (dial.heart * 2).toDp() })
     }
 }
@@ -336,25 +337,25 @@ private val HOUR_IN_MIDDLE = 14.dp
 private fun Modifier.dialSemantics(report: ReadingReport, goal: Int, now: Float?, hour: Int?, onHour: (Int?) -> Unit): Modifier =
     clearAndSetSemantics {
         val best = report.bars.withIndex().maxByOrNull { it.value.seconds }
-        contentDescription = buildString {
-            append("Круг дня: ").append(if (report.seconds < 1) "чтения нет" else duration(report.seconds))
-            if (goal > 0) append(", ").append(goalText(report.seconds, goal))
-            if (best != null && best.value.seconds >= 60) append(". Больше всего ${hourRange(best.index)}, ${duration(best.value.seconds)}")
-        }
-        stateDescription = if (hour == null) "весь день" else {
+        val day = if (report.seconds < 1) t("app.charts.day.spoken.none") else t("app.charts.day.spoken", "time" to duration(report.seconds))
+        contentDescription = listOfNotNull(
+            if (goal > 0) saidTogether(listOf(day, goalText(report.seconds, goal))) else day,
+            best?.takeIf { it.value.seconds >= 60 }?.let { t("app.charts.day.spoken.best", "hours" to hourRange(it.index), "time" to duration(it.value.seconds)) },
+        ).joinToString(". ")
+        stateDescription = if (hour == null) t("app.charts.day.whole.spoken.in") else {
             val bar = report.bars.getOrNull(hour) ?: return@clearAndSetSemantics
-            val read = bar.books.withIndex().filter { it.value > 0 }.joinToString { report.books[it.index].title }
-            if (bar.seconds <= 0) "${hourRange(hour)}, ${emptyHour(hour, now)}"
-            else "${hourRange(hour)}, ${duration(bar.seconds)}, ${words(bar.words.toLong())}, $read"
+            val read = bar.books.withIndex().filter { it.value > 0 }.map { report.books[it.index].title }
+            if (bar.seconds <= 0) saidTogether(listOf(hourRange(hour), emptyHour(hour, now)))
+            else saidTogether(listOf(hourRange(hour), duration(bar.seconds), words(bar.words.toLong())) + read)
         }
         pieces(HOURS, hour ?: now?.toInt() ?: 23) { onHour(it) }
-        if (hour != null) customActions = listOf(CustomAccessibilityAction("Весь день") { onHour(null); true })
+        if (hour != null) customActions = listOf(CustomAccessibilityAction(t("app.charts.day.whole.spoken")) { onHour(null); true })
     }
 
 internal fun goalText(seconds: Double, goal: Int): String =
-    if (seconds >= goal * 60) "цель выполнена" else "цель ${duration(goal * 60.0)}"
+    if (seconds >= goal * 60) t("app.charts.day.goal.done") else t("app.charts.day.goal", "time" to duration(goal * 60.0))
 
-private fun emptyHour(hour: Int, now: Float?): String = if (now != null && hour > now) "ещё впереди" else "не читали"
+private fun emptyHour(hour: Int, now: Float?): String = if (now != null && hour > now) t("app.charts.day.hour.ahead") else t("ui.not.read")
 
 /** Wells of all 24 hours, the night darker than the day, and in them what was read. */
 @Composable
@@ -611,7 +612,7 @@ private fun Heart(
             return@Column
         }
         if (hour == null) {
-            if (report.seconds < 1) Text(if (now == null) "Не читали" else "Ещё не читали", style = headingStyle())
+            if (report.seconds < 1) Text(if (now == null) t("app.charts.day.none") else t("app.charts.day.none.yet"), style = headingStyle())
             else Number(report.seconds, report.words.toLong(), byWords, quiet, width)
             if (goal > 0) Text(goalText(report.seconds, goal), style = small, color = quiet)
             return@Column

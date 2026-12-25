@@ -22,7 +22,7 @@ import dev.orbit.reader.look.PlainButton
 import dev.orbit.reader.look.Question
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 
 /** A new version from the word that there is one to the installer of the system: everything happens in this one dialog. */
 @Composable
@@ -34,31 +34,36 @@ fun UpdateDialog(updates: Updates) {
     // One dialog that changes, not one after the other.
     Question(
         when (file) {
-            null -> "Доступна версия ${found.version}"
-            is Fetched.Coming -> "Версия ${found.version} скачивается"
-            is Fetched.Ready -> "Версия ${found.version} скачана"
-            is Fetched.Failed -> "Обновление не${NBSP}скачалось"
+            null -> t("app.charts.update.found", "version" to found.version)
+            is Fetched.Coming -> t("app.charts.update.coming", "version" to found.version)
+            is Fetched.Ready -> t("app.charts.update.ready", "version" to found.version)
+            is Fetched.Failed -> t("app.charts.update.failed")
         },
-        when (file) { null -> "Обновить"; is Fetched.Coming -> "Скрыть"; is Fetched.Ready -> "Установить"; is Fetched.Failed -> "Ещё раз" },
-        if (coming) updates::later else updates::update, updates::later, no = if (coming) null else "Позже",
-        more = if (coming) ({ PlainButton("Остановить", colour = { quiet }) { updates.stop() } }) else null
+        when (file) {
+            null -> t("app.charts.update.get.button")
+            is Fetched.Coming -> t("app.charts.update.hide.button")
+            is Fetched.Ready -> t("app.charts.update.install.button")
+            is Fetched.Failed -> t("app.charts.update.again.button")
+        },
+        if (coming) updates::later else updates::update, updates::later, no = if (coming) null else t("app.charts.update.later.button"),
+        more = if (coming) ({ PlainButton(t("app.charts.update.stop.button"), colour = { quiet }) { updates.stop() } }) else null
     ) {
         when (file) {
             null -> {
-                Words("Сейчас стоит ${updates.version}. Новая скачается с${NBSP}GitHub и${NBSP}встанет поверх, книги, места и${NBSP}настройки останутся.", words)
+                Words(t("app.charts.update.now", "version" to updates.version), words)
                 News(found)
                 // Not beside the two answers: on a small phone three of them have no room in one line.
-                PlainButton("Пропустить эту версию", Modifier.padding(top = 8.dp).offset(x = (-14).dp), colour = { if (eink) text else soft }) { updates.skip() }
+                PlainButton(t("app.charts.update.skip.button"), Modifier.padding(top = 8.dp).offset(x = (-14).dp), colour = { if (eink) text else soft }) { updates.skip() }
             }
             is Fetched.Coming -> {
-                Words(if (file.got == 0L) "Связываемся с${NBSP}GitHub…" else fetchedTold(file.got, file.whole), words)
+                Words(if (file.got == 0L) t("app.charts.update.asking") else fetchedTold(file.got, file.whole), words)
                 Way(if (file.whole > 0) file.got.toFloat() / file.whole else 0f)
-                Words("Потом Android спросит, обновить${NBSP}ли приложение. В${NBSP}первый раз он попросит разрешить установку из${NBSP}этого источника.", words) { quiet }
+                Words(t("app.charts.update.coming.about"), words) { quiet }
             }
-            is Fetched.Ready -> Words("Android откроет своё окно и${NBSP}спросит, обновить${NBSP}ли приложение. В${NBSP}первый раз он попросит разрешить установку из${NBSP}этого источника.", words)
+            is Fetched.Ready -> Words(t("app.charts.update.ready.about"), words)
             is Fetched.Failed -> {
                 Words(file.why, words)
-                PlainButton("Открыть страницу на${NBSP}GitHub", Modifier.padding(top = 8.dp).offset(x = (-14).dp), colour = { if (eink) text else soft }) {
+                PlainButton(t("app.charts.update.page.button"), Modifier.padding(top = 8.dp).offset(x = (-14).dp), colour = { if (eink) text else soft }) {
                     updates.later()
                     updates.open(found)
                 }

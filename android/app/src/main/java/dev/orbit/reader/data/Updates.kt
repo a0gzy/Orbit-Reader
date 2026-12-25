@@ -15,8 +15,6 @@ import dev.orbit.reader.BuildConfig
 import dev.orbit.reader.core.UpdateInfo
 import dev.orbit.reader.core.releasesPage
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,9 +49,14 @@ class Updates(context: Context, private val settings: Settings) {
     /** How far the file of [latest] is; null as long as nobody has asked for it. */
     var fetched by mutableStateOf<Fetched?>(null)
         private set
-    /** "Установлена последняя версия (12:40)" or the problem of the last check. */
-    var status by mutableStateOf(prefs.getString(STATUS, null))
+    /** What the last check has found, and when; null as long as there was none since this version runs. */
+    var checked by mutableStateOf(Checked.read(prefs.getString(CHECKED, null)))
         private set
+
+    init {
+        // Up to 0.7.0 a finished sentence was kept in its place. Nobody has to read that: it is checked anew anyway.
+        if (prefs.contains(STATUS)) prefs.edit().remove(STATUS).apply()
+    }
 
     val version: String get() = BuildConfig.VERSION_NAME
 
@@ -74,20 +77,20 @@ class Updates(context: Context, private val settings: Settings) {
         if (checking) return
         checking = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { testServer?.let { UpdateInfo(it.second, it.first, "Проверочная версия") } ?: dev.orbit.reader.core.checkUpdate(version) } }
+            val result = withContext(Dispatchers.IO) { runCatching { testServer?.let { UpdateInfo(it.second, it.first, "Test version") } ?: dev.orbit.reader.core.checkUpdate(version) } }
             checking = false
-            val time = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date())
+            val now = System.currentTimeMillis()
             result.onSuccess { found ->
-                prefs.edit().putLong(LAST, System.currentTimeMillis()).apply()
+                prefs.edit().putLong(LAST, now).apply()
                 if (found?.version != latest?.version) stop()
                 latest = found
-                status = if (found == null) "Установлена последняя версия ($time)" else "Доступна версия ${found.version} ($time)"
+                checked = if (found == null) Checked.Latest(now) else Checked.Newer(found.version, now)
                 val skipped = prefs.getString(SKIPPED, null)
                 if (found != null && (manual || found.version != skipped)) offered = found
             }.onFailure { error ->
-                status = "Не удалось проверить: ${error.message ?: error} ($time)"
+                checked = Checked.Failed(told(error), now)
             }
-            prefs.edit().putString(STATUS, status).apply()
+            prefs.edit().putString(CHECKED, checked?.kept()).apply()
         }
     }
 
@@ -126,7 +129,7 @@ class Updates(context: Context, private val settings: Settings) {
             } catch (failure: Exception) {
                 // Stopped by hand: then nobody wants to hear about it.
                 ensureActive()
-                Fetched.Failed(troubleTold(failure))
+                failed(failure)
             }
             // Who has put the dialog away reads meanwhile: then it waits, and so it does while the app is in the background.
             if (inFront && offered != null) (fetched as? Fetched.Ready)?.let { install(it.file) }
@@ -167,21 +170,21 @@ class Updates(context: Context, private val settings: Settings) {
             } catch (_: ActivityNotFoundException) {
                 app.startActivity(window(Intent.ACTION_VIEW))
             }
-        }.onFailure { fetched = Fetched.Failed("Установщик не открылся: ${it.message ?: it}") }
+        }.onFailure { fetched = Fetched.Failed(Fault.NotOpened, it.message ?: it.toString()) }
     }
 
     /** Why this file must not be installed; null when it is a newer version of this app, signed with the same key. Android would refuse others as well. */
     @Suppress("DEPRECATION")
-    private fun faultOf(file: File): String? {
+    private fun faultOf(file: File): Fault? {
         val packages = app.packageManager
         // The newer way to ask for the signature gives nothing for files on some versions of Android.
-        val new = packages.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES) ?: return "Файл скачался с ошибкой, попробуйте ещё раз"
+        val new = packages.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNATURES) ?: return Fault.Damaged
         val own = packages.getPackageInfo(app.packageName, PackageManager.GET_SIGNATURES)
         fun keys(of: PackageInfo) = of.signatures?.map { it.toCharsString() }?.toSet()
         return when {
-            new.packageName != own.packageName -> "В файле другое приложение"
-            PackageInfoCompat.getLongVersionCode(new) <= PackageInfoCompat.getLongVersionCode(own) -> "В файле не новая версия"
-            keys(new) != null && keys(new) != keys(own) -> "Файл подписан другим ключом, ставить его нельзя"
+            new.packageName != own.packageName -> Fault.OtherApp
+            PackageInfoCompat.getLongVersionCode(new) <= PackageInfoCompat.getLongVersionCode(own) -> Fault.NotNewer
+            keys(new) != null && keys(new) != keys(own) -> Fault.OtherKey
             else -> null
         }
     }
@@ -198,8 +201,8 @@ class Updates(context: Context, private val settings: Settings) {
         val before = prefs.getString(RAN, null)
         if (before == version) return null
         // The last check has found the version that runs now, and that is no news any more.
-        prefs.edit().putString(RAN, version).remove(STATUS).apply()
-        status = null
+        prefs.edit().putString(RAN, version).remove(CHECKED).apply()
+        checked = null
         scope.launch(Dispatchers.IO) { folder.listFiles()?.forEach(File::delete) }
         return version.takeIf { before != null }
     }
@@ -207,6 +210,8 @@ class Updates(context: Context, private val settings: Settings) {
     companion object {
         private const val LAST = "last_check"
         private const val SKIPPED = "skipped_version"
+        private const val CHECKED = "checked"
+        /** The sentence of the versions up to 0.7.0. */
         private const val STATUS = "status"
         private const val TEST = "test_server"
         private const val RAN = "ran_version"

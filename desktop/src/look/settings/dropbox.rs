@@ -3,7 +3,10 @@ use super::{
     parts::{gap, line, quiet},
     *,
 };
-use crate::{cloud::Account, model::clock};
+use crate::{
+    cloud::{Account, Kind},
+    model::clock,
+};
 
 /// Height of a line of the journal.
 const ROW: f32 = 32.;
@@ -44,7 +47,8 @@ impl Settings {
     pub(super) fn dropbox(&mut self, c: &Night, cx: &mut Context<Self>) -> Div {
         let (account, busy, sentence, trouble, other_key) = {
             let cloud = self.kit.cloud.read(cx);
-            (cloud.account(), cloud.busy(), cloud.sentence(), cloud.trouble(), cloud.knows_another_key())
+            let dropbox = Kind::Dropbox;
+            (cloud.account(dropbox), cloud.busy(), cloud.sentence(dropbox), cloud.trouble(dropbox), cloud.knows_another_key())
         };
         if self.kit.model.read(cx).moving_in().is_some() {
             // The sign-in of the old program comes with its books: until then there is nothing to say and nothing to press.
@@ -110,7 +114,7 @@ impl Settings {
     pub(super) fn around(&mut self, wide: f32, high: f32, c: &Night, cx: &mut Context<Self>) -> Div {
         let (account, busy, trouble, empty) = {
             let cloud = self.kit.cloud.read(cx);
-            (cloud.account(), cloud.busy(), cloud.trouble().is_some(), cloud.journal().is_empty())
+            (cloud.account(Kind::Dropbox), cloud.busy(), cloud.trouble(Kind::Dropbox).is_some(), cloud.journal().is_empty())
         };
         let ((y, r), x, here) = (ORBIT, wide / 2., DEVICES[2].0);
         // While a round goes on the lamp goes from this computer to the others and back, as often as it takes.
@@ -171,7 +175,7 @@ impl Settings {
             let c = &colours;
             let one = |n: usize| {
                 let (line, at) = (&lines[n], clock::local(lines[n].at));
-                let when = if at.date == today { at.time() } else { format!("{}, {}", numbers::day_month(at.date), at.time()) };
+                let when = if at.date == today { at.time().into() } else { numbers::day_time(at.date, &at.time()) };
                 let when = say(600., 15., 20., when).w(px(130.)).flex_none().text_color(c.quiet);
                 div().h_full().flex().items_center().child(when).child(say(500., 16., 20., line.text.clone()).flex_1().min_w_0().truncate())
             };

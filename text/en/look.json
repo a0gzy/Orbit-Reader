@@ -1,0 +1,5 @@
+{
+  "look.series": "“{series}”",
+  "look.series.part": "“{series}”, {part}",
+  "look.after": "{author}. {what}"
+}

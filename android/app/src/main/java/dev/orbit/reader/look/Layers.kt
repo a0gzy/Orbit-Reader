@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -194,7 +195,7 @@ private fun Veil(strength: Float = 0.55f, close: () -> Unit) {
             // On e-ink half a darkness is a grey smear: the edge of the layer is enough there.
             .background(Color.Black.copy(alpha = if (look.goal.eink) 0f else if (look.goal.dark) strength else strength * 0.6f))
             .clickable(remember { MutableInteractionSource() }, null, onClick = close)
-            .semantics { contentDescription = "Закрыть" }
+            .semantics { contentDescription = t("app.charts.close.spoken") }
     )
 }
 
@@ -204,7 +205,7 @@ private fun Veil(strength: Float = 0.55f, close: () -> Unit) {
  */
 @Composable
 fun Question(
-    title: String, yes: String, act: () -> Unit, close: () -> Unit, no: String? = "Отмена", enabled: Boolean = true, wide: Dp = 460.dp,
+    title: String, yes: String, act: () -> Unit, close: () -> Unit, no: String? = t("app.charts.cancel.button"), enabled: Boolean = true, wide: Dp = 460.dp,
     more: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) = Layer {
     val there = LocalPresence.current
@@ -287,7 +288,7 @@ fun Drawer(title: String?, close: () -> Unit, veil: Boolean = true, wide: Dp = 4
                 if (title != null || aside != null || side) Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 24.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(title.orEmpty(), titleLetters(22f, FontWeight.Normal), Modifier.weight(1f).semantics { heading() }, maxLines = 1) { this.title }
                     aside?.invoke()
-                    RoundButton(Signs.CROSS, "Закрыть", action = close)
+                    RoundButton(Signs.CROSS, t("app.charts.close.spoken"), action = close)
                 } else Spacer(Modifier.height(10.dp))
             }
             content()

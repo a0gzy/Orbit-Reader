@@ -116,7 +116,8 @@ fn hand_over(data: &Path, files: &[PathBuf]) {
     }
     let folder = data.join(GIVEN);
     let written = fs::create_dir_all(&folder).map_err(|error| error.to_string());
-    let written = written.and_then(|()| disk::write_json(&folder.join(format!("{}.json", std::process::id())), &files));
+    let given = folder.join(format!("{}.json", std::process::id()));
+    let written = written.and_then(|()| disk::write_json(&given, &files).map_err(String::from));
     if let Err(error) = written {
         eprintln!("not handed over: {error}");
     }

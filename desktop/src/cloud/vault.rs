@@ -1,14 +1,20 @@
-//! The sign-in in the Credential Manager of Windows, where the old program has put it too: whoever was signed in there is it here. A key of
-//! Dropbox that gives access for years is kept nowhere else, neither in a file nor in the log.
+//! The sign-ins in the Credential Manager of Windows, where the old program has put that of Dropbox too: whoever was signed in there is it here.
+//! A token that gives access for years is kept nowhere else, neither in a file nor in the log.
+use orbit_core::partner::Kind;
 use std::{ffi::c_void, ptr::null_mut};
 
 /// The names are those of the old program and of the library it used for this (`keyring` 3): user, a dot, program.
-fn name(app_key: &str) -> String {
-    format!("{}.OrbitReader", user(app_key))
+fn name(cloud: Kind, key: &str) -> String {
+    format!("{}.OrbitReader", user(cloud, key))
 }
 
-fn user(app_key: &str) -> String {
-    format!("dropbox-refresh-{}", app_key.trim())
+/// Each cloud has one sign-in for each app, that is for each key: a new one takes the place of the old one.
+fn user(cloud: Kind, key: &str) -> String {
+    let cloud = match cloud {
+        Kind::Dropbox => "dropbox",
+        Kind::Drive => "google",
+    };
+    format!("{cloud}-refresh-{}", key.trim())
 }
 
 /// `CREDENTIALW` of Windows.
@@ -50,8 +56,8 @@ fn trouble() -> Option<String> {
 }
 
 /// None when nobody has signed in with this key.
-pub fn read(app_key: &str) -> Result<Option<String>, String> {
-    let (name, mut found) = (wide(&name(app_key)), null_mut::<Credential>());
+pub fn read(cloud: Kind, key: &str) -> Result<Option<String>, String> {
+    let (name, mut found) = (wide(&name(cloud, key)), null_mut::<Credential>());
     // SAFETY: the name ends with 0. What Windows gives belongs to us until it is freed, and is copied before; the secret is overwritten.
     unsafe {
         if CredReadW(name.as_ptr(), GENERIC, 0, &mut found) == 0 {
@@ -65,9 +71,9 @@ pub fn read(app_key: &str) -> Result<Option<String>, String> {
     }
 }
 
-pub fn write(app_key: &str, token: &str) -> Result<(), String> {
+pub fn write(cloud: Kind, key: &str, token: &str) -> Result<(), String> {
     const FOR_THIS_PERSON: u32 = 3;
-    let (mut name, mut user, mut none) = (wide(&name(app_key)), wide(&user(app_key)), wide(""));
+    let (mut name, mut user, mut none) = (wide(&name(cloud, key)), wide(&user(cloud, key)), wide(""));
     let mut comment = wide("Orbit Reader");
     let mut secret: Vec<u8> = token.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let credential = Credential {
@@ -92,9 +98,9 @@ pub fn write(app_key: &str, token: &str) -> Result<(), String> {
 }
 
 /// Forgets the sign-in with this key. One that is not there is forgotten already.
-pub fn forget(app_key: &str) -> Result<(), String> {
+pub fn forget(cloud: Kind, key: &str) -> Result<(), String> {
     // SAFETY: the name ends with 0.
-    if unsafe { CredDeleteW(wide(&name(app_key)).as_ptr(), GENERIC, 0) } != 0 { Ok(()) } else { trouble().map_or(Ok(()), Err) }
+    if unsafe { CredDeleteW(wide(&name(cloud, key)).as_ptr(), GENERIC, 0) } != 0 { Ok(()) } else { trouble().map_or(Ok(()), Err) }
 }
 
 #[cfg(test)]
@@ -103,18 +109,23 @@ mod tests {
 
     #[test]
     fn the_name_is_that_of_the_old_program() {
-        assert_eq!(name(" abc "), "dropbox-refresh-abc.OrbitReader");
+        assert_eq!(name(Kind::Dropbox, " abc "), "dropbox-refresh-abc.OrbitReader");
+        assert_eq!(name(Kind::Drive, "1-a.apps"), "google-refresh-1-a.apps.OrbitReader");
     }
 
     /// Under a name of its own that is gone afterwards; the sign-in of the person who runs this is neither read nor changed.
     #[test]
     fn a_sign_in_comes_back_and_can_be_forgotten() {
         let key = format!("orbit-test-{}", std::process::id());
-        assert_eq!(read(&key), Ok(None));
-        write(&key, "sl.token-Ω").unwrap();
-        assert_eq!(read(&key), Ok(Some("sl.token-Ω".to_owned())));
-        write(&key, "another").unwrap();
-        assert_eq!(read(&key), Ok(Some("another".to_owned())));
-        assert_eq!((forget(&key), forget(&key), read(&key)), (Ok(()), Ok(()), Ok(None)));
+        let now = |cloud: Kind| read(cloud, &key);
+        for (cloud, other) in [(Kind::Dropbox, Kind::Drive), (Kind::Drive, Kind::Dropbox)] {
+            assert_eq!(now(cloud), Ok(None));
+            write(cloud, &key, "sl.token-Ω").unwrap();
+            assert_eq!(now(cloud), Ok(Some("sl.token-Ω".to_owned())));
+            // As long as they get in Drive: 512 letters.
+            write(cloud, &key, &"1/another".repeat(57)).unwrap();
+            assert_eq!((now(cloud), now(other)), (Ok(Some("1/another".repeat(57))), Ok(None)));
+            assert_eq!((forget(cloud, &key), forget(cloud, &key), now(cloud)), (Ok(()), Ok(()), Ok(None)));
+        }
     }
 }

@@ -10,7 +10,10 @@ use crate::{
     ui::{fill, rest, t},
 };
 use gpui::{App, Context, SharedString, Task};
-use orbit_core::updates::{self, Release, is_newer};
+use orbit_core::{
+    trouble::{Code, Trouble},
+    updates::{self, Release, is_newer},
+};
 use std::time::Duration;
 
 /// The version of this program: that of the whole repository.
@@ -112,7 +115,7 @@ impl Updates {
         let answer = (!start::is_trial()).then(|| aside("updates", || updates::check(VERSION)));
         self.looking = Some(cx.spawn(async move |this, cx| {
             let answer = match answer {
-                Some(answer) => answer.await.unwrap_or_else(|| Err(String::new())),
+                Some(answer) => answer.await.unwrap_or_else(|| Err(Code::Inner.into())),
                 None => {
                     rest(Duration::from_secs(1), cx).await;
                     let known = this.read_with(cx, |this, cx| this.known(cx).cloned()).ok().flatten();
@@ -123,7 +126,7 @@ impl Updates {
         }));
     }
 
-    fn answered(&mut self, answer: Result<Option<Release>, String>, asked: bool, cx: &mut Context<Self>) {
+    fn answered(&mut self, answer: Result<Option<Release>, Trouble>, asked: bool, cx: &mut Context<Self>) {
         self.looking = None;
         match answer {
             Ok(found) => {

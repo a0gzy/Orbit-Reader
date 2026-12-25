@@ -13,8 +13,8 @@
 //! (`forget`): an end in between loses nothing either.
 //!
 //! ```no_run
-//! # use orbit_core::{legacy, shelf::Shelf}; use std::path::Path;
-//! # fn start(old: &Path, new: &Path) -> Result<Shelf, String> {
+//! # use orbit_core::{legacy, shelf::Shelf, trouble::Trouble}; use std::path::Path;
+//! # fn start(old: &Path, new: &Path) -> Result<Shelf, Trouble> {
 //! if legacy::waits(old, new) {
 //!     legacy::take_over(old, new, &mut |done, all| println!("{done} of {all}"))?;
 //! }
@@ -35,6 +35,7 @@ use crate::{
     progress::Progress,
     shelf::{self, Entry, Reading},
     statistics::ByBook,
+    trouble::{Code, Trouble},
 };
 use serde::{
     de::{DeserializeSeed, Error, IgnoredAny, MapAccess, SeqAccess, Visitor},
@@ -286,19 +287,17 @@ fn new_id() -> String {
     format!("desktop-{:x}", rand::random::<u64>())
 }
 
-const UNREADABLE: &str = "Библиотека прежней версии не читается, она осталась как была";
-
 /// Why a library did not come along.
-enum Trouble {
-    /// It is damaged itself.
-    Old(String),
-    /// The new one cannot be written.
-    New(String),
+enum Failure {
+    /// It is damaged itself: its older state may help.
+    Old(Trouble),
+    /// The new one cannot be written, or the old one cannot be had just now.
+    New(Trouble),
 }
 
-impl From<String> for Trouble {
-    fn from(message: String) -> Self {
-        Trouble::New(message)
+impl From<Trouble> for Failure {
+    fn from(trouble: Trouble) -> Self {
+        Failure::New(trouble)
     }
 }
 
@@ -309,13 +308,13 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, Trouble> {
     match shelf::read_patiently(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Trouble::New(format!("Файл прежней программы занят: {error}"))),
+        Err(error) => Err(Trouble::new(Code::OldHeld).because(error)),
     }
 }
 
 /// It was read, and it is not what it should be.
-fn unreadable(error: impl std::fmt::Display) -> Trouble {
-    Trouble::Old(format!("{UNREADABLE}: {error}"))
+fn unreadable(error: impl std::fmt::Display) -> Failure {
+    Failure::Old(Trouble::new(Code::OldUnreadable).because(error))
 }
 
 /// Whether there is an old library and the new one is still empty: the first start, or one
@@ -356,9 +355,9 @@ pub fn forget(new: &Path) {
 
 /// Makes the library `new` out of the one the old program keeps in `old`. `told` hears how many
 /// of how many books are done. On an error nothing is left behind; `old` is never changed.
-pub fn take_over(old: &Path, new: &Path, told: &mut dyn FnMut(usize, usize)) -> Result<Carried, String> {
+pub fn take_over(old: &Path, new: &Path, told: &mut dyn FnMut(usize, usize)) -> Result<Carried, Trouble> {
     if !is_empty(new) {
-        return Err("Новая библиотека уже есть, прежняя осталась как была".into());
+        return Err(Code::OldAlready.into());
     }
     let name = new.file_name().unwrap_or_default().to_string_lossy();
     let (inside, beside) = (new.join(UNFINISHED), new.with_file_name(format!("{name}.{UNFINISHED}")));
@@ -368,13 +367,13 @@ pub fn take_over(old: &Path, new: &Path, told: &mut dyn FnMut(usize, usize)) -> 
     // Inside of a folder that is there: it may lead to another disk.
     let staging = if new.is_dir() { inside } else { beside };
     let mut made = fill(old, STATE, &staging, told);
-    if matches!(made, Err(Trouble::Old(_))) && old.join(BACKUP).is_file() {
+    if matches!(made, Err(Failure::Old(_))) && old.join(BACKUP).is_file() {
         let _ = fs::remove_dir_all(&staging);
         if let Ok(carried) = fill(old, BACKUP, &staging, told) {
             made = Ok(Carried { from_backup: true, ..carried });
         }
     }
-    let made = made.map_err(|(Trouble::Old(message) | Trouble::New(message))| message);
+    let made = made.map_err(|(Failure::Old(trouble) | Failure::New(trouble))| trouble);
     let made = made.and_then(|carried| {
         shelf::write_json(&staging.join(CARRIED), &carried)?;
         move_in(&staging, new).map(|()| carried)
@@ -386,7 +385,7 @@ pub fn take_over(old: &Path, new: &Path, told: &mut dyn FnMut(usize, usize)) -> 
 /// Moves the finished library to its place. Where nothing is yet, that is one step. A folder that
 /// is there already (the program keeps other files in it) gets the books first and their places
 /// last: only with these it is a library. In between a mark tells that the books are half of it.
-fn move_in(staging: &Path, new: &Path) -> Result<(), String> {
+fn move_in(staging: &Path, new: &Path) -> Result<(), Trouble> {
     if !new.exists() && shelf::move_patiently(staging, new).is_ok() {
         return Ok(());
     }
@@ -404,19 +403,19 @@ fn move_in(staging: &Path, new: &Path) -> Result<(), String> {
             let _ = fs::remove_dir_all(&books);
         })
     };
-    steps().map_err(|e| format!("Не удалось сохранить библиотеку: {e}"))?;
+    steps().map_err(|e| Trouble::new(Code::SaveLibrary).because(e))?;
     let _ = fs::remove_file(books.join(UNFINISHED));
     Ok(())
 }
 
 /// Writes the new library into a new folder, from one of the two states the old program keeps.
-fn fill(old: &Path, name: &str, folder: &Path, told: &mut dyn FnMut(usize, usize)) -> Result<Carried, Trouble> {
-    fs::create_dir_all(folder.join("books")).map_err(|e| format!("Папка библиотеки недоступна: {e}"))?;
+fn fill(old: &Path, name: &str, folder: &Path, told: &mut dyn FnMut(usize, usize)) -> Result<Carried, Failure> {
+    fs::create_dir_all(folder.join("books")).map_err(|e| Trouble::new(Code::Library).because(e))?;
     // The old program may be running. It writes whole files, but the two belong together: one
     // `reading.json` from before the state is read and one from after it are enough to tell.
     let before = read(&old.join(READING))?;
     // Gone since `waits` has seen it: that is no reason to take an older one either.
-    let missing = || Trouble::New(format!("{UNREADABLE}: файла {name} нет"));
+    let missing = || Trouble::new(Code::OldUnreadable).because(format!("{name} is not there"));
     let state = read(&old.join(name))?.ok_or_else(missing)?;
     let after = read(&old.join(READING))?;
     let about: About = serde_json::from_slice(&state).map_err(unreadable)?;
@@ -458,7 +457,7 @@ fn fill(old: &Path, name: &str, folder: &Path, told: &mut dyn FnMut(usize, usize
         }),
     );
     if let Some(error) = trouble {
-        return Err(Trouble::New(error));
+        return Err(Failure::New(error));
     }
     walked.map_err(unreadable)?;
     drop(state);
@@ -547,7 +546,7 @@ impl Shelves<'_> {
 
     /// Puts a book into the new library letter for letter as the old one has it: places and
     /// bookmarks are offsets into exactly this text. Tells when its file came to this computer.
-    fn take(&self, mut book: Book) -> Result<(Entry, Option<u64>), String> {
+    fn take(&self, mut book: Book) -> Result<(Entry, Option<u64>), Trouble> {
         let id = shelf::checked_id(&book.id)?.to_owned();
         let file = self.places(&book).into_iter().find_map(|path| {
             let bytes = shelf::read_file(&id, std::slice::from_ref(&path)).ok()?;

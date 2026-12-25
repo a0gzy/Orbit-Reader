@@ -274,7 +274,7 @@ fn several_chapters_in_one_file_are_chapters() {
             chapter,
             offset,
             level,
-            made: false,
+            ..Default::default()
         };
         let (first, second) = (at("First"), at("Second"));
         *shelf.toc.borrow_mut() =

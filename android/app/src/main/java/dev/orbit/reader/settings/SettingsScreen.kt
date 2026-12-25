@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Settings
@@ -82,6 +83,7 @@ import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sky
 import dev.orbit.reader.look.titleLetters
 import dev.orbit.reader.reader.Fonts
+import dev.orbit.reader.say.t
 
 /** The room a part has. */
 @Immutable
@@ -104,16 +106,18 @@ internal class Place(
 /**
  * All settings: what a reader wants, not what the code has. On a wide screen the list of the parts stays at the left and the open one is at
  * its right; on a phone one follows the other. `start` opens a part at once, where something else leads to it. `lift` hangs another book into
- * the sky of the library, so that its cover gives the light; without it the books on the horizon stay away.
+ * the sky of the library, so that its cover gives the light; without it the books on the horizon stay away. `speak`: another language was chosen, and
+ * everything is to be said anew in it.
  */
 @Composable
 fun SettingsScreen(
-    library: OrbitLibrary, settings: Settings, cloud: Cloud, updates: Updates, start: SettingsPart? = null, lift: ((String) -> Unit)? = null, close: () -> Unit,
+    library: OrbitLibrary, settings: Settings, cloud: Cloud, updates: Updates, start: SettingsPart? = null, lift: ((String) -> Unit)? = null, speak: () -> Unit,
+    close: () -> Unit,
 ) {
     val look = LocalLook.current
     val direction = LocalLayoutDirection.current
     val context = LocalContext.current
-    val font = remember(settings.font) { Fonts.label(context, settings.font) }
+    val (fontKey, font) = remember(settings.font) { Fonts.find(context, settings.font) }
     var part by rememberSaveable { mutableStateOf(start) }
     // Where somebody was last, there the lamp stays.
     var last by rememberSaveable { mutableStateOf(start ?: SettingsPart.Look) }
@@ -189,27 +193,27 @@ fun SettingsScreen(
             Column(Modifier.width(list).fillMaxHeight()) {
                 // Beside a part both headings stand on one line.
                 Row(Modifier.padding(top = top, start = left + if (beside) 20.dp else 6.dp).height(bar), verticalAlignment = Alignment.CenterVertically) {
-                    RoundButton(Signs.BACK, "Назад", action = close)
-                    Words("Настройки", titleLetters(if (room == Room.Low) 23f else 27f), Modifier.padding(start = 6.dp).semantics { heading() }, maxLines = 1)
+                    RoundButton(Signs.BACK, t("app.settings.back.spoken"), action = close)
+                    Words(t("ui.nav.settings"), titleLetters(if (room == Room.Low) 23f else 27f), Modifier.padding(start = 6.dp).semantics { heading() }, maxLines = 1)
                 }
                 // Under the list the edge of the ground is lower than in the middle of the window.
                 val sunk = if (land == null) 0.dp else whole.height - land.y((left + 80.dp).value).dp
                 Column(Modifier.fillMaxSize().then(if (land == null) Modifier else Modifier.sinking(scroll, sunk)).verticalScroll(scroll).heightIn(min = whole.height - top - bar)) {
                     Spacer(Modifier.height((orbit.top.dp - top - bar).coerceAtLeast(0.dp)))
-                    PlanetList(orbit, flight, scroll, chosen, { told(it, if (list < 360.dp) fontTold(font) else font, settings, cloud, updates) }, ::open)
+                    PlanetList(orbit, flight, scroll, chosen, { told(it, if (list < 360.dp) fontTold(fontKey, font) else font, settings, cloud, updates) }, ::open)
                     when {
                         land != null -> Spacer(Modifier.height(sunk + 6.dp))
                         room == Room.Low -> Spacer(Modifier.height(foot + 12.dp))
                         else -> {
                             Spacer(Modifier.weight(1f))
-                            LandEnd(whole.width, 20.dp + left, foot, AT_ONCE)
+                            LandEnd(whole.width, 20.dp + left, foot, atOnceTold())
                         }
                     }
                 }
             }
         }
         @Composable
-        fun Content(part: SettingsPart, place: Place) = kept.SaveableStateProvider(part) { PartContent(part, library, settings, cloud, updates, opened, days, place, lift, ::open) }
+        fun Content(part: SettingsPart, place: Place) = kept.SaveableStateProvider(part) { PartContent(part, library, settings, cloud, updates, opened, days, place, lift, speak, ::open) }
 
         if (beside) {
             Row(Modifier.fillMaxSize()) {
@@ -223,7 +227,7 @@ fun SettingsScreen(
                 }
             }
             // The ground lies over everything: what is longer than the sky sinks behind it.
-            Land(land!!, AT_ONCE, list + side, foot, Modifier.fillMaxSize()) { lamp() }
+            Land(land!!, atOnceTold(), list + side, foot, Modifier.fillMaxSize()) { lamp() }
             // The days of the goal stand in the page, their names lie on the ground.
             val named = shown == SettingsPart.Goal && opened.hasDays
             val seen by animateFloatAsState(if (named) 1f else 0f, if (look.still) snap() else tween(if (named) 420 else 110, if (named) 160 else 0), label = "names")
@@ -233,7 +237,7 @@ fun SettingsScreen(
         ) { one ->
             if (one == null) planets(null) else Column(Modifier.fillMaxSize().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(top = top, start = left + 6.dp, end = right + 12.dp).height(bar), verticalAlignment = Alignment.CenterVertically) {
-                    RoundButton(Signs.BACK, "Ко всем настройкам") { part = null }
+                    RoundButton(Signs.BACK, t("app.settings.all.spoken")) { part = null }
                     Spacer(Modifier.width(36.dp + 16.dp))
                     BoxWithConstraints(Modifier.weight(1f)) {
                         val (title, _) = fittingTitle(one.label, maxWidth, if (room == Room.Low) LOW_BARS else BARS) { titleLetters(it, FontWeight.Normal) }
@@ -281,7 +285,7 @@ internal fun told(part: SettingsPart, font: String, settings: Settings, cloud: C
     SettingsPart.Page -> pageTold(font, settings.fontSize, settings.margins)
     SettingsPart.Control -> controlTold(settings.scrollMode, settings.effectiveTurn)
     SettingsPart.Auto -> autoTold(settings.autoFollowsPace, settings.autoSpeed(0))
-    SettingsPart.Dropbox -> cloudTold(cloud.signedIn, cloud.refused, cloud.syncing, cloud.status)
+    SettingsPart.Dropbox -> cloud.worst.let { cloudTold(cloud.signedIn, it?.refused == true, cloud.syncing, cloud.went, it?.kind ?: CloudKind.DROPBOX) }
     SettingsPart.Goal -> goalTold(settings.dailyGoal)
     SettingsPart.Move -> moveTold(updates.latest?.version, settings.checkUpdates)
     SettingsPart.About -> "Orbit Reader ${updates.version}"
@@ -311,7 +315,7 @@ private val HEADS = listOf(46f to 1, 42f to 1, 38f to 1, 34f to 1, 30f to 1, 26f
 @Composable
 private fun PartContent(
     part: SettingsPart, library: OrbitLibrary, settings: Settings, cloud: Cloud, updates: Updates, opened: Opened, days: Fortnight, place: Place,
-    lift: ((String) -> Unit)?, open: (SettingsPart) -> Unit,
+    lift: ((String) -> Unit)?, speak: () -> Unit, open: (SettingsPart) -> Unit,
 ) {
     if (part == SettingsPart.Page) return PagePart(settings, opened, place)
     val scroll = rememberScrollState()
@@ -321,7 +325,10 @@ private fun PartContent(
         Column(Modifier.fillMaxWidth().padding(horizontal = place.side).padding(top = place.top)) {
             if (place.beside) Head(part, place.inner, Modifier.padding(bottom = 22.dp), aboutTold(part, settings.eink))
             when (part) {
-                SettingsPart.Look -> LookPart(settings, opened, others = lift != null)
+                SettingsPart.Look -> {
+                    val sky = if (place.land == null) Dp.Infinity else place.high - place.sunk - place.top - headHigh(LocalDensity.current.fontScale) - LAST_AIR - WAITING.dp
+                    LookPart(settings, opened, others = lift != null, most = sky, speak = speak)
+                }
                 SettingsPart.Control -> ControlPart(settings, opened.sample, place.screen)
                 SettingsPart.Auto -> AutoPart(settings, opened, place)
                 SettingsPart.Dropbox -> CloudPart(cloud, library)
@@ -364,7 +371,7 @@ private fun ColumnScope.End(part: SettingsPart, settings: Settings, opened: Open
         place.room == Room.Low -> Spacer(Modifier.height(place.foot + 4.dp))
         else -> LandEnd(
             // Under the days there are their names already.
-            place.wide, place.side, place.foot, AT_ONCE.takeIf { part in AT_ONCE_PARTS && !counts }, if (waits) WAITING.dp else if (counts) high else 0.dp,
+            place.wide, place.side, place.foot, atOnceTold().takeIf { part in AT_ONCE_PARTS && !counts }, if (waits) WAITING.dp else if (counts) high else 0.dp,
             under = if (counts && opened.days != null) ({ bow -> DayNames(Opened.DAYS, opened.today.dayOfWeek.value - 1, days, bow, from, place.inner) }) else null,
         ) { bow -> stands?.invoke(bow) }
     }

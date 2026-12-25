@@ -236,7 +236,7 @@ impl Stats {
         let Some((first, last)) = all.first().zip(all.last()) else { return self.series(field, (wide, high), share, c, cx) };
         let field = field.child(heading.opacity(share));
         let said = match self.side.day.and_then(|day| all.get(day)) {
-            Some(day) => format!("{}: {}", sentence(&numbers::full_day(day.date)), day.say()).into(),
+            Some(day) => sentence(&fill("stats.day.said", &[("day", &numbers::full_day(day.date)), ("said", &day.say())])),
             None => fill("stats.days.minutes", &[("days", &words::from_to(first.date, last.date))]),
         };
         // The days that are over lead into themselves.

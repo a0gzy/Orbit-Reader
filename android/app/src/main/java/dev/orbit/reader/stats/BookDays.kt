@@ -57,11 +57,12 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.DayTotal
+import dev.orbit.reader.say.grouped
+import dev.orbit.reader.say.t
 
 /** All days of a book by whole weeks, Monday first; also those without reading. A place counts days from that Monday. */
 internal class BookSpan(days: List<DayTotal>, last: Int) {
@@ -122,7 +123,7 @@ internal fun BookDays(
     val tones = rememberTones()
     val chosen = span.index(day)
     val week = chosen.floorDiv(7).coerceIn(0, span.weeks - 1)
-    Section("По дням", modifier, aside = { UnitSwitch(byWords, show = showWords) }) {
+    Section(t("app.charts.book.days"), modifier, aside = { UnitSwitch(byWords, show = showWords) }) {
         if (span.weeks > 1) BookDaysAbove(span, chosen, byWords, tones, pick)
         BookWeekTitle(span, week, today, byWords, tones, pick)
         // The fullest hour of the week is the highest column; a few minutes are not blown up to an hour.
@@ -156,7 +157,7 @@ private fun BookDaysAbove(span: BookSpan, chosen: Int, byWords: Boolean, tones: 
                 .fillMaxWidth()
                 .height(with(density) { painter.height.toDp() })
                 .graphicsLayer()
-                .semantics { contentDescription = if (painter.byWeek) "Чтение книги по неделям" else "Чтение книги по дням" }
+                .semantics { contentDescription = if (painter.byWeek) t("app.charts.book.weeks.spoken") else t("app.charts.book.days.spoken") }
                 .scrubPieces(chosen, at = { painter.dayAt(it.x) ?: -1 }) { day, _ -> pick(span.date(day)) }
         ) { with(painter) { paint(chosen) } }
     }
@@ -271,16 +272,17 @@ private fun BookWeekTitle(span: BookSpan, week: Int, today: Int, byWords: Boolea
     }
     val alone = span.weeks == 1
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!alone) Step(-1, "Неделя раньше", Modifier.offset(x = (-14).dp), move(-1))
+        if (!alone) Step(-1, t("app.charts.book.week.before.spoken"), Modifier.offset(x = (-14).dp), move(-1))
         Text(
             buildAnnotatedString {
-                append(range(from, addDays(from, 6), today))
-                withStyle(SpanStyle(color = tones.quiet, fontWeight = FontWeight.Medium)) { append(", $sum") }
+                val dates = range(from, addDays(from, 6), today)
+                append(saidTogether(listOf(dates, sum)))
+                addStyle(SpanStyle(color = tones.quiet, fontWeight = FontWeight.Medium), dates.length, length)
             },
             Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2,
             textAlign = if (alone) TextAlign.Start else TextAlign.Center
         )
-        if (!alone) Step(1, "Неделя позже", Modifier.offset(x = 14.dp), move(1))
+        if (!alone) Step(1, t("app.charts.book.week.after.spoken"), Modifier.offset(x = 14.dp), move(1))
     }
 }
 
@@ -305,9 +307,8 @@ private fun BookDayRow(
     val height = animateDpAsState((if (open) 66.dp else 36.dp) * scale, if (tones.eink) snap() else changing(), label = "row")
     // The hour that was tapped in the open row.
     var hour by remember(date, open) { mutableIntStateOf(-1) }
-    val said = if (total == null || !read) "эту книгу не читали" else {
-        listOf(duration(total.seconds), words(total.words.toLong()), bookHoursInWords(hours), chapters).filter { it.isNotEmpty() }.joinToString(", ")
-    }
+    val said = if (total == null || !read) t("app.charts.book.not.read.in")
+    else saidTogether(listOf(duration(total.seconds), words(total.words.toLong()), bookHoursInWords(hours), chapters))
     val shape = RoundedCornerShape(TOUCH_ROUND)
     Row(
         Modifier
@@ -321,14 +322,14 @@ private fun BookDayRow(
             )
             .then(if (read && !open) Modifier.clickable(role = Role.Button) { pick(date) } else Modifier)
             .clearAndSetSemantics {
-                contentDescription = "${fullDay(date, today)}: $said"
+                contentDescription = t("app.charts.said.spoken", "what" to fullDay(date, today), "said" to said)
                 selected = open
-                if (open && openDay != null) customActions = listOf(CustomAccessibilityAction(WHOLE_DAY) { openDay(date); true })
+                if (open && openDay != null) customActions = listOf(CustomAccessibilityAction(t("app.charts.book.day.whole.spoken")) { openDay(date); true })
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "${WEEKDAYS_SHORT[weekday(date)].lowercase()}$NBSP${date % 100}", Modifier.width(left).padding(start = 8.dp), maxLines = 1, softWrap = false,
+            shortDayName(date), Modifier.width(left).padding(start = 8.dp), maxLines = 1, softWrap = false,
             style = MaterialTheme.typography.labelMedium, fontWeight = if (open) FontWeight.Bold else FontWeight.SemiBold,
             color = if (open || date == today) tones.text else if (read || tones.eink) tones.quiet else tones.quiet.copy(alpha = 0.6f)
         )
@@ -356,7 +357,7 @@ private fun BookDayNumbers(
     }
     Row(
         if (!open || lead == null) Modifier.fillMaxHeight()
-        else Modifier.fillMaxHeight().clickable(role = Role.Button, onClickLabel = WHOLE_DAY, onClick = lead),
+        else Modifier.fillMaxHeight().clickable(role = Role.Button, onClickLabel = t("app.charts.book.day.whole.spoken"), onClick = lead),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(horizontalAlignment = Alignment.End) {
@@ -374,8 +375,6 @@ private fun BookDayNumbers(
     }
 }
 
-private const val WHOLE_DAY = "Всё за этот день"
-
 /** As high as `height` says; it is read while laying out, so a growing row is not composed for every frame. */
 private fun Modifier.growing(height: State<Dp>): Modifier = layout { measurable, constraints ->
     val high = height.value.roundToPx()
@@ -387,8 +386,8 @@ private fun Modifier.growing(height: State<Dp>): Modifier = layout { measurable,
 internal fun bookHoursInWords(hours: List<Double>?): String {
     val read = hours?.indices?.filter { hours[it] >= 60 }.orEmpty()
     if (read.isEmpty()) return ""
-    val end = "${read.last() + 1}${NBSP}ч"
-    return if (read.last() - read.first() + 1 == read.size) "с ${read.first()} до $end" else "между ${read.first()} и $end"
+    val (from, to) = read.first() to read.last() + 1
+    return if (to - from == read.size) t("app.charts.book.hours.spoken", "from" to from, "to" to to) else t("app.charts.book.hours.between.spoken", "from" to from, "to" to to)
 }
 
 /** The hours of one day: a column as high as the minutes that were read in it. */

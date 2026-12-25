@@ -22,15 +22,22 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.data.ToolButton
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.answering
+import dev.orbit.reader.say.t
 
 /** Parts of the settings that can be reached from an open book, as the tabs of the drawer. */
-enum class OptionsTab(val label: String) {
-    Text("Текст"),
-    Theme("Тема"),
-    Control("Управление"),
-    Other("Прочее"),
+enum class OptionsTab {
+    Text, Theme, Control, Other;
+
+    val label: String
+        get() = when (this) {
+            Text -> ToolButton.Look.label
+            Theme -> t("app.reader.options.theme.short")
+            Control -> ToolButton.Control.label
+            Other -> t("app.reader.options.other.short")
+        }
 }
 
 /**
@@ -55,29 +62,29 @@ fun ReaderOptionsTabs(settings: Settings, initial: OptionsTab, cloud: Cloud? = n
                     OptionsTab.Text -> {
                         TextControls(settings, SIDE)
                         Spacer(Modifier.height(26.dp))
-                        Group("Поля") { MarginControls(settings, screen) }
+                        Group(t("app.reader.options.margins")) { MarginControls(settings, screen) }
                     }
                     OptionsTab.Theme -> {
                         PaperControls(settings)
                         Spacer(Modifier.height(18.dp))
                         LightControls(settings, inBook = true)
                         Spacer(Modifier.height(26.dp))
-                        Group("Вся программа") { LookPart(settings, opened, shelf = false) }
+                        Group(t("app.reader.options.program")) { LookPart(settings, opened, shelf = false) }
                     }
                     OptionsTab.Control -> {
                         TouchControls(settings, opened.sample, screen)
                         Spacer(Modifier.height(24.dp))
                         BarControls(settings)
                         Spacer(Modifier.height(28.dp))
-                        Group("Авточтение") { AutoControls(settings, opened.pace ?: DEFAULT_AUTO_SPEED, false) }
+                        Group(ToolButton.Auto.label) { AutoControls(settings, opened.pace ?: DEFAULT_AUTO_SPEED, false) }
                     }
                     OptionsTab.Other -> {
                         ScreenControls(settings, false)
                         Spacer(Modifier.height(26.dp))
-                        Group("Замена имён") { NamesControls(names) }
+                        Group(t("app.reader.menu.names")) { NamesControls(names) }
                         if (cloud != null) {
                             Spacer(Modifier.height(26.dp))
-                            Group("Перенос настроек") { SettingsTransfer(settings, cloud, before = names::keep) }
+                            Group(t("app.reader.options.transfer")) { SettingsTransfer(settings, cloud, before = names::keep) }
                         }
                     }
                 }

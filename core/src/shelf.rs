@@ -19,12 +19,14 @@ use crate::{
     history::{self, History, Hour},
     marks::{self, Marks},
     moon,
+    partner::{Contents, File as RemoteFile, Kind},
     progress::{self, Local, Progress, Snapshot},
     statistics::{ByBook, Counters},
+    trouble::{Code, Line, Trouble},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -36,21 +38,26 @@ use std::{
 };
 
 mod files;
-pub use files::{FileFacts, NO_FILE};
-pub use files::{move_patiently, read_patiently};
-pub(crate) use files::{plain_path, read_file};
+pub use files::{move_patiently, read_patiently, FileFacts};
+pub(crate) use files::{plain_path, read_file, safe_name};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChapterEntry {
     pub title: String,
     /// Length of the text in characters.
     pub length: usize,
+    /// The title is not that of the file, see `books::Chapter`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
 }
 
 /// A book on the shelf: everything except the chapter texts.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub id: String,
+    /// File digests in installation order. The first file gave the book its permanent id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub editions: Vec<String>,
     pub title: String,
     pub author: String,
     pub format: String,
@@ -98,6 +105,15 @@ fn is_none(count: &usize) -> bool {
 }
 
 impl Entry {
+    pub fn file_id(&self) -> &str {
+        self.editions.last().unwrap_or(&self.id)
+    }
+
+    /// By which every cloud knows the file of this book.
+    pub fn contents(&self) -> Contents {
+        Contents { sha256: Some(self.file_id().to_owned()), dropbox: self.dropbox_hash.clone() }
+    }
+
     /// Offset of every chapter from the start of the book, plus the total.
     pub fn starts(&self) -> Vec<usize> {
         let mut starts = Vec::with_capacity(self.chapters.len() + 1);
@@ -145,6 +161,8 @@ pub struct StoredChapter {
     /// Cells of tables, items of lists, lines of programs, headings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forms: Vec<books::Form>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
 }
 
 /// `reading.json`.
@@ -181,6 +199,13 @@ pub(crate) struct Reading {
     /// Name of the book file in Dropbox, by book id, when it differs from
     /// the name it was added under.
     pub dropbox_names: BTreeMap<String, String>,
+    /// Retained when a book is removed, just like its edits and places.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    aliases: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    dropbox_files: BTreeMap<String, (String, String, String)>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    deferred: BTreeMap<String, String>,
     /// Places in the new text of books that are just being read anew, see `read_anew`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     moving: BTreeMap<String, Progress>,
@@ -192,6 +217,38 @@ pub(crate) struct Reading {
     /// see `give_way`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     turned_from: BTreeMap<String, (String, usize, usize)>,
+    /// What this shelf remembers of each cloud, by `Kind::key`: a name that a later version has
+    /// written must not make the whole file unreadable.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    clouds: BTreeMap<String, Known>,
+}
+
+/// What a shelf remembers of a cloud.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Known {
+    /// SHA-256 of what it was told last.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    told: String,
+    /// Since when it has been asked in vain while another cloud answered; 0 when it answers.
+    #[serde(skip_serializing_if = "is_never")]
+    silent_since: u64,
+    /// The progress files there whose contents are in here already, by their SHA-256. They are
+    /// written down together with what they have brought, and are not heard again: the file of a
+    /// phone in a drawer lies there for ever, and would hold back a page for ever.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    taken: BTreeSet<String>,
+}
+
+/// A cloud that has been silent for longer than this is not waited for, see `Shelf::waits_for`.
+pub const SILENT: u64 = 24 * 3600;
+
+/// The progress files of one cloud, for `Shelf::take`.
+pub(crate) struct Files<'a> {
+    pub cloud: Kind,
+    /// All that lie there, and those that were heard now, by their SHA-256.
+    pub listed: &'a BTreeSet<String>,
+    pub heard: BTreeSet<String>,
 }
 
 fn is_never(time: &u64) -> bool {
@@ -210,6 +267,12 @@ impl Reading {
                 self.peers.entry(book.clone()).or_default().entry(device).or_default().merge(counters);
             }
         }
+    }
+
+    /// There is another text on the shelf: a place that did not fit before may fit now, so every file is heard once more.
+    fn hear_anew(&mut self) -> bool {
+        let taken = self.clouds.values_mut().map(|cloud| std::mem::take(&mut cloud.taken));
+        taken.filter(|taken| !taken.is_empty()).count() > 0
     }
 
     /// The page of this book has got its answer, or is another one now.
@@ -236,6 +299,10 @@ pub struct Shelf {
     reading: Reading,
     /// Places Moon+ Reader cannot take, by book: not offered again from there.
     moon_refused: BTreeMap<String, (usize, usize)>,
+    /// Progress files that cannot be read, as they were told of last.
+    broken: BTreeMap<Kind, BTreeSet<String>>,
+    /// For checks: there is no disk, see `in_memory`.
+    in_memory: bool,
 }
 
 /// How many seconds the clock of the shelves runs ahead: only checks move it.
@@ -259,7 +326,7 @@ pub fn now() -> u64 {
 
 /// Writes a file so that a crash or a power cut leaves the old one or the new one, never half of
 /// it: the new one is on the disk before it takes the place of the old one.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Trouble> {
     let temp = path.with_extension(format!("{:x}.tmp", rand::random::<u64>()));
     let result = (|| -> std::io::Result<()> {
         let mut file = fs::File::create(&temp)?;
@@ -271,10 +338,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
-    result.map_err(|e| format!("Не удалось сохранить данные: {e}"))
+    result.map_err(|e| Trouble::new(Code::Save).because(e))
 }
 
-pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Trouble> {
     write_atomic(path, &serde_json::to_vec(value).map_err(|e| e.to_string())?)
 }
 
@@ -283,16 +350,16 @@ pub(crate) fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, St
 }
 
 /// Book ids are SHA-256 digests; anything else must not reach the file system.
-pub(crate) fn checked_id(id: &str) -> Result<&str, String> {
+pub(crate) fn checked_id(id: &str) -> Result<&str, Trouble> {
     if id.is_empty() || id.len() > 80 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("Неизвестная книга".into());
+        return Err(Code::UnknownBook.into());
     }
     Ok(id)
 }
 
 /// Does the work for every number below `count` on a few threads: a book is hundreds of small
 /// files, and waiting for the disk after each of them takes most of the time.
-fn side_by_side(count: usize, work: impl Fn(usize) -> Result<(), String> + Sync) -> Result<(), String> {
+fn side_by_side(count: usize, work: impl Fn(usize) -> Result<(), Trouble> + Sync) -> Result<(), Trouble> {
     let next = AtomicUsize::new(0);
     let run = || {
         std::iter::from_fn(|| Some(next.fetch_add(1, Ordering::Relaxed)).filter(|n| *n < count)).try_for_each(&work).inspect_err(|_| {
@@ -304,19 +371,19 @@ fn side_by_side(count: usize, work: impl Fn(usize) -> Result<(), String> + Sync)
     std::thread::scope(|scope| {
         let threads: Vec<_> = (1..threads).map(|_| scope.spawn(run)).collect();
         let own = run();
-        threads.into_iter().map(|thread| thread.join().unwrap_or_else(|_| Err("Не удалось сохранить книгу".into()))).fold(own, Result::and)
+        threads.into_iter().map(|thread| thread.join().unwrap_or_else(|_| Err(Code::SaveBook.into()))).fold(own, Result::and)
     })
 }
 
 /// Writes the chapters and pictures of a book into a new folder, and its file when there is
 /// one. `book.json` is left to the caller: it comes last, a folder without it is unfinished.
-pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result<Entry, String> {
+pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result<Entry, Trouble> {
     use base64::Engine;
     let images = folder.join("img");
-    fs::create_dir_all(&images).map_err(|e| format!("Не удалось сохранить книгу: {e}"))?;
+    fs::create_dir_all(&images).map_err(|e| Trouble::new(Code::SaveBook).because(e))?;
     // The same picture is often used many times; store it once. One that is no picture is left
     // out, one that cannot be written (a full disk) is a failure of the whole book.
-    let save_image = |data: &str| -> Result<Option<String>, String> {
+    let save_image = |data: &str| -> Result<Option<String>, Trouble> {
         let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(data) else { return Ok(None) };
         let name = books::digest(&raw)[..24].to_owned();
         let path = images.join(&name);
@@ -338,6 +405,7 @@ pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result
             links: chapter.links.clone(),
             typed: chapter.typed,
             forms: chapter.forms.clone(),
+            unnamed: chapter.unnamed,
         };
         for image in &chapter.images {
             if let Some(file) = save_image(&image.data)? {
@@ -351,6 +419,7 @@ pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result
     }
     Ok(Entry {
         id: book.id.clone(),
+        editions: Vec::new(),
         title: book.title.clone(),
         author: book.author.clone(),
         format: book.format.clone(),
@@ -365,6 +434,7 @@ pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result
             .map(|c| ChapterEntry {
                 title: c.title.clone(),
                 length: c.text.chars().count(),
+                unnamed: c.unnamed,
             })
             .collect(),
         toc: book.toc.clone(),
@@ -381,8 +451,8 @@ pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result
 }
 
 /// Every book there is, by its id. A shelf may have a thousand of them, each with a file of its own.
-fn entries(root: &Path) -> Result<BTreeMap<String, Entry>, String> {
-    let folders: Vec<_> = fs::read_dir(root).map_err(|e| e.to_string())?.flatten().collect();
+fn entries(root: &Path) -> Result<BTreeMap<String, Entry>, Trouble> {
+    let folders: Vec<_> = fs::read_dir(root).map_err(|e| Trouble::new(Code::Library).because(e))?.flatten().collect();
     let books = Mutex::new(BTreeMap::new());
     side_by_side(folders.len(), |n| {
         // Folders of interrupted imports have no book.json and are skipped.
@@ -399,17 +469,16 @@ fn entries(root: &Path) -> Result<BTreeMap<String, Entry>, String> {
 impl Shelf {
     /// Opens the library in `dir`, creating it on the first start. The device
     /// identifier used in the statistics is created once and kept.
-    pub fn open(dir: &Path, device_prefix: &str) -> Result<Self, String> {
+    pub fn open(dir: &Path, device_prefix: &str) -> Result<Self, Trouble> {
         let root = dir.join("books");
-        fs::create_dir_all(&root).map_err(|e| format!("Папка библиотеки недоступна: {e}"))?;
+        fs::create_dir_all(&root).map_err(|e| Trouble::new(Code::Library).because(e))?;
         let reading_path = dir.join("reading.json");
         // Neither a damaged file nor one that cannot be read now may be silently replaced by an
         // empty one: only where there is none a library begins.
         let mut reading: Reading = match read_patiently(&reading_path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| format!("Файл прогресса повреждён, чтение остановлено: {e}"))?,
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| Trouble::new(Code::PlacesDamaged).because(e))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Reading::default(),
-            Err(e) => return Err(format!("Файл прогресса недоступен, чтение остановлено: {e}")),
+            Err(e) => return Err(Trouble::new(Code::PlacesHeld).because(e)),
         };
         // Up to version 0.4.0 bookmarks were only listed in the positions.
         for record in reading.progress.values() {
@@ -422,6 +491,8 @@ impl Shelf {
             books,
             reading: Reading::default(),
             moon_refused: BTreeMap::new(),
+            broken: BTreeMap::new(),
+            in_memory: false,
         };
         files::finish_moving(&mut reading, &shelf.books);
         if reading.device.is_empty() {
@@ -458,7 +529,7 @@ impl Shelf {
     /// stays with the old one. `installed_at` is when the app was first installed
     /// here (0 when nobody knows): a library of a version without marks that
     /// holds something older was copied as well.
-    pub fn settle(&mut self, mark: &str, installed_at: u64) -> Result<(), String> {
+    pub fn settle(&mut self, mark: &str, installed_at: u64) -> Result<(), Trouble> {
         if mark.is_empty() || self.reading.installation == mark {
             return Ok(());
         }
@@ -485,13 +556,28 @@ impl Shelf {
         self.dir.join("books").join(id)
     }
 
-    fn save(&self) -> Result<(), String> {
-        write_json(&self.dir.join("reading.json"), &self.reading)
+    /// For checks: a shelf of these books that never touches a disk, so that thousands of rounds can be tried in a moment.
+    #[doc(hidden)]
+    pub fn in_memory(device: &str, books: &[Entry]) -> Self {
+        let books = books.iter().map(|entry| (entry.id.clone(), entry.clone())).collect();
+        Self { dir: PathBuf::new(), books, reading: Reading::new(device.to_owned()), moon_refused: BTreeMap::new(), broken: BTreeMap::new(), in_memory: true }
+    }
+
+    /// For checks: what such a shelf is after the program was started anew.
+    #[doc(hidden)]
+    pub fn started_anew(&self) -> Self {
+        let written = serde_json::to_vec(&self.reading).expect("a file that can be written");
+        let reading = serde_json::from_slice(&written).expect("a file that can be read");
+        Self { reading, ..Self::in_memory(self.device(), &self.books.values().cloned().collect::<Vec<_>>()) }
+    }
+
+    fn save(&self) -> Result<(), Trouble> {
+        if self.in_memory { Ok(()) } else { write_json(&self.dir.join("reading.json"), &self.reading) }
     }
 
     /// Writes down once more what is known about the reading: after a change that could not be
     /// saved (a full disk) it is only in the memory, and the next change may come much later.
-    pub fn keep(&self) -> Result<(), String> {
+    pub fn keep(&self) -> Result<(), Trouble> {
         self.save()
     }
 
@@ -559,17 +645,16 @@ impl Shelf {
 
     /// Saves what the reader changed in the description of a book. Only the
     /// differences from the file are kept.
-    pub fn set_edits(&mut self, id: &str, edits: Edits) -> Result<Card, String> {
+    pub fn set_edits(&mut self, id: &str, edits: Edits) -> Result<Card, Trouble> {
         let id = checked_id(id)?;
-        let path = self.book_dir(id).join("book.json");
-        let entry = self.books.get_mut(id).ok_or("Неизвестная книга")?;
+        let entry = self.books.get_mut(id).ok_or(Code::UnknownBook)?;
         let meta = entry.meta.clone().unwrap_or_default();
         entry.edits = Edits {
             // Later than what it replaces, also when that comes from a device whose clock runs ahead.
             updated_at: now().max(entry.edits.updated_at + 1),
             ..edits.normalized(&entry.title, &entry.author, &meta, &entry.description)
         };
-        write_json(&path, &*entry)?;
+        self.write_entry(id)?;
         // The other devices get the change with the next exchange.
         self.reading.dirty = true;
         self.save()?;
@@ -577,8 +662,8 @@ impl Shelf {
         Ok(self.card(self.book(id)?))
     }
 
-    pub fn book(&self, id: &str) -> Result<&Entry, String> {
-        self.books.get(id).ok_or_else(|| "Неизвестная книга".into())
+    pub fn book(&self, id: &str) -> Result<&Entry, Trouble> {
+        self.books.get(id).ok_or(Code::UnknownBook.into())
     }
 
     /// Full path of an illustration or cover file of a book.
@@ -593,15 +678,31 @@ impl Shelf {
 
     /// Parses a book file and puts it on the shelf. Adding a book that is
     /// already there returns the existing entry.
-    pub fn add(&mut self, filename: &str, bytes: &[u8]) -> Result<Entry, String> {
+    pub fn add(&mut self, filename: &str, bytes: &[u8]) -> Result<Entry, Trouble> {
         self.add_parsed(filename, bytes, None)
     }
 
     /// The same for somebody who has parsed the file before he took the shelf: that takes
     /// seconds, and nobody else gets to the shelf meanwhile.
-    pub fn add_parsed(&mut self, filename: &str, bytes: &[u8], parsed: Option<Book>) -> Result<Entry, String> {
-        let id = books::digest(bytes);
-        if self.books.contains_key(&id) {
+    pub fn add_parsed(&mut self, filename: &str, bytes: &[u8], parsed: Option<Book>) -> Result<Entry, Trouble> {
+        self.add_edition(filename, bytes, parsed, None)
+    }
+
+    fn identity(&self, digest: &str) -> Option<&str> {
+        self.books.values().find(|e| e.id == digest || e.editions.iter().any(|v| v == digest))
+            .map(|e| e.id.as_str()).or_else(|| self.reading.aliases.get(digest).map(String::as_str))
+    }
+
+    pub(crate) fn add_edition(&mut self, filename: &str, bytes: &[u8], parsed: Option<Book>, linked: Option<&str>) -> Result<Entry, Trouble> {
+        let digest = books::digest(bytes);
+        let known = self.identity(&digest);
+        if linked.is_some_and(|id| known.is_some_and(|found| id != found)
+            || self.books.get(id).is_some_and(|e| e.file_id() != digest)) {
+            // Only a confirmed update may change the installed file.
+            return Err(Code::ChangedSince.into());
+        }
+        let id = checked_id(known.or(linked).unwrap_or(&digest))?.to_owned();
+        if self.books.get(&id).is_some_and(|e| e.file_id() == digest) {
             self.complete(&id, filename, bytes)?;
         }
         if self.books.get(&id).is_some_and(|e| e.hidden) {
@@ -612,11 +713,15 @@ impl Shelf {
         }
         let folder = self.book_dir(&id);
         let staging = self.staging(&id);
-        let book = match parsed.filter(|book| book.id == id) {
+        let book = match parsed.filter(|book| book.id == digest) {
             Some(book) => book,
             None => books::import_bytes(&folder.join("source"), filename, bytes)?,
         };
         let result = unpack(&staging, &book, Some(bytes)).and_then(|mut entry| {
+            if digest != id {
+                entry.editions.push(digest);
+                entry.id.clone_from(&id);
+            }
             // What a reader wrote about it, here before or on another device.
             entry.edits = self.reading.foreign_edits.get(&id).cloned().unwrap_or_default();
             // Written last: a folder without book.json is an unfinished import.
@@ -633,31 +738,35 @@ impl Shelf {
         let _ = fs::remove_dir_all(&folder);
         if let Err(error) = move_patiently(&staging, &folder) {
             let _ = fs::remove_dir_all(&staging);
-            return Err(format!("Не удалось сохранить книгу: {error}"));
+            return Err(Trouble::new(Code::SaveBook).because(error));
         }
         self.books.insert(id, entry.clone());
+        if self.reading.hear_anew() {
+            // The book is there also when this cannot be written now.
+            let _ = self.save();
+        }
         Ok(entry)
     }
 
     /// Adds a file to a shelf that others need meanwhile: it is parsed before the shelf is
     /// taken, which takes seconds for a large one.
-    pub fn add_beside(shelf: &Mutex<Self>, filename: &str, bytes: &[u8]) -> Result<Entry, String> {
+    pub fn add_beside(shelf: &Mutex<Self>, filename: &str, bytes: &[u8]) -> Result<Entry, Trouble> {
         let lock = || shelf.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let known = lock().book(&books::digest(bytes)).is_ok();
+        let known = lock().identity(&books::digest(bytes)).is_some();
         let parsed = if known { None } else { Some(books::import_bytes(Path::new(filename), filename, bytes)?) };
         lock().add_parsed(filename, bytes, parsed)
     }
 
-    fn write_entry(&self, id: &str) -> Result<(), String> {
-        let entry = self.books.get(id).ok_or("Неизвестная книга")?;
-        write_json(&self.book_dir(id).join("book.json"), entry)
+    fn write_entry(&self, id: &str) -> Result<(), Trouble> {
+        let entry = self.books.get(id).ok_or(Code::UnknownBook)?;
+        if self.in_memory { Ok(()) } else { write_json(&self.book_dir(id).join("book.json"), entry) }
     }
 
     /// Takes a book off the shelf but keeps it on the device: its files,
     /// position and bookmarks stay; adding or downloading it brings it back.
-    pub fn hide(&mut self, id: &str) -> Result<(), String> {
+    pub fn hide(&mut self, id: &str) -> Result<(), Trouble> {
         let id = checked_id(id)?;
-        self.books.get_mut(id).ok_or("Неизвестная книга")?.hidden = true;
+        self.books.get_mut(id).ok_or(Code::UnknownBook)?.hidden = true;
         self.write_entry(id)?;
         if self.reading.last_book.as_deref() == Some(id) {
             self.reading.last_book = None;
@@ -667,30 +776,26 @@ impl Shelf {
     }
 
     /// Puts a hidden book back on the shelf.
-    pub fn unhide(&mut self, id: &str) -> Result<Entry, String> {
+    pub fn unhide(&mut self, id: &str) -> Result<Entry, Trouble> {
         let id = checked_id(id)?;
-        let entry = self.books.get_mut(id).ok_or("Неизвестная книга")?;
+        let entry = self.books.get_mut(id).ok_or(Code::UnknownBook)?;
         entry.hidden = false;
         let entry = entry.clone();
         self.write_entry(id)?;
         Ok(entry)
     }
 
-    /// A book kept on the device but hidden from the shelf, by the Dropbox
-    /// content hash of its file.
-    pub fn hidden_by_dropbox_hash(&self, hash: &str) -> Option<String> {
-        self.books
-            .values()
-            .find(|e| e.hidden && e.dropbox_hash.as_deref() == Some(hash))
-            .map(|e| e.id.clone())
+    /// A book kept on the device but hidden from the shelf, by the contents of its file.
+    pub fn hidden_by(&self, contents: &Contents) -> Option<String> {
+        self.books.values().find(|entry| entry.hidden && entry.contents().is(contents)).map(|entry| entry.id.clone())
     }
 
     /// Deletes a book from the device. Its position, its bookmarks and what the reader
     /// wrote about it stay in `reading.json`, so adding the same file again continues
     /// where the reader stopped.
-    pub fn remove(&mut self, id: &str) -> Result<(), String> {
+    pub fn remove(&mut self, id: &str) -> Result<(), Trouble> {
         let id = checked_id(id)?;
-        let entry = self.books.get(id).ok_or("Неизвестная книга")?;
+        let entry = self.books.get(id).ok_or(Code::UnknownBook)?;
         let (last, edits) = (self.reading.last_book.as_deref() == Some(id), entry.edits.clone());
         let edited = edits.updated_at > 0;
         if last {
@@ -699,13 +804,16 @@ impl Shelf {
         if edited {
             self.reading.foreign_edits.insert(id.to_owned(), edits);
         }
-        if last || edited {
+        for digest in &entry.editions {
+            self.reading.aliases.insert(digest.clone(), id.to_owned());
+        }
+        if last || edited || !entry.editions.is_empty() {
             self.save()?;
         }
         // Without this file the rest is no book any more, wherever the deleting may stop. As long as
         // it is there the book is there, here and on the disk.
         let folder = self.book_dir(id);
-        files::remove_patiently(&folder.join("book.json")).map_err(|e| format!("Не удалось удалить книгу: {e}"))?;
+        files::remove_patiently(&folder.join("book.json")).map_err(|e| Trouble::new(Code::DeleteBook).because(e))?;
         self.books.remove(id);
         // A picture or a chapter that somebody just looks into (a virus scanner) is no reason to
         // keep the book: what cannot be deleted now is cleared up at the next start, see `tidy`.
@@ -714,13 +822,13 @@ impl Shelf {
         Ok(())
     }
 
-    pub fn chapter(&self, id: &str, index: usize) -> Result<StoredChapter, String> {
+    pub fn chapter(&self, id: &str, index: usize) -> Result<StoredChapter, Trouble> {
         let entry = self.book(checked_id(id)?)?;
         if index >= entry.chapters.len() {
-            return Err("В книге нет такой главы".into());
+            return Err(Code::NoChapter.into());
         }
         read_json(&self.book_dir(id).join(format!("c{index}.json")))
-            .map_err(|e| format!("Глава не читается: {e}"))
+            .map_err(|e| Trouble::new(Code::ChapterUnreadable).because(e))
     }
 
     /// The saved position of a book, if it fits the text on this shelf.
@@ -757,8 +865,8 @@ impl Shelf {
 
     /// The position record of a book, created at its start when missing. A
     /// record made for another text of the book is archived first.
-    fn record(&mut self, id: &str) -> Result<&mut Progress, String> {
-        let entry = self.books.get(id).ok_or("Неизвестная книга")?;
+    fn record(&mut self, id: &str) -> Result<&mut Progress, Trouble> {
+        let entry = self.books.get(id).ok_or(Code::UnknownBook)?;
         let fits = self
             .reading
             .progress
@@ -798,14 +906,14 @@ impl Shelf {
     }
 
     /// Marks the record of a book as changed on this device just now.
-    fn touch(&mut self, id: &str) -> Result<(), String> {
+    fn touch(&mut self, id: &str) -> Result<(), Trouble> {
         self.touch_only(id)?;
         self.save()
     }
 
     /// `touch` in the memory alone.
-    fn touch_only(&mut self, id: &str) -> Result<(), String> {
-        let entry = self.books.get(id).ok_or("Неизвестная книга")?.clone();
+    fn touch_only(&mut self, id: &str) -> Result<(), Trouble> {
+        let entry = self.books.get(id).ok_or(Code::UnknownBook)?.clone();
         let device = self.reading.device.clone();
         let record = self.record(id)?;
         record.percent = entry.fraction(record.chapter, record.offset);
@@ -822,7 +930,7 @@ impl Shelf {
     }
 
     /// Remembers that the book is being read, without changing its position.
-    pub fn opened(&mut self, id: &str) -> Result<Progress, String> {
+    pub fn opened(&mut self, id: &str) -> Result<Progress, Trouble> {
         let found = self.record(checked_id(id)?)?.clone();
         self.reading.last_book = Some(id.to_owned());
         self.reading.last_opened_at = now();
@@ -831,14 +939,14 @@ impl Shelf {
     }
 
     /// The place as far as the book reaches.
-    fn within(&self, id: &str, (chapter, offset): (usize, usize)) -> Result<(usize, usize), String> {
+    fn within(&self, id: &str, (chapter, offset): (usize, usize)) -> Result<(usize, usize), Trouble> {
         let entry = self.book(checked_id(id)?)?;
         let chapter = chapter.min(entry.chapters.len().saturating_sub(1));
         Ok((chapter, offset.min(entry.chapters.get(chapter).map_or(0, |c| c.length))))
     }
 
     /// Whether the place kept here is still the one the reader knows of.
-    fn stands_at(&mut self, id: &str, place: (usize, usize)) -> Result<bool, String> {
+    fn stands_at(&mut self, id: &str, place: (usize, usize)) -> Result<bool, Trouble> {
         let record = self.record(checked_id(id)?)?;
         let kept = (record.chapter, record.offset);
         Ok(self.within(id, kept)? == self.within(id, place)?)
@@ -854,7 +962,7 @@ impl Shelf {
     /// read is kept beside it, also over the end of the program: `count_pages` gives it back.
     pub fn move_position(
         &mut self, id: &str, from: (usize, usize), to: (usize, usize), sure: bool,
-    ) -> Result<Option<Progress>, String> {
+    ) -> Result<Option<Progress>, Trouble> {
         if !self.stands_at(id, from)? {
             return Ok(None);
         }
@@ -886,7 +994,7 @@ impl Shelf {
     /// The other devices were asked after these pages were turned, and what they have read since
     /// is merged. The pages that are still there were read last, and count from now on with the
     /// time they were read at. One that was turned since then waits for the next answer.
-    pub fn count_pages(&mut self, asked: &BTreeMap<String, u64>) -> Result<(), String> {
+    pub fn count_pages(&mut self, asked: &BTreeMap<String, u64>) -> Result<(), Trouble> {
         let device = self.reading.device.clone();
         let mut counted = false;
         for (id, read_at) in asked.iter().filter(|(id, read_at)| self.reading.unsure.get(*id) == Some(read_at)).collect::<Vec<_>>() {
@@ -937,13 +1045,22 @@ impl Shelf {
         }
     }
 
+    /// Leaves out what this device has said itself before. `merge` does not listen to it either, but when files are joined it would hide what
+    /// somebody else has read in the same second, and a page that waits would not give way to that.
+    pub(crate) fn without_echo(&self, places: &mut Vec<Progress>) {
+        places.retain(|said| {
+            let ours = self.reading.progress.get(&said.book_id).filter(|ours| ours.device == self.reading.device);
+            said.device != self.reading.device || ours.is_none_or(|ours| said.updated_at > ours.updated_at)
+        });
+    }
+
     /// There is nobody to ask: every page counts as it was read.
-    pub fn count_all_pages(&mut self) -> Result<(), String> {
+    pub fn count_all_pages(&mut self) -> Result<(), Trouble> {
         self.count_pages(&self.unsure_pages())
     }
 
     /// Puts the place of a book there, in the memory alone. False when it is there already.
-    fn turn_to(&mut self, id: &str, to: (usize, usize)) -> Result<bool, String> {
+    fn turn_to(&mut self, id: &str, to: (usize, usize)) -> Result<bool, Trouble> {
         let to = self.within(id, to)?;
         let record = self.record(id)?;
         if (record.chapter, record.offset) == to {
@@ -957,7 +1074,7 @@ impl Shelf {
 
     /// Nobody has read on elsewhere: the page the reader is on is read now. None when
     /// another place is kept here after all.
-    pub fn confirm_position(&mut self, id: &str, place: (usize, usize)) -> Result<Option<Progress>, String> {
+    pub fn confirm_position(&mut self, id: &str, place: (usize, usize)) -> Result<Option<Progress>, Trouble> {
         if !self.stands_at(id, place)? {
             return Ok(None);
         }
@@ -966,7 +1083,7 @@ impl Shelf {
     }
 
     /// Saves the page the reader is on.
-    pub fn set_position(&mut self, id: &str, chapter: usize, offset: usize) -> Result<Progress, String> {
+    pub fn set_position(&mut self, id: &str, chapter: usize, offset: usize) -> Result<Progress, Trouble> {
         if self.turn_to(id, (chapter, offset))? {
             self.save()?;
         }
@@ -975,7 +1092,7 @@ impl Shelf {
 
     /// Adds a bookmark at the position, or removes the one that is there.
     /// Returns whether the position is bookmarked now.
-    pub fn toggle_bookmark(&mut self, id: &str, chapter: usize, offset: usize) -> Result<bool, String> {
+    pub fn toggle_bookmark(&mut self, id: &str, chapter: usize, offset: usize) -> Result<bool, Trouble> {
         let place = (chapter, offset);
         let record = self.record(checked_id(id)?)?;
         let (text, added) = (record.text().to_owned(), !record.bookmarks.contains(&place));
@@ -991,7 +1108,7 @@ impl Shelf {
 
     /// Adds time and words read on this device to the counters of a book and
     /// to the hour they were read in (local, yyyymmddhh).
-    pub fn add_reading(&mut self, id: &str, seconds: f64, words: usize, hour: Hour) -> Result<(), String> {
+    pub fn add_reading(&mut self, id: &str, seconds: f64, words: usize, hour: Hour) -> Result<(), Trouble> {
         self.book(checked_id(id)?)?;
         if !seconds.is_finite() || seconds < 0. {
             return Ok(());
@@ -1036,12 +1153,101 @@ impl Shelf {
         &self.reading.history
     }
 
+    /// Something was read or changed here that not everybody has got yet. `owes` tells it for one cloud.
     pub fn dirty(&self) -> bool {
         self.reading.dirty
     }
 
+    fn known(&mut self, cloud: Kind) -> &mut Known {
+        self.reading.clouds.entry(cloud.key().to_owned()).or_default()
+    }
+
+    /// SHA-256 of what this device would tell now.
+    fn seal(&self) -> String {
+        serde_json::to_vec(&self.snapshot()).map_or_else(|_| String::new(), |bytes| books::digest(&bytes))
+    }
+
+    /// Whether this cloud has not got everything that is here: what was read or changed here, what came
+    /// from another cloud, and pages that still wait and have to be told with their own time. True for
+    /// a cloud that was never told anything. A large library takes some milliseconds: nothing to be
+    /// asked for every picture on the screen.
+    pub fn owes(&self, cloud: Kind) -> bool {
+        self.owes_any(&[cloud])
+    }
+
+    fn owes_any(&self, clouds: &[Kind]) -> bool {
+        let seal = if self.reading.unsure.is_empty() { self.seal() } else { return true };
+        clouds.iter().any(|cloud| self.reading.clouds.get(cloud.key()).is_none_or(|known| known.told.is_empty() || known.told != seal))
+    }
+
+    /// Whether a page turned now has to wait until this cloud has answered. Not once it has been silent
+    /// for more than `SILENT`: it was asked in vain while another cloud did answer. A device that was
+    /// without a network, or lay in a bag, cannot say that of anybody.
+    pub fn waits_for(&self, cloud: Kind) -> bool {
+        let since = self.reading.clouds.get(cloud.key()).map_or(0, |known| known.silent_since);
+        since == 0 || now().saturating_sub(since) <= SILENT
+    }
+
+    /// Who of these has answered in a round, and who has not. Changes the memory alone: what comes with
+    /// the answers is written down next.
+    pub(crate) fn answered(&mut self, yes: &[Kind], no: &[Kind]) {
+        yes.iter().for_each(|cloud| self.known(*cloud).silent_since = 0);
+        for cloud in no.iter().filter(|_| !yes.is_empty()) {
+            let now = now();
+            let since = &mut self.known(*cloud).silent_since;
+            // A clock that was set back would make a silence without an end.
+            *since = if *since == 0 { now } else { now.min(*since) };
+        }
+    }
+
+    /// Which of these progress files that cannot be read were not told of yet: one line for the journal each, not one in every round.
+    pub(crate) fn newly_broken(&mut self, cloud: Kind, broken: Vec<Trouble>) -> Vec<Trouble> {
+        let now = broken.iter().map(Trouble::to_string).collect();
+        let told = self.broken.insert(cloud, now).unwrap_or_default();
+        broken.into_iter().filter(|broken| !told.contains(&broken.to_string())).collect()
+    }
+
+    /// Somebody has signed out here: the shelf forgets when this cloud answered and what it was told. Nothing else changes.
+    pub fn left(&mut self, cloud: Kind) -> Result<(), Trouble> {
+        let known = self.known(cloud);
+        (known.told, known.silent_since) = (String::new(), 0);
+        self.save()
+    }
+
+    /// The progress files that need not be fetched: those that are in here already, and any that says just what this device would.
+    pub(crate) fn known_files(&self) -> BTreeSet<String> {
+        self.reading.clouds.values().flat_map(|known| known.taken.iter().cloned()).chain([self.seal()]).collect()
+    }
+
+    /// `merge` for a round: takes over what was heard, joined before, and writes down in one step what it was made of.
+    pub(crate) fn take(&mut self, said: Option<Snapshot>, files: Vec<Files>) -> Result<Vec<Progress>, Trouble> {
+        let replaced = match said {
+            Some(said) => self.merge_only(said)?,
+            None => Vec::new(),
+        };
+        for Files { cloud, listed, heard } in files {
+            let taken = &mut self.known(cloud).taken;
+            // What is gone from there, or has been written anew, never comes back.
+            taken.retain(|file| listed.contains(file));
+            taken.extend(heard);
+        }
+        self.save()?;
+        Ok(replaced)
+    }
+
+    /// This cloud has got everything that was here a moment ago; its file has the SHA-256 `file` now. `all` are the clouds somebody is
+    /// signed in to.
+    pub(crate) fn told(&mut self, cloud: Kind, file: String, all: &[Kind]) -> Result<(), Trouble> {
+        let known = self.known(cloud);
+        let news = known.taken.insert(file.clone()) | (known.told != file);
+        known.told = file;
+        let paid = self.reading.dirty && !self.owes_any(all);
+        self.reading.dirty &= !paid;
+        if news || paid { self.save() } else { Ok(()) }
+    }
+
     /// Call after the snapshot that was current at `sent` reached the cloud.
-    pub fn published(&mut self, sent: &Snapshot) -> Result<(), String> {
+    pub fn published(&mut self, sent: &Snapshot) -> Result<(), Trouble> {
         let same = serde_json::to_vec(sent).ok() == serde_json::to_vec(&self.snapshot()).ok();
         // A page that nobody was asked about has still to be told with its own time.
         if same && self.reading.dirty && self.reading.unsure.is_empty() {
@@ -1055,7 +1261,7 @@ impl Shelf {
     /// answer of the other devices: pages that wait for one go on waiting, and nothing in the file
     /// that is older than they are moves them. Tells for how many books it brought something, on
     /// this shelf or not.
-    pub fn merge_kept(&mut self, mut snapshot: Snapshot) -> Result<usize, String> {
+    pub fn merge_kept(&mut self, mut snapshot: Snapshot) -> Result<usize, Trouble> {
         for place in &mut snapshot.progress {
             if self.reading.unsure.get(&place.book_id).is_some_and(|read_at| place.updated_at <= *read_at) {
                 // No reading any more; its bookmarks still count.
@@ -1110,21 +1316,29 @@ impl Shelf {
 
     /// Takes over what the other devices reported. Returns the positions that
     /// were replaced, so the reader can be offered the way back.
-    pub fn merge(&mut self, snapshot: Snapshot) -> Result<Vec<Progress>, String> {
+    pub fn merge(&mut self, snapshot: Snapshot) -> Result<Vec<Progress>, Trouble> {
+        let replaced = self.merge_only(snapshot)?;
+        self.save()?;
+        Ok(replaced)
+    }
+
+    /// `merge` in the memory alone, but for edits of books on this shelf.
+    fn merge_only(&mut self, snapshot: Snapshot) -> Result<Vec<Progress>, Trouble> {
         let revisions: BTreeMap<String, String> = self
             .books
             .values()
             .map(|entry| (entry.id.clone(), entry.text_revision.clone()))
             .collect();
         let before = self.reading.progress.clone();
+        let waited = self.reading.unsure.clone();
         let mut snapshot = snapshot;
         let edits = std::mem::take(&mut snapshot.edits);
         let replaced = self.local().merge(&revisions, snapshot);
         replaced.iter().for_each(|id| self.reading.waits_no_more(id));
         self.merge_edits(&edits)?;
-        self.save()?;
-        // A book that was only opened has no place one could want to go back to.
-        Ok(replaced.into_iter().filter_map(|id| before.get(&id)).filter(|old| old.read_at() > 0).cloned().collect())
+        // A book that was only opened has no place one could want to go back to. A page that waits was read, whatever time it has yet.
+        let was_read = |old: &&Progress| old.read_at() > 0 || waited.contains_key(&old.book_id);
+        Ok(replaced.into_iter().filter_map(|id| before.get(&id)).filter(was_read).cloned().collect())
     }
 }
 
@@ -1150,7 +1364,7 @@ fn by_book(snapshot: &Snapshot) -> BTreeMap<String, String> {
 impl Shelf {
     /// Takes over newer edits of the other devices: for books on this shelf
     /// into their description, for the rest kept to be passed on.
-    fn merge_edits(&mut self, remote: &BTreeMap<String, Edits>) -> Result<(), String> {
+    fn merge_edits(&mut self, remote: &BTreeMap<String, Edits>) -> Result<(), Trouble> {
         let mut own: BTreeMap<String, Edits> = remote
             .keys()
             .filter_map(|id| Some((id.clone(), self.books.get(id)?.edits.clone())))
@@ -1186,12 +1400,82 @@ impl Shelf {
             .or_else(|| self.books.get(id)?.filename.clone())
     }
 
-    pub fn set_dropbox_name(&mut self, id: &str, name: &str) -> Result<(), String> {
+    pub fn set_dropbox_name(&mut self, id: &str, name: &str) -> Result<(), Trouble> {
         self.reading.dropbox_names.insert(id.to_owned(), name.to_owned());
         // The file is there now, perhaps for the first time: Moon+ Reader may know the
         // book, and a `.po` file that could not be used without it is read again.
         self.moon_refused.remove(id);
         self.reading.moon_unreadable.remove(id);
+        self.save()
+    }
+
+    pub(crate) fn track_dropbox(&mut self, files: &[RemoteFile]) -> Result<(), Trouble> {
+        let known = self.by_contents();
+        let mut changed = false;
+        for file in files.iter().filter(|f| f.cloud == Kind::Dropbox) {
+            let Some(hash) = &file.contents.dropbox else { continue };
+            let Some(id) = known.get(hash) else { continue };
+            if self.dropbox_name(id).is_none_or(|name| name.to_lowercase() != file.name.to_lowercase()) {
+                continue;
+            }
+            let state = (file.key.clone(), file.version.clone(), hash.clone());
+            if self.reading.dropbox_files.get(id) != Some(&state) {
+                self.reading.dropbox_files.insert(id.clone(), state);
+                self.reading.deferred.remove(id);
+                changed = true;
+            }
+        }
+        if changed { self.save()?; }
+        Ok(())
+    }
+
+    /// A known file may have moved. A different file at the same path can only
+    /// be proposed to the reader; it is never installed or linked by name alone.
+    pub(crate) fn dropbox_file<'a>(&self, id: &str, files: &'a [RemoteFile]) -> Option<&'a RemoteFile> {
+        let name = self.dropbox_name(id)?.to_lowercase();
+        let candidates = || files.iter().filter(|f| f.cloud == Kind::Dropbox);
+        if let Some((key, ..)) = self.reading.dropbox_files.get(id) {
+            if let Some(found) = candidates().find(|f| &f.key == key) {
+                return Some(found);
+            }
+        }
+        candidates().find(|f| f.name.to_lowercase() == name)
+    }
+
+    /// Local id, proposed Dropbox file and whether this device already deferred that revision.
+    pub fn edition_offers(&self, files: &[RemoteFile]) -> Vec<(String, RemoteFile, bool)> {
+        let candidates = || files.iter().filter(|f| f.cloud == Kind::Dropbox);
+        let by_key: BTreeMap<_, _> = candidates().map(|f| (&f.key, f)).collect();
+        if by_key.is_empty() { return Vec::new(); }
+        let by_name: BTreeMap<_, _> = candidates().map(|f| (f.name.to_lowercase(), f)).collect();
+        let known: BTreeSet<_> = self.books.values().filter_map(|e| e.dropbox_hash.as_ref()).collect();
+        let mut names = BTreeMap::<String, usize>::new();
+        for id in self.books.values().filter(|e| !e.hidden).map(|e| &e.id) {
+            if let Some(name) = self.dropbox_name(id) {
+                *names.entry(name.to_lowercase()).or_default() += 1;
+            }
+        }
+        self.books().into_iter().filter_map(|entry| {
+            let id = &entry.id;
+            // Before 0.7.2 the name was not recorded separately when it matched
+            // the local filename. Only offer a comparison for a unique card.
+            let tracked = self.reading.dropbox_files.get(id).and_then(|(key, ..)| by_key.get(key));
+            let file = *tracked.or_else(|| {
+                let name = self.dropbox_name(id)?.to_lowercase();
+                if names.get(&name) != Some(&1) { return None; }
+                by_name.get(&name)
+            })?;
+            let hash = file.contents.dropbox.as_ref()?;
+            if known.contains(hash) || file.version.is_empty() {
+                return None;
+            }
+            Some((id.clone(), file.clone(), self.reading.deferred.get(id) == Some(&file.version)))
+        }).collect()
+    }
+
+    pub fn defer_edition(&mut self, id: &str, version: &str) -> Result<(), Trouble> {
+        self.book(id)?;
+        self.reading.deferred.insert(id.to_owned(), version.to_owned());
         self.save()
     }
 
@@ -1203,18 +1487,21 @@ impl Shelf {
             .collect()
     }
 
-    /// Book id by the Dropbox content hash of its file.
-    pub fn by_dropbox_hash(&self) -> BTreeMap<String, String> {
-        self.books
-            .values()
-            .filter(|e| !e.hidden)
-            .filter_map(|e| Some((e.dropbox_hash.clone()?, e.id.clone())))
-            .collect()
+    /// Book id by either hash of its file, as a cloud tells them: see `Contents`.
+    pub fn by_contents(&self) -> BTreeMap<String, String> {
+        let shown = self.books.values().filter(|entry| !entry.hidden);
+        shown.flat_map(|entry| [Some(entry.file_id().to_owned()), entry.dropbox_hash.clone()].into_iter().flatten().map(|hash| (hash, entry.id.clone()))).collect()
+    }
+
+    /// The contents of every book here, also of one that was taken off the shelf.
+    pub(crate) fn contents(&self) -> impl Iterator<Item = Contents> + '_ {
+        self.books.values().map(Entry::contents)
     }
 
     fn moon_version(&self, entry: &Entry) -> moon::BookVersion {
         moon::BookVersion {
             id: entry.id.clone(),
+            file_id: entry.file_id().to_owned(),
             source: self.file_places(entry).iter().find(|path| path.is_file()).map(|path| path.to_string_lossy().into_owned()),
             chapter_map: entry.moon_chapters.clone(),
             dropbox_hash: entry.dropbox_hash.clone(),
@@ -1285,9 +1572,9 @@ impl Shelf {
     }
 
     /// Takes over new tablet positions: an unmoved device follows the tablet,
-    /// otherwise the side read most recently wins. Returns messages and the
-    /// positions that were replaced (for the way back).
-    pub fn apply_moon(&mut self, positions: Vec<MoonPosition>) -> Result<(Vec<String>, Vec<Progress>), String> {
+    /// otherwise the side read most recently wins. Returns lines for the journal and
+    /// the positions that were replaced (for the way back).
+    pub fn apply_moon(&mut self, positions: Vec<MoonPosition>) -> Result<(Vec<Line>, Vec<Progress>), Trouble> {
         let mut log = Vec::new();
         let mut replaced = Vec::new();
         for incoming in positions {
@@ -1300,7 +1587,7 @@ impl Shelf {
                 Err(error) => {
                     let known = (incoming.revision.clone(), incoming.modified);
                     if self.reading.moon_unreadable.insert(id, known.clone()) != Some(known) {
-                        log.push(format!("Moon+ Reader · «{}»: {error}", entry.title));
+                        log.push(error.clone().with("title", &entry.title).into());
                     }
                     continue;
                 }
@@ -1374,11 +1661,8 @@ impl Shelf {
             self.record(&id)?.updated_at = stamp;
             link.agreed = Some(stamp);
             self.reading.moon_links.insert(id.clone(), link);
-            log.push(format!(
-                "Moon+ Reader · «{}»: открыта позиция планшета, {:.1}%",
-                entry.title,
-                self.reading.progress[&id].percent * 100.
-            ));
+            let percent = format!("{:.1}", self.reading.progress[&id].percent * 100.);
+            log.push(Line::new(Code::MoonTaken).with("title", &entry.title).with("percent", percent));
         }
         self.save()?;
         Ok((log, replaced))
@@ -1421,7 +1705,7 @@ impl Shelf {
     }
 
     /// Records the result of a `.po` write.
-    pub fn moon_written(&mut self, written: moon::Written) -> Result<bool, String> {
+    pub fn moon_written(&mut self, written: moon::Written) -> Result<bool, Trouble> {
         let place = (written.chapter, written.offset);
         match written.result? {
             moon::Offered::Saved { revision, modified } => {
@@ -1801,8 +2085,10 @@ mod tests {
         kept["installation"] = "".into();
         fs::write(third.join("reading.json"), kept.to_string()).unwrap();
         let mut ours = Shelf::open(&third, "android").unwrap();
+        // Other tests move the clock meanwhile.
+        let before = now();
         ours.add("golden.fb2", &books::golden::fb2()).unwrap();
-        ours.settle("same device, new version", now() - 60).unwrap();
+        ours.settle("same device, new version", before - 60).unwrap();
         assert_eq!(ours.device(), old);
         fs::write(third.join("reading.json"), kept.to_string()).unwrap();
         let mut copy = Shelf::open(&third, "android").unwrap();
@@ -1858,6 +2144,22 @@ mod tests {
             assert_eq!((hours, place.chapter, place.offset, place.updated_at), (960., 1, 9, waits[&id]));
             assert_eq!(place.bookmarks, [(1, 3)]);
         }
+    }
+
+    #[test]
+    fn a_library_from_before_the_second_cloud_opens_and_so_does_one_with_a_third() {
+        let dir = folder();
+        fs::write(dir.join("reading.json"), r#"{"device":"android-1","seconds":{"b":90.5},"dirty":false}"#).unwrap();
+        let mut shelf = Shelf::open(&dir, "android").unwrap();
+        assert!(!shelf.dirty() && Kind::ALL.iter().all(|cloud| shelf.owes(*cloud) && shelf.waits_for(*cloud)));
+        shelf.told(Kind::Dropbox, shelf.seal(), &[Kind::Dropbox]).unwrap();
+        // Everything that was told and taken stands in the library.
+        let shelf = Shelf::open(&dir, "android").unwrap();
+        assert_eq!(Kind::ALL.map(|cloud| shelf.owes(cloud)), [false, true]);
+        let mut later: serde_json::Value = read_json(&dir.join("reading.json")).unwrap();
+        later["clouds"]["another"] = serde_json::json!({"told": "x", "more": 1});
+        write_json(&dir.join("reading.json"), &later).unwrap();
+        assert!(!Shelf::open(&dir, "android").unwrap().owes(Kind::Dropbox));
     }
 
     #[test]

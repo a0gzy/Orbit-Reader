@@ -7,6 +7,7 @@ use crate::{
 use gpui::SharedString;
 use orbit_core::{
     catalog::{Card, Edits, FileMeta, parse_index, parse_tags},
+    partner::Kind,
     shelf::Entry,
 };
 use std::{
@@ -14,12 +15,48 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Where a book lies that is not on this computer's shelf yet.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
-pub enum Away {
-    Dropbox,
+/// Where a book lies that is not on this computer's shelf yet: in the books folder, in one cloud or in both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
+pub struct Away {
     /// In the books folder: nothing has to be downloaded.
-    Folder,
+    pub folder: bool,
+    pub dropbox: bool,
+    pub drive: bool,
+}
+
+impl Away {
+    pub const FOLDER: Self = Self { folder: true, dropbox: false, drive: false };
+
+    /// In these clouds, and not in the folder.
+    pub fn of(clouds: impl IntoIterator<Item = Kind>) -> Self {
+        clouds.into_iter().fold(Self::default(), Self::and)
+    }
+
+    /// The same, and in this cloud too.
+    pub fn and(self, cloud: Kind) -> Self {
+        match cloud {
+            Kind::Dropbox => Self { dropbox: true, ..self },
+            Kind::Drive => Self { drive: true, ..self },
+        }
+    }
+
+    pub fn is_in(self, cloud: Kind) -> bool {
+        match cloud {
+            Kind::Dropbox => self.dropbox,
+            Kind::Drive => self.drive,
+        }
+    }
+
+    /// The clouds it lies in, Dropbox first.
+    pub fn clouds(self) -> impl Iterator<Item = Kind> {
+        Kind::ALL.into_iter().filter(move |cloud| self.is_in(*cloud))
+    }
+
+    /// The cloud it lies in, when there is only one.
+    pub fn only(self) -> Option<Kind> {
+        let mut clouds = self.clouds();
+        clouds.next().filter(|_| clouds.next().is_none())
+    }
 }
 
 /// The names of a book as a person types them.
@@ -83,6 +120,8 @@ pub(super) struct Facts {
     pub revision: String,
     /// By this Dropbox knows its contents.
     pub hash: Option<String>,
+    pub digest: Option<String>,
+    pub editions: Vec<String>,
     /// None for a book that is not here.
     pub file: Option<FileFacts>,
 }
@@ -97,6 +136,8 @@ impl Facts {
             edits: entry.edits.clone(),
             revision: entry.text_revision.clone(),
             hash: entry.dropbox_hash.clone(),
+            digest: Some(entry.file_id().into()),
+            editions: entry.editions.clone(),
             file: Some(FileFacts::of(folder, entry)),
         }
     }
@@ -113,6 +154,8 @@ impl Facts {
             edits,
             revision: String::new(),
             hash: book.hash.clone(),
+            digest: book.id.clone(),
+            editions: Vec::new(),
             file: None,
         }
     }

@@ -1,6 +1,8 @@
 package dev.orbit.reader.stats
 
 import dev.orbit.reader.core.BookReport
+import dev.orbit.reader.say.Language
+import dev.orbit.reader.say.Say
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,6 +27,19 @@ class BookHeadTest {
         assertEquals(listOf("34 главы", "8 ч 20 мин на всю книгу"), facts(book(0f, 0.0, 0, speed = 0)))
         // One chapter is no number to tell, and nobody can guess the time without a speed.
         assertTrue(facts(book(0f, 0.0, 0, speed = 0), chapters = 1, whole = 0, left = 0).isEmpty())
+    }
+
+    /** The number of the chapters is drawn apart from its word: together they are one phrase of the table, in every language. */
+    @Test
+    fun aNumberStandsOverItsWord() {
+        fun chapters(count: Int) = bookFacts(book(0f, 0.0, 0, speed = 0), count, 0, 0).single()
+        assertEquals(listOf(BookFact("21", "глава"), BookFact("34", "главы"), BookFact("1200", "глав")), listOf(21, 34, 1200).map(::chapters))
+        Say.language = Language.En
+        try {
+            assertEquals(listOf(BookFact("34", "chapters"), BookFact("1200", "chapters")), listOf(34, 1200).map(::chapters))
+        } finally {
+            Say.language = Language.Ru
+        }
     }
 
     @Test

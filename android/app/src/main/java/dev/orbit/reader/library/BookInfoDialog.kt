@@ -69,6 +69,7 @@ import dev.orbit.reader.core.BookEdit
 import dev.orbit.reader.core.BookInfo
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.core.ShelfNames
+import dev.orbit.reader.data.told
 import dev.orbit.reader.look.Drawer
 import dev.orbit.reader.look.Field
 import dev.orbit.reader.look.LampButton
@@ -83,15 +84,16 @@ import dev.orbit.reader.look.coverFilter
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.Say
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.grouped
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.DrawnCover
-import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.Stars
-import dev.orbit.reader.stats.counted
 import dev.orbit.reader.stats.duration
-import dev.orbit.reader.stats.grouped
 import dev.orbit.reader.stats.progress
 import dev.orbit.reader.stats.rememberCover
-import dev.orbit.reader.stats.short
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,8 +109,8 @@ import kotlinx.coroutines.withContext
 internal fun BookCard.asEdit(): BookEdit =
     BookEdit(title, author, series.orEmpty(), seriesIndex?.let(::numberTyped).orEmpty(), tags.joinToString(", "), favorite, category, rating)
 
-/** The number of a volume as one types it: exactly as it is, and without the blanks that make a large figure easier to read. */
-internal fun numberTyped(index: Float): String = if (index == floor(index)) index.toLong().toString() else index.toString().replace('.', ',')
+/** The number of a volume as one types it: exactly as it is, with the sign that the language has before the tenths, and without the blanks that make a large figure easier to read. */
+internal fun numberTyped(index: Float): String = if (index == floor(index)) index.toLong().toString() else index.toString().replace('.', decimal(0.5)[1])
 
 /** Words with the cursor behind the last of them. */
 private fun atEnd(text: String) = TextFieldValue(text, TextRange(text.length))
@@ -133,11 +135,12 @@ private class Draft(was: BookEdit) {
     val changes: List<String> get() = changesOf(before, edit)
 }
 
-/** What was changed, as it is called on the page. */
+/** What was changed, as it is called on the page. All of it stands inside a sentence. */
 internal fun changesOf(was: BookEdit, now: BookEdit): List<String> = listOfNotNull(
-    "название".takeIf { was.title != now.title }, "автор".takeIf { was.author != now.author }, "серия".takeIf { was.series != now.series },
-    "номер".takeIf { was.seriesIndex != now.seriesIndex }, "теги".takeIf { was.tags != now.tags }, "избранное".takeIf { was.favorite != now.favorite },
-    "категория".takeIf { was.category != now.category }, "оценка".takeIf { was.rating != now.rating },
+    if (was.title != now.title) t("app.library.info.title.in") else null, if (was.author != now.author) t("app.library.info.author.in") else null,
+    if (was.series != now.series) t("app.library.info.series.in") else null, if (was.seriesIndex != now.seriesIndex) t("app.library.info.number.in") else null,
+    if (was.tags != now.tags) t("app.library.info.tags.in") else null, if (was.favorite != now.favorite) t("app.library.info.favorite.in") else null,
+    if (was.category != now.category) t("app.library.info.category.in") else null, if (was.rating != now.rating) t("app.library.info.rating.in") else null,
 )
 
 /**
@@ -156,12 +159,12 @@ fun BookInfoDialog(library: OrbitLibrary, id: String, close: () -> Unit, saved: 
         answer.onSuccess { (book, used) ->
             names = used
             info = book
-        }.onFailure { failure = it.message ?: it.toString() }
+        }.onFailure { failure = told(it) }
     }
     val book = info
     if (book == null) {
         // It takes a moment; only when it does not come something is said.
-        failure?.let { Question("Информация не открылась", "Закрыть", close, close, no = null) { Words(it, sayLetters(15.5f, FontWeight.Medium)) } }
+        failure?.let { Question(t("app.library.info.failed"), t("app.library.info.failed.button"), close, close, no = null) { Words(it, sayLetters(15.5f, FontWeight.Medium)) } }
         return
     }
     val draft = remember(book) { Draft(book.card.asEdit()) }
@@ -180,12 +183,12 @@ fun BookInfoDialog(library: OrbitLibrary, id: String, close: () -> Unit, saved: 
                 done.onSuccess {
                     close()
                     saved()
-                }.onFailure { failure = it.message ?: it.toString() }
+                }.onFailure { failure = told(it) }
             }
         }
     }
     // A press beside the drawer is quickly done, and what was typed would be gone.
-    Drawer("Информация", { if (draft.changes.isEmpty()) close() else asking = true }, wide = 460.dp) {
+    Drawer(t("app.library.info"), { if (draft.changes.isEmpty()) close() else asking = true }, wide = 460.dp) {
         val typing = remember { mutableStateOf<NameField?>(null) }
         BoxWithConstraints(Modifier.weight(1f, fill = false)) {
             // Above the keyboard of a phone that lies there is room for the field and the names it may take, and for nothing else.
@@ -197,17 +200,17 @@ fun BookInfoDialog(library: OrbitLibrary, id: String, close: () -> Unit, saved: 
                 if (!low || typing.value == null) Row(
                     Modifier.fillMaxWidth().padding(start = 14.dp, end = 20.dp, top = 6.dp, bottom = 14.dp), Arrangement.End, Alignment.CenterVertically
                 ) {
-                    PlainButton("Отмена", colour = { quiet }, action = close)
+                    PlainButton(t("app.library.info.cancel.button"), colour = { quiet }, action = close)
                     Spacer(Modifier.width(6.dp))
-                    LampButton("Сохранить", high = 48.dp, large = false, enabled = !saving, action = ::save)
+                    LampButton(t("app.library.info.save.button"), high = 48.dp, large = false, enabled = !saving, action = ::save)
                 }
             }
         }
     }
-    if (asking) Question("Сохранить изменения?", "Сохранить", { asking = false; save() }, { asking = false }, no = "Вернуться") {
-        Words("Изменено: " + draft.changes.joinToString(", "), sayLetters(15.5f, FontWeight.Medium, 22f))
+    if (asking) Question(t("app.library.info.ask"), t("app.library.info.save.button"), { asking = false; save() }, { asking = false }, no = t("app.library.info.ask.back.button")) {
+        Words(t("app.library.info.ask.changed", "names" to listed(draft.changes)), sayLetters(15.5f, FontWeight.Medium, 22f))
         // Not beside the two answers: on a small phone three of them have no room in one line.
-        PlainButton("Закрыть без сохранения", Modifier.padding(top = 6.dp).offset(x = (-14).dp), colour = { if (eink) text else soft }) {
+        PlainButton(t("app.library.info.ask.drop.button"), Modifier.padding(top = 6.dp).offset(x = (-14).dp), colour = { if (eink) text else soft }) {
             asking = false
             close()
         }
@@ -267,7 +270,7 @@ private fun Opinion(draft: Draft, card: BookCard, names: ShelfNames?, typing: Mu
         // Whoever writes down a category means a favourite.
         NameField(names?.categories.orEmpty(), false, { draft.category }) { draft.category = it; if (it.text.isNotBlank()) draft.favorite = true }
     }
-    NameInput(category, typing, "Категория избранного", hint = "Например, перечитать")
+    NameInput(category, typing, t("app.library.info.category"), hint = t("app.library.info.category.hint"))
 }
 
 /** The cover of a book on the shelf, or the drawn one in its colours. */
@@ -293,21 +296,21 @@ private fun Fields(draft: Draft, book: BookInfo, names: ShelfNames?, typing: Mut
     Field(
         // A long title is seen as a whole, but a line of its own it does not begin.
         draft.title, { draft.title = it.replace("\n", " ") }, Modifier.typed(title, typing),
-        label = "Название", hint = book.fileTitle, about = inFile(draft.title, book.fileTitle), single = false, options = next
+        label = t("app.library.info.title"), hint = book.fileTitle, about = inFile(draft.title, book.fileTitle), single = false, options = next
     )
     Spacer(Modifier.height(14.dp))
-    NameInput(author, typing, "Автор", hint = book.fileAuthor, about = inFile(draft.author.text, book.fileAuthor))
+    NameInput(author, typing, t("app.library.info.author"), hint = book.fileAuthor, about = inFile(draft.author.text, book.fileAuthor))
     Spacer(Modifier.height(14.dp))
     Row(verticalAlignment = Alignment.Top) {
-        NameInput(series, typing, "Серия", Modifier.weight(1f))
+        NameInput(series, typing, t("app.library.info.series"), Modifier.weight(1f))
         Spacer(Modifier.width(10.dp))
         Field(
             draft.number, { draft.number = it }, Modifier.width(88.dp).typed(number, typing),
-            label = "Номер", options = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next)
+            label = t("app.library.info.number"), options = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next)
         )
     }
     Spacer(Modifier.height(14.dp))
-    NameInput(tags, typing, "Теги через запятую", options = KeyboardOptions(imeAction = ImeAction.Done))
+    NameInput(tags, typing, t("app.library.info.tags"), options = KeyboardOptions(imeAction = ImeAction.Done))
 }
 
 @Composable
@@ -323,12 +326,12 @@ private fun Favourite(on: Boolean, press: () -> Unit) {
     ) {
         Sign(Signs.HEART, size = 26.dp, line = 1.7f, filled = on) { if (on) lamp else if (eink) text else quiet }
         Spacer(Modifier.width(12.dp))
-        Words(if (on) "В${NBSP}избранном" else "Добавить в${NBSP}избранное", sayLetters(16f))
+        Words(if (on) t("app.library.book.liked") else t("app.library.info.like"), sayLetters(16f))
     }
 }
 
 /** "В файле: …" under a field that was changed. */
-private fun inFile(value: String, file: String): String? = if (value.trim() != file && file.isNotBlank() && value.isNotBlank()) "В${NBSP}файле: $file" else null
+private fun inFile(value: String, file: String): String? = if (value.trim() != file && file.isNotBlank() && value.isNotBlank()) t("app.library.info.file.says", "text" to file) else null
 
 // ---- Names that were used before.
 
@@ -410,7 +413,7 @@ private fun Offered(field: NameField?) {
                 Modifier
                     .ground(shape) { if (eink) room else well }
                     .clip(shape)
-                    .clickable(role = Role.Button, onClickLabel = "Подставить") {
+                    .clickable(role = Role.Button, onClickLabel = t("app.library.info.take.spoken")) {
                         if (field == null || value == null) return@clickable
                         val (text, cursor) = taken(field.names, value.text, name, field.list, value.selection.end)
                         field.put(TextFieldValue(text, TextRange(cursor)))
@@ -432,26 +435,26 @@ internal data class Known(val about: String, val value: String)
 /** "12,3 МБ". */
 internal fun megabytes(bytes: ULong): String {
     val size = bytes.toDouble() / 1_000_000
-    return if (size >= 1) String.format(Locale.forLanguageTag("ru"), "%.1f", size) + "${NBSP}МБ" else "${(bytes.toLong() / 1000).coerceAtLeast(1)}${NBSP}КБ"
+    return if (size >= 1) t("app.library.size.mb", "n" to decimal(size)) else t("app.library.size.kb", "n" to (bytes.toLong() / 1000).coerceAtLeast(1))
 }
 
 /** Everything about the file and the reading of a book, without what nobody knows. `added`: the day it came to the shelf, in words. */
 internal fun knownOf(book: BookInfo, added: String): List<Known> = buildList {
     val card = book.card
-    if (card.percent > 0f || card.started) add(Known("Прочитано", "${progress(card.percent)}$NBSP%"))
-    if (book.readingSeconds >= 60) add(Known("Время чтения", duration(book.readingSeconds)))
-    if (book.wordsRead > 0uL) add(Known("Прочитано слов", grouped(book.wordsRead.toLong())))
-    if (card.chapters > 0u) add(Known("Длина", counted(card.chapters.toLong(), "глава", "главы", "глав")))
-    if (card.missing > 0u) add(Known("Повреждено", lostOf(card)))
-    if (added.isNotEmpty()) add(Known("Добавлена", added))
-    add(Known("Файл", listOf(card.format, megabytes(card.size)).filter { it.isNotEmpty() }.joinToString(", ")))
-    if (book.filename.isNotEmpty()) add(Known("Имя файла", book.filename))
+    if (card.percent > 0f || card.started) add(Known(t("app.library.info.read"), t("ui.percent", "n" to progress(card.percent))))
+    if (book.readingSeconds >= 60) add(Known(t("app.library.info.time"), duration(book.readingSeconds)))
+    if (book.wordsRead > 0uL) add(Known(t("app.library.info.words"), grouped(book.wordsRead.toLong())))
+    if (card.chapters > 0u) add(Known(t("app.library.info.length"), many("ui.chapters", card.chapters.toLong())))
+    if (card.missing > 0u) add(Known(t("app.library.info.damaged"), lostOf(card)))
+    if (added.isNotEmpty()) add(Known(t("app.library.info.added"), added))
+    add(Known(t("app.library.info.file"), listed(listOf(card.format, megabytes(card.size)).filter { it.isNotEmpty() })))
+    if (book.filename.isNotEmpty()) add(Known(t("app.library.info.file.name"), book.filename))
 }
 
 @Composable
 private fun About(book: BookInfo) {
     Rule(Modifier.padding(vertical = 18.dp))
-    val added = remember(book) { if (book.addedAt == 0uL) "" else DateFormat.getDateInstance(DateFormat.LONG, Locale.forLanguageTag("ru")).format(Date(book.addedAt.toLong() * 1000)) }
+    val added = remember(book) { if (book.addedAt == 0uL) "" else DateFormat.getDateInstance(DateFormat.LONG, Locale.forLanguageTag(Say.language.tag)).format(Date(book.addedAt.toLong() * 1000)) }
     for ((about, value) in remember(book, added) { knownOf(book, added) }) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).semantics(mergeDescendants = true) {}) {
             Words(about, sayLetters(14.5f, FontWeight.Medium), Modifier.width(132.dp)) { quiet }
@@ -459,7 +462,7 @@ private fun About(book: BookInfo) {
         }
     }
     if (book.card.description.isBlank()) return
-    Words("О${NBSP}чём книга", figureLetters(21f), Modifier.padding(top = 20.dp, bottom = 6.dp))
+    Words(t("app.library.info.description"), figureLetters(21f), Modifier.padding(top = 20.dp, bottom = 6.dp))
     Words(book.card.description.trim(), sayLetters(15.5f, FontWeight.Medium, 23f)) { if (dark) text.copy(alpha = 0.9f) else text }
 }
 

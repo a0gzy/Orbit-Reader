@@ -2,6 +2,7 @@ package dev.orbit.reader.stats
 
 import dev.orbit.reader.core.BookMap
 import dev.orbit.reader.core.DayTotal
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
@@ -383,7 +384,7 @@ internal fun chaptersInWords(names: List<ChapterName>, chapters: IntRange): Stri
     val numbers = chapters.map { names[it].number }.filter { it.isNotEmpty() }
     return when {
         numbers.isEmpty() -> ""
-        numbers.size == 1 -> "глава$NBSP${numbers[0]}"
-        else -> "главы$NBSP${numbers.first()}–${numbers.last()}"
+        numbers.size == 1 -> t("app.charts.chapter.in", "n" to numbers[0])
+        else -> t("app.charts.chapters.in", "from" to numbers.first(), "to" to numbers.last())
     }
 }

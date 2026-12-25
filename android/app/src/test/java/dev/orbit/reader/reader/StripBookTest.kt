@@ -53,6 +53,11 @@ class StripBookTest {
         assertEquals("7${NBSP}ч${NBSP}14${NBSP}мин", minutesShort(434))
         assertEquals("Вернуться на${NBSP}34$NBSP%", wayBackWords(0.341f, 0.71f))
         assertEquals("Вернуться на${NBSP}34,1$NBSP%", wayBackWords(0.341f, 0.348f))
+        assertEquals("34$NBSP%", wayBackWords(0.341f, 0.71f, whole = false))
+        // Always one place, or the numbers at the foot of the page would tremble.
+        assertEquals(listOf("34,0$NBSP%", "0,0$NBSP%", "100,0$NBSP%"), listOf(0.34f, 0f, 1f).map(::exactPercent))
+        assertEquals("Закладка, глава 12, 34 %", listed("Закладка", null, "глава 12", "", "34 %"))
+        assertEquals("", listed(null))
     }
 
     // ---- What a finger means.

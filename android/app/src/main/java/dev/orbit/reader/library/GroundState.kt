@@ -45,8 +45,8 @@ private const val REACHES = 190f
 
 /** What the shelf is laid out from, as the screen says it. */
 internal class Scenery(
-    val frame: Frame, val shelf: Shelf, val open: String?, val spines: Map<SpineKey, Spine>, val pull: PullOut, val whole: String,
-    val nameWidth: (String) -> Float, val noteWidth: (String) -> Float, val aside: (String) -> Float = { 0f },
+    val frame: Frame, val shelf: Shelf, val open: String?, val spines: Map<SpineKey, Spine>, val pull: PullOut, val whole: ShelfName,
+    val nameWidth: (String) -> Float, val noteWidth: (String) -> Float, val aside: Float = 0f,
 )
 
 /** What a finger wants that holds a book: this one out of the shelf, or none. `reached`: how far it went, `from`: where its way goes on after news. */

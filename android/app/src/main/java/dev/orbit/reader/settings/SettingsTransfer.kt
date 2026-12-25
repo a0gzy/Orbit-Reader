@@ -30,6 +30,9 @@ import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Fetched
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.Updates
+import dev.orbit.reader.data.cloudsName
+import dev.orbit.reader.data.named
+import dev.orbit.reader.data.told
 import dev.orbit.reader.look.LampButton
 import dev.orbit.reader.look.LocalLayers
 import dev.orbit.reader.look.PlainButton
@@ -40,7 +43,8 @@ import dev.orbit.reader.look.SoftButton
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.Say
+import dev.orbit.reader.say.t
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -52,9 +56,9 @@ import java.util.Locale
 /** The settings taken along to another device, and new versions of the program. */
 @Composable
 internal fun MovePart(settings: Settings, cloud: Cloud, updates: Updates, connect: () -> Unit) = Column(Modifier.fillMaxWidth()) {
-    Group("Перенос настроек") { SettingsTransfer(settings, cloud, connect) }
+    Group(t("app.settings.transfer")) { SettingsTransfer(settings, cloud, connect) }
     Spacer(Modifier.height(34.dp))
-    Group("Обновления") { UpdateControls(settings, updates) }
+    Group(t("app.settings.updates")) { UpdateControls(settings, updates) }
 }
 
 /**
@@ -75,7 +79,7 @@ fun SettingsTransfer(settings: Settings, cloud: Cloud, connect: (() -> Unit)? = 
         try {
             pending = settings.readExport(text)
         } catch (failure: IllegalArgumentException) {
-            layers.say(failure.message ?: "Файл не подходит")
+            layers.say(failure.message ?: t("app.settings.transfer.file.wrong"))
         }
     }
 
@@ -83,9 +87,9 @@ fun SettingsTransfer(settings: Settings, cloud: Cloud, connect: (() -> Unit)? = 
         if (uri == null) return@rememberLauncherForActivityResult
         try {
             context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(written().toByteArray(Charsets.UTF_8)) }
-            layers.say("Настройки сохранены в файл")
+            layers.say(t("app.settings.transfer.file.saved"))
         } catch (failure: Exception) {
-            layers.say("Не удалось сохранить: ${failure.message}")
+            layers.say(t("app.settings.transfer.file.saved.not", "why" to (failure.message ?: failure)))
         }
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -94,59 +98,73 @@ fun SettingsTransfer(settings: Settings, cloud: Cloud, connect: (() -> Unit)? = 
             // Settings are small; anything big is not a settings file.
             context.contentResolver.openInputStream(uri)?.use { input -> String(input.readNBytesCompat(1_000_000), Charsets.UTF_8) }
         } catch (failure: Exception) {
-            layers.say("Не удалось прочитать файл: ${failure.message}")
+            layers.say(t("app.settings.transfer.file.unread", "why" to (failure.message ?: failure)))
             null
         }
         if (text != null) offer(text)
     }
 
     Column {
-        Way(Signs.PAPER, "Файл", "Шрифт, цвета, поля, кнопки, имена и вид полки", { save.launch("orbit-settings-${SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())}.json") }) {
+        Way(Signs.PAPER, t("app.settings.transfer.file"), t("app.settings.transfer.file.hint"), { save.launch("orbit-settings-${SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())}.json") }) {
             open.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
         }
         Between()
-        if (cloud.signedIn) Way(Signs.CLOUD, "Dropbox", "То же самое, чтобы взять на другом устройстве", {
-            busy = true
-            cloud.saveSettings(written()) { error ->
-                busy = false
-                layers.say(if (error == null) "Настройки сохранены в Dropbox" else "Dropbox: $error")
+        for ((at, kind) in cloud.connected.map { it.kind }.withIndex()) {
+            if (at > 0) Between()
+            Way(Signs.CLOUD, cloudsName(listOf(kind)), t("app.settings.transfer.cloud.hint"), {
+                busy = true
+                cloud.saveSettings(kind, written()) { error ->
+                    busy = false
+                    layers.say(if (error == null) t("app.cloud.journal.settings", *named(kind)) else t("app.settings.transfer.cloud.failed", "why" to error, *named(kind)))
+                }
+            }, enabled = !busy) {
+                busy = true
+                cloud.loadSettings(kind) { result ->
+                    busy = false
+                    result.onSuccess { text -> if (text == null) layers.say(t("app.settings.transfer.cloud.empty", *named(kind))) else offer(text) }
+                        .onFailure { layers.say(t("app.settings.transfer.cloud.failed", "why" to told(it), *named(kind))) }
+                }
             }
-        }, enabled = !busy) {
-            busy = true
-            cloud.loadSettings { result ->
-                busy = false
-                result.onSuccess { text -> if (text == null) layers.say("В Dropbox ещё нет сохранённых настроек") else offer(text) }
-                    .onFailure { layers.say("Dropbox: ${it.message ?: it}") }
-            }
-        } else Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        }
+        if (!cloud.signedIn) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             Sign(Signs.CLOUD)
             Spacer(Modifier.width(14.dp))
-            Words("Dropbox не${NBSP}подключён", sayLetters(16f), Modifier.weight(1f)) { quiet }
-            if (connect != null) SoftButton("Подключить", action = connect)
+            Words(t("cloud.none"), sayLetters(16f), Modifier.weight(1f)) { quiet }
+            if (connect != null) SoftButton(t("app.settings.transfer.connect.button"), action = connect)
         }
     }
 
     pending?.let { exported ->
-        val saved = if (exported.saved > 0) DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(exported.saved)) else "неизвестно когда"
-        Question("Загрузить настройки?", "Загрузить", {
+        val saved = if (exported.saved > 0) DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, dates()).format(Date(exported.saved)) else null
+        val device = exported.device.ifBlank { null }
+        val from = when {
+            saved != null && device != null -> t("app.settings.transfer.ask.from", "when" to saved, "device" to device)
+            device != null -> t("app.settings.transfer.ask.from.no.time", "device" to device)
+            saved != null -> t("app.settings.transfer.ask.from.no.device", "when" to saved)
+            else -> t("app.settings.transfer.ask.from.nowhere")
+        }
+        Question(t("app.settings.transfer.ask"), t("app.settings.transfer.load.button"), {
             settings.applyExport(exported) { key -> File(key.removePrefix("file:")).exists() }
             pending = null
-            layers.say("Настройки загружены")
+            layers.say(t("app.settings.transfer.loaded"))
         }, { pending = null }) {
-            Words("Сохранены $saved, ${exported.device.ifBlank { "устройство не указано" }}.", sayLetters(16f, FontWeight.Medium))
+            Words(from, sayLetters(16f, FontWeight.Medium))
             Spacer(Modifier.height(8.dp))
-            Words("Нынешние настройки чтения и полки заменятся этими.", sayLetters(16f, FontWeight.Medium)) { quiet }
+            Words(t("app.settings.transfer.ask.about"), sayLetters(16f, FontWeight.Medium)) { quiet }
         }
     }
 }
+
+/** Dates speak the language of the app; where that is the one of the device, they are written as in its country. */
+private fun dates(): Locale = Locale.getDefault().takeIf { it.language == Say.language.code } ?: Locale.forLanguageTag(Say.language.tag)
 
 /** One place settings can be kept in: there and back. Where there is no room beside its words, the buttons take a line of their own. */
 @Composable
 private fun Way(sign: String, name: String, about: String, save: () -> Unit, enabled: Boolean = true, load: () -> Unit) = Thing(
     name, about, sign,
     {
-        SoftButton("Загрузить", enabled = enabled, action = load)
-        SoftButton("Сохранить", enabled = enabled, action = save)
+        SoftButton(t("app.settings.transfer.load.button"), enabled = enabled, action = load)
+        SoftButton(t("app.settings.transfer.save.button"), enabled = enabled, action = save)
     },
 )
 
@@ -191,21 +209,26 @@ private fun InputStream.readNBytesCompat(limit: Int): ByteArray {
 private fun UpdateControls(settings: Settings, updates: Updates) {
     val latest = updates.latest
     Column {
-        Toggle("Проверять обновления", settings.checkUpdates, hint = "На GitHub, при запуске, до двух раз в день") { settings.checkUpdates = it }
+        Toggle(t("app.settings.updates.check"), settings.checkUpdates, hint = t("app.settings.updates.check.hint")) { settings.checkUpdates = it }
         Between()
         val file = updates.fetched
-        val (version, about) = versionTold(updates.version, latest?.version, updates.status, file)
+        val (version, about) = versionTold(updates.version, latest?.version, updates.checked, file)
         Thing(version, about, null) {
             // What comes then is asked and shown in one dialog, see UpdateDialog.
-            if (latest != null) LampButton(when (file) { null -> "Обновить"; is Fetched.Coming -> "Показать"; is Fetched.Ready -> "Установить"; is Fetched.Failed -> "Ещё раз" }, high = 44.dp, large = false) {
+            val next = when (file) {
+                null -> t("app.settings.version.get.button")
+                is Fetched.Coming -> t("app.settings.version.show.button")
+                is Fetched.Ready -> t("app.settings.version.install.button")
+                is Fetched.Failed -> t("app.settings.version.again.button")
+            }
+            if (latest != null) LampButton(next, high = 44.dp, large = false) {
                 if (file is Fetched.Failed) updates.update()
                 updates.offer()
             }
             // A newer version that was found does not take away the way to look again.
-            if (file !is Fetched.Coming) SoftButton(if (updates.checking) "Проверяем…" else if (latest == null) "Проверить сейчас" else "Проверить", enabled = !updates.checking) {
-                updates.check(manual = true)
-            }
-            PlainButton("Все версии", colour = { quiet }) { updates.open(null) }
+            val look = if (updates.checking) t("app.settings.version.checking.button") else if (latest == null) t("app.settings.version.check.now.button") else t("app.settings.version.check.button")
+            if (file !is Fetched.Coming) SoftButton(look, enabled = !updates.checking) { updates.check(manual = true) }
+            PlainButton(t("app.settings.version.all.button"), colour = { quiet }) { updates.open(null) }
         }
     }
 }

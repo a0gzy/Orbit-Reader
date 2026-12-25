@@ -81,13 +81,14 @@ import dev.orbit.reader.look.edged
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import dev.orbit.reader.ui.lockLabel
 import kotlin.math.roundToInt
+import dev.orbit.reader.data.cloudsName
 
-// The bar above: where one is, search, new books, the sign of Dropbox, the lock of the screen, settings. What does not fit goes into a menu.
+// The bar above: where one is, search, new books, the sign of the clouds, the lock of the screen, settings. What does not fit goes into a menu.
 
-/** How the exchange with Dropbox goes, as far as its sign tells it. */
+/** How the exchange with the clouds goes, as far as its sign tells it. */
 enum class Exchange {
     /** Nobody is signed in. */
     Off,
@@ -95,7 +96,7 @@ enum class Exchange {
     Fine,
     /** The last round did not work; it will be tried again. */
     Failed,
-    /** Dropbox asks to sign in again. */
+    /** A cloud asks to sign in again. */
     Refused,
 }
 
@@ -118,7 +119,7 @@ internal data class BarPlan(
 internal fun barPlan(room: Float, right: Float, scene: Scene, small: Boolean, cloud: Boolean, name: Float, tabs: Float, add: Float, status: Float, urgent: Boolean = false): BarPlan {
     val sign = 48f
     if (scene == Scene.Phone) {
-        // Search, statistics, Dropbox and the menu stay in any case; the shelf itself needs a button when it has no line of its own.
+        // Search, statistics, the clouds and the menu stay in any case; the shelf itself needs a button when it has no line of its own.
         val fixed = 28f + sign * 3 + (if (cloud) sign else 0f) + (if (small) sign else 0f)
         val plus = if (small) BarPlan.AddAs.Menu else BarPlan.AddAs.Sign
         return BarPlan(fixed + (if (plus == BarPlan.AddAs.Sign) sign else 0f) + name <= room, false, false, plus, false, lock = false, settings = false, stats = true, tools = small)
@@ -165,7 +166,7 @@ fun UpperBar(
         barPlan(
             frame.bar.width, right = if (frame.scene == Scene.Wide) frame.bar.right - frame.x - 26f else frame.bar.width,
             frame.scene, small = frame.tools.height <= 0f && !shelf.bare, cloud = exchange != Exchange.Off,
-            name = say("Orbit", 25f) + 14f, tabs = say("БиблиотекаСтатистика", 16.5f) + 78f, add = say(addWords(busy), 15.5f) + 34f,
+            name = say("Orbit", 25f) + 14f, tabs = say(t("ui.nav.library") + t("ui.nav.stats"), 16.5f) + 78f, add = say(addWords(busy), 15.5f) + 34f,
             status = if (said == null) 9999f else say(said, 14f) + 10f, urgent = exchange == Exchange.Refused,
         )
     }
@@ -210,8 +211,8 @@ fun UpperBar(
             if (plan.name) Words("Orbit", titleLetters(23f, FontWeight.Normal), Modifier.padding(start = 10.dp), maxLines = 1, softWrap = false) { title }
             if (plan.tabs) {
                 Spacer(Modifier.width(18.dp))
-                Tab("Библиотека", on = true, state::toOpen)
-                Tab("Статистика", on = false, hands.stats)
+                Tab(t("ui.nav.library"), on = true, state::toOpen)
+                Tab(t("ui.nav.stats"), on = false, hands.stats)
             }
             Spacer(Modifier.weight(1f))
             // There is nothing to look for on an empty shelf.
@@ -219,7 +220,7 @@ fun UpperBar(
             if (shelf.bare) Spacer(Modifier.width(1.dp))
             else if (plan.field) SearchPill(shelf, state, query, search, plan.grows, typed, typing)
             else Stacked(Modifier.onGloballyPositioned { from = it.boundsInParent() }) {
-                RoundButton(Signs.SEARCH, "Найти книгу") {
+                RoundButton(Signs.SEARCH, t("app.library.search.button.spoken")) {
                     types = true
                     searching = true
                 }
@@ -229,10 +230,10 @@ fun UpperBar(
                 BarPlan.AddAs.Sign -> PlusButton(busy, hands.add)
                 BarPlan.AddAs.Menu -> {}
             }
-            if (exchange != Exchange.Off) CloudButton(exchange, said, plan.status) { hands.dropbox() }
-            if (plan.stats) RoundButton(Signs.STATS, "Статистика", action = hands.stats)
+            if (exchange != Exchange.Off) CloudButton(exchange, said, status, plan.status) { hands.toClouds() }
+            if (plan.stats) RoundButton(Signs.STATS, t("ui.nav.stats"), action = hands.stats)
             if (plan.lock) LockButton(settings, hands)
-            if (plan.settings) RoundButton(Signs.TUNE, "Настройки", action = hands.settings)
+            if (plan.settings) RoundButton(Signs.TUNE, t("ui.nav.settings"), action = hands.settings)
             if (plan.tools) DrawerButton(hidesBooks(settings, onlyCloud)) { toolsOpen = true }
             if (!plan.settings) MoreButton(settings, hands, plan.add == BarPlan.AddAs.Menu, busy, exchange == Exchange.Off)
         }
@@ -241,13 +242,13 @@ fun UpperBar(
     if (toolsOpen) ToolsDrawer(shelf, settings, state, onlyCloud, showCloud) { toolsOpen = false }
 }
 
-private fun addWords(busy: Boolean) = if (busy) "Добавляем…" else "Добавить книгу"
+private fun addWords(busy: Boolean) = if (busy) t("app.library.adding.short") else t("ui.add")
 
-/** "Синхронизировано 23 декабря", as short as it goes; null when a sign is enough. */
+/** "Обмен был в 12:40", as short as it goes; null when a sign is enough. */
 internal fun statusWords(exchange: Exchange, status: String?): String? = when (exchange) {
     Exchange.Off -> null
-    Exchange.Running -> "Сверяемся…"
-    Exchange.Refused -> "Войти заново"
+    Exchange.Running -> t("app.library.cloud.running.short")
+    Exchange.Refused -> t("app.library.cloud.refused.short")
     Exchange.Failed, Exchange.Fine -> status?.takeIf { it.isNotBlank() && it.length <= 34 }
 }
 
@@ -327,15 +328,14 @@ private fun PlusButton(busy: Boolean, action: () -> Unit) {
     RoundButton(Signs.PLUS, addWords(busy), round, signSize = if (busy) 17.dp else 23.dp) { if (!busy) action() }
 }
 
-/** The sign of Dropbox, on a wide screen with words. While the exchange runs a small planet goes round in it. */
+/** The sign of the clouds, on a wide screen with words. While the exchange runs a small planet goes round in it. */
 @Composable
-private fun CloudButton(exchange: Exchange, words: String?, wide: Boolean, action: () -> Unit) {
+private fun CloudButton(exchange: Exchange, words: String?, status: String?, wide: Boolean, action: () -> Unit) {
     val look = LocalLook.current
     val trouble = exchange == Exchange.Refused || exchange == Exchange.Failed
     val label = when (exchange) {
-        Exchange.Running -> "Dropbox, идёт обмен"
-        Exchange.Refused -> "Dropbox просит войти заново"
-        else -> "Dropbox" + if (words == null) "" else ", $words"
+        Exchange.Running -> t("cloud.busy")
+        else -> status ?: t("app.cloud.all")
     }
     val turn = rememberTurn(exchange == Exchange.Running)
     Row(
@@ -373,15 +373,15 @@ private fun LockButton(settings: Settings, hands: Hands) {
 
 /** What a phone has no room for in its bar. */
 @Composable
-private fun MoreButton(settings: Settings, hands: Hands, add: Boolean, busy: Boolean, dropbox: Boolean) {
+private fun MoreButton(settings: Settings, hands: Hands, add: Boolean, busy: Boolean, clouds: Boolean) {
     var at by remember { mutableStateOf<Rect?>(null) }
     var place by remember { mutableStateOf(Rect.Zero) }
-    Stacked(Modifier.onGloballyPositioned { place = it.boundsInWindow() }) { RoundButton(Signs.MORE, "Ещё", signSize = 24.dp) { at = place } }
+    Stacked(Modifier.onGloballyPositioned { place = it.boundsInWindow() }) { RoundButton(Signs.MORE, t("app.library.more.spoken"), signSize = 24.dp) { at = place } }
     at?.let { spot ->
         Menu(spot, { at = null }, listOfNotNull(
             if (add) Line(addWords(busy), Signs.PLUS) { if (!busy) hands.add() } else null,
-            Line("Настройки", Signs.TUNE) { hands.settings() },
-            if (dropbox) Line("Dropbox", Signs.CLOUD) { hands.dropbox() } else null,
+            Line(t("ui.nav.settings"), Signs.TUNE) { hands.settings() },
+            if (clouds) Line(cloudsName(hands.clouds), Signs.CLOUD) { hands.toClouds() } else null,
             Line(lockLabel(settings.screenLock), if (settings.screenLock == ScreenLock.Free) Signs.SCREEN else Signs.HELD) { hands.lockScreen() },
         ))
     }
@@ -406,8 +406,9 @@ private fun SearchPill(
             }
     ) {
         // Letters of any size: rather a shorter word than half of a long one.
-        val whole = rememberSpinePens().smallLetters.width(LOOK_FOR) * 16.5f * LocalDensity.current.fontScale <= FIELD - 62f
-        SearchField(shelf, state, query, search, cross = false, hint = if (whole) LOOK_FOR else "Найти книгу") { search("") }
+        val long = t("app.library.search.hint")
+        val whole = rememberSpinePens().smallLetters.width(long) * 16.5f * LocalDensity.current.fontScale <= FIELD - 62f
+        SearchField(shelf, state, query, search, cross = false, hint = if (whole) long else t("app.library.search.hint.short")) { search("") }
     }
 }
 
@@ -436,7 +437,7 @@ private fun GrownSearch(
 }
 
 @Composable
-private fun SearchField(shelf: Shelf, state: ShelfState, query: String, search: (String) -> Unit, cross: Boolean, hint: String = LOOK_FOR, leave: () -> Unit) {
+private fun SearchField(shelf: Shelf, state: ShelfState, query: String, search: (String) -> Unit, cross: Boolean, hint: String = t("app.library.search.hint"), leave: () -> Unit) {
     val focus = LocalFocusManager.current
     Field(
         query, search, Modifier.fillMaxWidth().then(if (LocalLook.current.goal.eink) Modifier else Modifier.edged(RoundedCornerShape(22.dp))),
@@ -449,7 +450,7 @@ private fun SearchField(shelf: Shelf, state: ShelfState, query: String, search: 
         }),
         after = if (!cross && query.isEmpty()) null else ({
             if (query.isNotBlank()) Words(foundWords(shelf), sayLetters(14f), Modifier.padding(start = 8.dp), maxLines = 1, softWrap = false) { quiet }
-            RoundButton(Signs.CROSS, "Закрыть поиск", size = 42.dp, signSize = 20.dp) {
+            RoundButton(Signs.CROSS, t("app.library.search.close.spoken"), size = 42.dp, signSize = 20.dp) {
                 focus.clearFocus()
                 leave()
             }
@@ -457,7 +458,5 @@ private fun SearchField(shelf: Shelf, state: ShelfState, query: String, search: 
     )
 }
 
-private const val LOOK_FOR = "Книга, автор, серия"
-
 /** "3 из 11". */
-internal fun foundWords(shelf: Shelf): String = "${shelf.books.distinctBy { it.id }.size} из$NBSP${shelf.counts.here + shelf.counts.cloud}"
+internal fun foundWords(shelf: Shelf): String = t("app.library.search.found", "n" to shelf.books.distinctBy { it.id }.size, "all" to (shelf.counts.here + shelf.counts.cloud))

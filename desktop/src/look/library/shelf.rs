@@ -328,7 +328,7 @@ impl Library {
         const WIDE: f32 = FLAP - 26.;
         let index = key.0;
         let (own, spine) = (palette::own(index), &self.spines[index]);
-        let (comes, folder) = (self.coming.share(index).filter(|_| self.coming.comes(index)), fetch::in_folder(book));
+        let (comes, folder) = (self.coming.share(index).filter(|_| self.coming.comes(index)), in_folder(book));
         let note = match book.state {
             State::Reading => fill("library.left", &[("span", &numbers::span(book.minutes_left))]),
             _ if comes.is_some() => t(if folder { "library.coming.folder" } else { "library.coming" }),
@@ -548,7 +548,8 @@ impl Library {
     /// Words in the middle of the ground, and the way back to all books.
     fn told_on_ground(&self, what: &str, how: &str, c: &Night, cx: &mut Context<Self>) -> Div {
         let all = pill("all", t("ui.show.all"), c).mt(px(16.)).on_click(cx.listener(|this, _, _, cx| this.show_all(cx)));
-        Self::on_ground(self.zone(), t(what), t(how), all, c)
+        // One of these sentences names a line of the menu of a book.
+        Self::on_ground(self.zone(), t(what), fill(how, &[("button", &t("ui.favorite.on"))]), all, c)
     }
 
     fn on_ground(zone: f32, what: SharedString, how: SharedString, way: Stateful<Div>, c: &Night) -> Div {

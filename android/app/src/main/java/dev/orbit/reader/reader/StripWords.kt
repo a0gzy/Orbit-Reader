@@ -69,8 +69,8 @@ import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sheet
 import dev.orbit.reader.look.soft
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.ChapterName
-import dev.orbit.reader.stats.NBSP
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -81,9 +81,9 @@ import kotlinx.coroutines.launch
 // The words of the strip: the minutes to the end of the chapter and of the book, the way back after a jump, the plate over the finger. A finger
 // runs over hundreds of chapters, so what changes with it is only drawn: nothing of it is composed or laid out in such a frame but a new name.
 
-internal const val TO_CHAPTER = "до конца главы"
-private const val TO_BOOK = "до конца книги"
-private const val RETURN = "вернуться"
+private val toChapter get() = t("ui.to.chapter")
+private val toBook get() = t("ui.to.book")
+private val returning get() = t("app.reader.back.under.percent.short")
 
 /** Beside a button for a finger the words begin after this. */
 private const val AIR = 4f
@@ -229,7 +229,7 @@ private fun RowBack(offer: Offer, frame: StripFrame, wide: Boolean, modifier: Mo
         if (wide) Words(words.said, sayLetters(15f), maxLines = 1, softWrap = false)
         else Column {
             Words(words.percent, figureLetters(frame.figures), maxLines = 1, softWrap = false) { title }
-            Words(RETURN, sayLetters(frame.say, FontWeight.Medium), maxLines = 1, softWrap = false) { text }
+            Words(returning, sayLetters(frame.say, FontWeight.Medium), maxLines = 1, softWrap = false) { text }
         }
     }
 }
@@ -278,9 +278,9 @@ internal fun BoxScope.Minutes(
     fun say(words: String, letters: TextStyle) = with(density) { measurer.measure(words, letters, softWrap = false, maxLines = 1).size.width.toDp().value }
     fun figure(words: String) = strong.wide(words, frame.figures * density.fontScale)
     val small = sayLetters(frame.say, FontWeight.Medium)
-    val (first, second, returns) = remember(frame, density, strong) { Triple(say(TO_CHAPTER, small), say(TO_BOOK, small), say(RETURN, small)) }
+    val (first, second, returns) = remember(frame, density, strong) { Triple(say(toChapter, small), say(toBook, small), say(returning, small)) }
     // Under a running finger the figures grow and shrink: their field has room for all of them.
-    val longest = figure("88 ч 88 мин")
+    val longest = figure(longestTime())
     // The words need a little less height than a finger.
     val high = maxOf(frame.wordsHigh, TOUCH.value)
     val y = frame.wordsTop - top - (high - frame.wordsHigh) / 2
@@ -300,12 +300,18 @@ internal fun BoxScope.Minutes(
 
     val row = Modifier.offset(y = y.dp).height(high.dp)
     Row(row.align(Alignment.TopStart).padding(start = frame.side.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundButton(Signs.BEFORE, "Предыдущая глава", Modifier.alpha(if (chapter > 0) 1f else 0.35f)) { hands.step(-1) }
-        Left({ told()?.first }, left?.first, TO_CHAPTER, frame, maxOf(first, longest), false, "Содержание", { if (instead) 1f - offer.there.value else 1f }, !instead, hands.contents)
+        RoundButton(Signs.BEFORE, t("app.reader.chapter.before"), Modifier.alpha(if (chapter > 0) 1f else 0.35f)) { hands.step(-1) }
+        Left(
+            { told()?.first }, left?.first, toChapter, { t("app.reader.left.chapter.spoken", "time" to it) }, frame, maxOf(first, longest), false, t("ui.contents"),
+            { if (instead) 1f - offer.there.value else 1f }, !instead, hands.contents,
+        )
     }
     Row(row.align(Alignment.TopEnd).padding(end = frame.sideEnd.dp), verticalAlignment = Alignment.CenterVertically) {
-        Left({ told()?.second }, left?.second, TO_BOOK, frame, maxOf(second, longest), true, "Статистика книги", { 1f }, true, hands.statistics)
-        RoundButton(Signs.AFTER, "Следующая глава", Modifier.alpha(if (chapter + 1 < count) 1f else 0.35f)) { hands.step(+1) }
+        Left(
+            { told()?.second }, left?.second, toBook, { t("app.reader.left.book.spoken", "time" to it) }, frame, maxOf(second, longest), true, t("app.reader.statistics"),
+            { 1f }, true, hands.statistics,
+        )
+        RoundButton(Signs.AFTER, t("app.reader.chapter.next"), Modifier.alpha(if (chapter + 1 < count) 1f else 0.35f)) { hands.step(+1) }
     }
     if (!frame.roomy && shown && back != null) {
         val wide = if (whole) sentence else compact
@@ -314,14 +320,16 @@ internal fun BoxScope.Minutes(
     }
 }
 
+/** `words` stand under the time; `whole` is the sentence with it, for those who hear the page. */
 @Composable
 private fun Left(
-    told: () -> Int?, rest: Int?, words: String, frame: StripFrame, wide: Float, end: Boolean, leads: String, seen: () -> Float, enabled: Boolean, open: () -> Unit,
+    told: () -> Int?, rest: Int?, words: String, whole: (time: String) -> String, frame: StripFrame, wide: Float, end: Boolean, leads: String, seen: () -> Float,
+    enabled: Boolean, open: () -> Unit,
 ) = Column(
     Modifier
         .graphicsLayer { alpha = seen() }
         .fillMaxHeight().clip(RoundedCornerShape(12.dp)).clickable(rest != null && enabled, onClickLabel = leads, role = Role.Button, onClick = open)
-        .semantics { if (rest != null) contentDescription = "${minutesShort(rest)} $words" }
+        .semantics { if (rest != null) contentDescription = whole(minutesShort(rest)) }
         .padding(horizontal = AIR.dp),
     verticalArrangement = Arrangement.Center, horizontalAlignment = if (end) Alignment.End else Alignment.Start
 ) {
@@ -368,12 +376,12 @@ private class PlateWords(private val measurer: TextMeasurer, private val strong:
         val own = book.names.getOrNull(chapter) ?: ChapterName("", "")
         val percent = exactPercent(share)
         line = when (now.what) {
-            What.Chapter -> listOfNotNull(book.minutes(chapter, speed).takeIf { it > 0 }?.let(::minutesShort), percent)
-            What.Here -> listOf("Вы здесь", percent)
-            What.Back -> listOf("Вы были здесь", percent)
-            What.Mark -> listOfNotNull("Закладка", own.number.takeIf { it.isNotEmpty() }?.let { "глава$NBSP$it" }, percent)
-            What.Place -> listOfNotNull(percent, left.takeIf { it > 0 }?.let { "ещё ${minutesShort(it)}" })
-        }.joinToString(", ")
+            What.Chapter -> listed(book.minutes(chapter, speed).takeIf { it > 0 }?.let(::minutesShort), percent)
+            What.Here -> listed(t("app.reader.plate.here"), percent)
+            What.Back -> listed(t("app.reader.plate.was.here"), percent)
+            What.Mark -> listed(t("app.reader.plate.mark"), own.number.takeIf { it.isNotEmpty() }?.let { t("app.reader.chapter.number.in", "n" to it) }, percent)
+            What.Place -> listed(percent, left.takeIf { it > 0 }?.let { t("ui.more", "time" to minutesShort(it)) })
+        }
         val mark = scene.flags.words.getOrNull(now.mark)
         flag = mark != null
         number = if (flag) "" else own.number

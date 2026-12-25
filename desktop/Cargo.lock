@@ -3551,7 +3551,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-desktop"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "gpui",
  "gpui_platform",

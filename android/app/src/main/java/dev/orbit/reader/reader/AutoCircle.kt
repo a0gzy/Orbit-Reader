@@ -59,9 +59,11 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.grouped
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import dev.orbit.reader.settings.AUTO_SLIDER_END
 import dev.orbit.reader.stats.Finger
-import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.scrub
 import kotlin.math.PI
 import kotlin.math.cos
@@ -103,7 +105,7 @@ fun AutoCircle(
         val still = LocalLook.current.still
         AnimatedVisibility(hint || asking, enter = if (still) EnterTransition.None else fadeIn(), exit = if (still) ExitTransition.None else fadeOut()) {
             Box(Modifier.floating(RoundedCornerShape(17.dp), 6.dp).padding(horizontal = 14.dp, vertical = 7.dp)) {
-                Words(if (asking) "Сверяем место с Dropbox…" else "$speed${NBSP}слов в${NBSP}минуту", sayLetters(14f), maxLines = 1)
+                Words(if (asking) t("app.reader.auto.asking") else many("ui.speed", speed), sayLetters(14f), maxLines = 1)
             }
         }
         // It grows with every frame, but so little that nobody sees it: one goes on in steps, and draws only those.
@@ -113,7 +115,7 @@ fun AutoCircle(
                 .size(TOUCH)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = toggle)
-                .semantics { contentDescription = "Пауза авточтения" }
+                .semantics { contentDescription = t("app.reader.auto.pause.spoken") }
                 // In the ink of the page and pale: it stands beside the text the whole time.
                 .drawBehind { orbit(way, color) }
         )
@@ -146,29 +148,29 @@ private fun Resting(
         .width((286 * LocalDensity.current.fontScale.coerceIn(1f, 1.2f)).dp).padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 14.dp),
     horizontalAlignment = Alignment.CenterHorizontally
 ) {
-    Words("Авточтение на паузе", titleLetters(18f), maxLines = 1) { title }
+    Words(t("app.reader.auto.paused"), titleLetters(18f), maxLines = 1) { title }
     Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Step(Signs.MINUS, "Медленнее", speed > Settings.MIN_AUTO_SPEED) { settings.chooseAutoSpeed(stepped(speed, -1)) }
+        Step(Signs.MINUS, t("app.reader.auto.slower.spoken"), speed > Settings.MIN_AUTO_SPEED) { settings.chooseAutoSpeed(stepped(speed, -1)) }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Words("$speed", figureLetters(38f), maxLines = 1, softWrap = false) { lamp }
-            Words("слов в${NBSP}минуту", sayLetters(13.5f, FontWeight.Medium), maxLines = 1) { quiet }
+            Words(grouped(speed.toLong()), figureLetters(38f), maxLines = 1, softWrap = false) { lamp }
+            Words(many("app.reader.auto.under.number", speed), sayLetters(13.5f, FontWeight.Medium), maxLines = 1) { quiet }
         }
-        Step(Signs.PLUS, "Быстрее", speed < Settings.MAX_AUTO_SPEED) { settings.chooseAutoSpeed(stepped(speed, +1)) }
+        Step(Signs.PLUS, t("app.reader.auto.faster.spoken"), speed < Settings.MAX_AUTO_SPEED) { settings.chooseAutoSpeed(stepped(speed, +1)) }
     }
     val most = AUTO_SLIDER_END.coerceAtLeast(speed)
-    LampLine(speed.toFloat(), Settings.MIN_AUTO_SPEED.toFloat()..most.toFloat(), "Слов в минуту", Modifier.fillMaxWidth()) { settings.chooseAutoSpeed((it / 10f).roundToInt() * 10) }
-    Choice("Как я читаю: $pace", settings.autoFollowsPace) { settings.chooseAutoSpeed(null) }
+    LampLine(speed.toFloat(), Settings.MIN_AUTO_SPEED.toFloat()..most.toFloat(), t("app.reader.auto.slider.spoken"), Modifier.fillMaxWidth()) { settings.chooseAutoSpeed((it / 10f).roundToInt() * 10) }
+    Choice(t("app.reader.auto.my.pace", "n" to grouped(pace.toLong())), settings.autoFollowsPace) { settings.chooseAutoSpeed(null) }
     // From the words and not from the clock of the running effect: it follows the slider.
-    val screen = (state.words * 60f / speed).roundToInt()
-    val facts = listOfNotNull(
-        if (state.words > 0) (if (scrolling) "экран за$NBSP" else "страница за$NBSP") + seconds(screen.coerceAtLeast(4)) else null,
-        chapterLeft?.let { "глава ещё$NBSP$it" },
+    val time = if (state.words > 0) seconds((state.words * 60f / speed).roundToInt().coerceAtLeast(4)) else null
+    val facts = listed(
+        time?.let { if (scrolling) t("app.reader.auto.screen.takes", "time" to it) else t("app.reader.auto.page.takes", "time" to it) },
+        chapterLeft?.let { t("app.reader.auto.chapter.left", "time" to it) },
     )
-    if (facts.isNotEmpty()) Words(facts.joinToString(", "), sayLetters(13.5f, FontWeight.Medium), Modifier.padding(top = 8.dp), TextAlign.Center) { quiet }
+    if (facts.isNotEmpty()) Words(facts, sayLetters(13.5f, FontWeight.Medium), Modifier.padding(top = 8.dp), TextAlign.Center) { quiet }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        PlainButton("Выключить", colour = { quiet }, action = stop)
-        LampButton("Дальше", high = TOUCH, large = false, sign = Signs.ARROW, action = toggle)
+        PlainButton(t("app.reader.auto.off.button"), colour = { quiet }, action = stop)
+        LampButton(t("app.reader.auto.go.button"), high = TOUCH, large = false, sign = Signs.ARROW, action = toggle)
     }
 }
 
@@ -177,7 +179,7 @@ internal fun stepped(speed: Int, direction: Int): Int =
     if (direction > 0) (speed / 10 + 1) * 10 else (speed + 9) / 10 * 10 - 10
 
 private fun seconds(value: Int): String =
-    if (value < 90) "$value${NBSP}с" else "${(value / 60f).roundToInt()}${NBSP}мин"
+    if (value < 90) t("app.reader.auto.seconds", "n" to value) else t("ui.m", "m" to (value / 60f).roundToInt())
 
 @Composable
 private fun Step(sign: String, label: String, enabled: Boolean, action: () -> Unit) = Box(

@@ -111,9 +111,7 @@ fn many_files_come_together_and_the_broken_ones_hold_nobody() {
 
 #[test]
 fn a_refusal_says_what_is_wrong() {
-    let why = |error: &str| refused(error, "a.epub");
-    let words =
-        [why("a shelf: invalid checksum"), why(&format!("The book: {}", books::LOCKED)), why(books::NO_TEXT), why(books::TOO_LARGE)];
+    let words = [Code::Unreadable, Code::Locked, Code::NoText, Code::TooLarge].map(|code| refused(&code.into(), "a.epub"));
     assert!(words.iter().all(|words| words.contains("a.epub")), "{words:?}");
     assert!((0..4).all(|n| !words[..n].contains(&words[n])), "{words:?}");
 }

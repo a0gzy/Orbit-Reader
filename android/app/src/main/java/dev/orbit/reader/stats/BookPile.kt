@@ -82,6 +82,8 @@ import dev.orbit.reader.look.Out
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 
 /** The end of a spine in the colour the book has in the charts. */
@@ -203,7 +205,7 @@ internal fun BookPile(
             }
             val fact = if (large) paperText(words) else null
             if (fact != null) Facts(fact, Modifier.padding(top = 12.dp))
-            if (hint) Hint("Нажмите на${NBSP}корешок", Modifier.padding(top = 12.dp), tap = true)
+            if (hint) Hint(t("app.charts.pile.hint"), Modifier.padding(top = 12.dp), tap = true)
         }
     }
 }
@@ -255,8 +257,8 @@ private fun Spine(
         tapped = false
     }
     val told = if (room.byWords) words(book.words.toLong()) else room.amount(book)
-    val said = listOfNotNull(book.title, book.author.ifEmpty { null }, told, room.share(book), if (book.onShelf) null else "нет на полке").joinToString()
-    val label = if (lifted) "Положить обратно" else "Поднять книгу"
+    val said = saidTogether(listOf(book.title, book.author, told, room.share(book).orEmpty(), if (book.onShelf) "" else t("ui.state.gone")))
+    val label = if (lifted) t("app.charts.pile.down.spoken") else t("app.charts.pile.lift.spoken")
     val silent = remember { MutableInteractionSource() }
     Layout(
         content = {
@@ -406,7 +408,7 @@ private class SpineWriter(
         // For the share a title may become a little smaller, but not lose its place in the pile.
         if (text.title.lineCount != alone.title.lineCount || text.size < alone.size * 0.8f) return null
         if (book.onShelf) return text
-        val note = small("нет на${NBSP}полке", FontWeight.Medium)
+        val note = small(t("app.charts.pile.gone.short"), FontWeight.Medium)
         val wide = beside(text.volume) + (0 until text.title.lineCount).maxOf { text.title.getLineRight(it) }
         SpineText(text.volume, text.title, note.takeIf { wide + it.size.width + 24.dp.roundToPx() < free - column }, time, share, SpineAside.Row, text.size)
     }
@@ -569,7 +571,7 @@ private fun SpineCard(book: ReportBook, ink: BookInk, room: PileRoom, open: () -
         }.padding(start = before, end = CARD_AIR, top = CARD_AIR, bottom = CARD_AIR).height(IntrinsicSize.Min),
     ) {
         // The picture is there already, from the strip on the back.
-        BookCover(book, cover, Modifier.clickable(onClickLabel = "О${NBSP}книге", role = Role.Button, onClick = open), RoundedCornerShape(3.dp))
+        BookCover(book, cover, Modifier.clickable(onClickLabel = t("app.charts.book"), role = Role.Button, onClick = open), RoundedCornerShape(3.dp))
         Spacer(Modifier.width(CARD_AIR))
         CardWords(book, ink, room, room.wide - cover - before - CARD_AIR * 2, open, Modifier.fillMaxHeight())
     }
@@ -579,9 +581,9 @@ private fun SpineCard(book: ReportBook, ink: BookInk, room: PileRoom, open: () -
 private fun CardWords(book: ReportBook, ink: BookInk, room: PileRoom, wide: Dp, open: () -> Unit, modifier: Modifier) {
     val small = MaterialTheme.typography.bodySmall
     val state = when {
-        !book.onShelf -> "Книги больше нет на${NBSP}полке"
-        progress(book.percent) == 100 -> "Прочитана"
-        else -> "${progress(book.percent)}$NBSP% книги"
+        !book.onShelf -> t("app.charts.pile.book.gone")
+        progress(book.percent) == 100 -> t("app.charts.pile.book.finished")
+        else -> t("app.charts.pile.book.part", "percent" to t("ui.percent", "n" to progress(book.percent)))
     }
     val series = bookName(book.title, book.series, book.number).place()
     Column(modifier.width(wide)) {
@@ -598,7 +600,7 @@ private fun CardWords(book: ReportBook, ink: BookInk, room: PileRoom, wide: Dp, 
         // The words end where the cover ends, the button reaches further.
         Row(Modifier.fillMaxWidth().offset(y = 14.dp), Arrangement.End, Alignment.CenterVertically) {
             if (!room.narrow) Text(state, Modifier.weight(1f), style = small, color = ink.on)
-            Link("О${NBSP}книге", Modifier.padding(start = 8.dp), ink.shine, open)
+            Link(t("app.charts.book"), Modifier.padding(start = 8.dp), ink.shine, open)
         }
     }
 }
@@ -613,7 +615,7 @@ private fun PileRest(rest: List<ReportBook>, byWords: Boolean, more: () -> Unit)
     val thin = rest.take(14).asReversed()
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(TOUCH_ROUND))
-            .clickable(role = Role.Button, onClickLabel = "Показать ещё", onClick = more).heightIn(min = 48.dp),
+            .clickable(role = Role.Button, onClickLabel = t("app.charts.pile.more.spoken"), onClick = more).heightIn(min = 48.dp),
         verticalAlignment = Alignment.Bottom
     ) {
         Spacer(
@@ -639,8 +641,7 @@ private fun PileRest(rest: List<ReportBook>, byWords: Boolean, more: () -> Unit)
         )
         Spacer(Modifier.width(14.dp))
         Column(Modifier.padding(bottom = 2.dp)) {
-            val count = counted(rest.size.toLong(), "книга", "книги", "книг")
-            Text("ещё $count", style = MaterialTheme.typography.labelLarge, color = inks.link)
+            Text(many("app.charts.pile.more", rest.size), style = MaterialTheme.typography.labelLarge, color = inks.link)
             val amount = if (byWords) shortWords(rest.sumOf { it.words.toLong() }) else duration(rest.sumOf { it.seconds })
             Text(amount, style = MaterialTheme.typography.labelMedium, color = inks.quiet)
         }

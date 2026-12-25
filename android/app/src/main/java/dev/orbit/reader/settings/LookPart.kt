@@ -7,24 +7,40 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -32,32 +48,50 @@ import dev.orbit.reader.core.BookCard
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.ThemeMode
 import dev.orbit.reader.library.Bow
+import dev.orbit.reader.look.Line
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.LocalTints
+import dev.orbit.reader.look.Menu
 import dev.orbit.reader.look.Out
+import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.ThemeTiles
+import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.between
 import dev.orbit.reader.look.drawSmallCover
+import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.turning
+import dev.orbit.reader.say.Language
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.rememberCover
 
 /**
  * How the program looks: its light, day or night, the ground, and the mode for e-ink. `others`: more books wait below to give their light;
- * `shelf`: also how the books stand in the library.
+ * `shelf`: also how the books stand in the library; `speak`: also the language, and this says everything anew in the chosen one. `most`: higher than this
+ * the part should not be, or the books that wait would sink behind the horizon.
  */
 @Composable
-internal fun LookPart(settings: Settings, opened: Opened, others: Boolean = false, shelf: Boolean = true) {
+internal fun LookPart(settings: Settings, opened: Opened, others: Boolean = false, shelf: Boolean = true, most: Dp = Dp.Infinity, speak: (() -> Unit)? = null) {
+    val measurer = rememberTextMeasurer(2)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val roomy = maxWidth >= 560.dp
-        val tall = if (roomy) 1.44f else if (maxWidth >= 420.dp) 1.5f else 1.2f
+        val shines = lightTold(settings.light, opened.lit(settings.skyBook)?.title, others && opened.books.size > 1)
+        val tall = when {
+            // In a low window the pictures are lower, too. Under them stand their names, the sentence and three rows of switches.
+            roomy -> with(LocalDensity.current) {
+                val sentence = measurer.measure(shines, sayLetters(14f, FontWeight.Medium), constraints = Constraints(maxWidth = maxWidth.roundToPx())).size.height.toDp()
+                ((most - sentence - 155.dp - 101.dp * fontScale) / ((maxWidth - 70.dp) / 6)).coerceIn(1.05f, 1.44f)
+            }
+            maxWidth >= 420.dp -> 1.5f
+            else -> 1.2f
+        }
         Column {
             // On e-ink there are no lights to choose from.
             Opening(!settings.eink) {
                 Column(Modifier.padding(bottom = 24.dp)) {
                     ThemeTiles(settings.look, LocalLook.current.goal.dark, tileBook(settings, opened), if (roomy) 6 else 3, tall = tall) { settings.light = it }
                     // What nobody could guess: where these colours come from.
-                    if (opened.known) Hint(lightTold(settings.light, opened.lit(settings.skyBook)?.title, others && opened.books.size > 1), Modifier.padding(top = 14.dp))
+                    if (opened.known) Hint(shines, Modifier.padding(top = 14.dp))
                 }
             }
             Beside(
@@ -68,19 +102,55 @@ internal fun LookPart(settings: Settings, opened: Opened, others: Boolean = fals
                     }) { settings.theme = it }
                 },
                 if (shelf) ({
-                    Named("Полка") {
-                        Pick(listOf(false to "Корешки", true to "Обложки"), settings.shelfGrid, sign = { if (it) Signs.GRID else Signs.SHELF }) { settings.shelfGrid = it }
+                    Named(t("app.settings.shelf")) {
+                        Pick(listOf(false to t("app.settings.shelf.spines"), true to t("app.settings.shelf.covers")), settings.shelfGrid, sign = { if (it) Signs.GRID else Signs.SHELF }) { settings.shelfGrid = it }
                     }
                 }) else null,
                 // By day there is no black ground: the switch waits in its place.
                 if (!settings.eink) ({
-                    Toggle("Чёрный фон", settings.blackGround, hint = "Для экранов, где чёрный не светится", enabled = settings.theme != ThemeMode.Light) { settings.blackGround = it }
+                    Toggle(t("app.settings.black"), settings.blackGround, hint = t("app.settings.black.hint"), enabled = settings.theme != ThemeMode.Light) { settings.blackGround = it }
                 }) else null,
-                { Toggle("E-ink", settings.eink, hint = "Чёрное и белое, без движения") { settings.eink = it } },
+                { Toggle(t("app.settings.eink"), settings.eink, hint = t("app.settings.eink.hint")) { settings.eink = it } },
+                if (speak != null) ({ LanguageRow(settings, speak) }) else null,
                 air = 14.dp,
             )
         }
     }
+}
+
+/** In which language the app speaks. A press opens all that there are, each under its own name: whoever cannot read the others finds his. */
+@Composable
+private fun LanguageRow(settings: Settings, speak: () -> Unit) {
+    var place by remember { mutableStateOf(Rect.Zero) }
+    var open by remember { mutableStateOf(false) }
+    val now = Language.by(settings.language)
+    val system = t("app.settings.language.system")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { place = it.boundsInWindow() }
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.DropdownList, onClickLabel = t("app.settings.choose.spoken")) { open = true }
+            .heightIn(min = 56.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Sign(Signs.GLOBE)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Words(t("app.settings.language"), sayLetters(16f))
+            Words(now?.title ?: system, sayLetters(14f, FontWeight.Medium), Modifier.padding(top = 1.dp)) { quiet }
+        }
+        Sign(Signs.DOWN, Modifier.padding(start = 10.dp), size = 20.dp)
+    }
+    if (open) Menu(place, { open = false }, (listOf(null) + Language.entries.filter { it.offered }).map { one ->
+        Line(one?.title ?: system, on = one == now) {
+            if (one != now) {
+                settings.language = one?.code.orEmpty()
+                speak()
+            }
+        }
+    })
 }
 
 // ---- The books that wait behind the horizon. A press on one of them, and it gives its light to the whole program.
@@ -136,8 +206,8 @@ private fun WaitingBook(book: BookCard, lit: Boolean, at: Int, x: Float, top: Fl
         Modifier
             .offset { IntOffset((x - APART / 2).dp.roundToPx(), (top - LIFTED * up.value + (1f - there.value) * (HIGH + 40f)).dp.roundToPx()) }
             .size((WIDE + APART).dp, HIGH.dp)
-            .clickable(remember { MutableInteractionSource() }, null, enabled = shines, role = Role.RadioButton, onClickLabel = "Взять его свет", onClick = lift)
-            .semantics { contentDescription = "Свет книги «${book.title}»"; selected = lit }
+            .clickable(remember { MutableInteractionSource() }, null, enabled = shines, role = Role.RadioButton, onClickLabel = t("app.settings.light.take.spoken"), onClick = lift)
+            .semantics { contentDescription = t("app.settings.light.of.spoken", "title" to book.title); selected = lit }
             .drawBehind {
                 val c = look.now
                 val from = Offset((APART / 2).dp.toPx(), 0f)

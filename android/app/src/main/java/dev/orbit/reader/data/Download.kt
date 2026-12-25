@@ -14,16 +14,16 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Something went wrong, in words for the reader. */
-internal class Trouble(message: String) : IOException(message)
+/** Something went wrong, and it is known what; `said` as in [Fetched.Failed]. */
+internal class Trouble(val fault: Fault, val said: String = "") : IOException("$fault $said")
 
-/** The words for whatever stopped a download: those of the system are English and speak of sockets. */
-internal fun troubleTold(failure: Throwable): String = when {
-    failure is Trouble -> failure.message.orEmpty()
-    failure is UnknownHostException || failure is ConnectException -> "Нет связи с GitHub"
-    "ENOSPC" in failure.message.orEmpty() -> "На устройстве не хватает места"
-    failure is IOException -> "Связь прервалась, попробуйте ещё раз"
-    else -> failure.message ?: failure.toString()
+/** What stopped a download: the words of the system are English and speak of sockets. */
+internal fun failed(failure: Throwable): Fetched.Failed = when {
+    failure is Trouble -> Fetched.Failed(failure.fault, failure.said)
+    failure is UnknownHostException || failure is ConnectException -> Fetched.Failed(Fault.Offline)
+    "ENOSPC" in failure.message.orEmpty() -> Fetched.Failed(Fault.Full)
+    failure is IOException -> Fetched.Failed(Fault.BrokenOff)
+    else -> Fetched.Failed(failure.message ?: failure.toString())
 }
 
 /**
@@ -50,10 +50,10 @@ internal suspend fun download(from: String, to: File, agent: String, tell: suspe
                 // There is nothing after what is here: it was whole already, or it is not the same file any more.
                 416 -> if (line.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() != got) {
                     part.delete()
-                    throw Trouble("Файл скачался с ошибкой, попробуйте ещё раз")
+                    throw Trouble(Fault.Damaged)
                 }
-                HttpURLConnection.HTTP_NOT_FOUND -> throw Trouble("Файла этой версии на GitHub пока нет")
-                else -> throw Trouble("GitHub ответил ошибкой $answer, попробуйте позже")
+                HttpURLConnection.HTTP_NOT_FOUND -> throw Trouble(Fault.NotThere)
+                else -> throw Trouble(Fault.Refused, "$answer")
             }
             if (answer != 416) {
                 val whole = line.contentLengthLong.let { if (it > 0) got + it else 0L }
@@ -76,9 +76,9 @@ internal suspend fun download(from: String, to: File, agent: String, tell: suspe
                         }
                     }
                 }
-                if (whole > 0 && got != whole) throw Trouble("Связь прервалась, попробуйте ещё раз")
+                if (whole > 0 && got != whole) throw Trouble(Fault.BrokenOff)
             }
-            if (!part.renameTo(to)) throw Trouble("Файл не удалось сохранить")
+            if (!part.renameTo(to)) throw Trouble(Fault.NotSaved)
         } finally {
             guard.cancel()
         }

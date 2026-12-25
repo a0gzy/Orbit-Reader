@@ -55,8 +55,18 @@ pub fn gap(c: &Night) -> Div {
     div().h(px(17.)).flex().items_center().child(div().w_full().h(px(1.)).bg(c.quiet.opacity(0.16)))
 }
 
+/// The width of each word in a trough.
+fn wides<T>(all: &[(SharedString, T)], cx: &App) -> Vec<f32> {
+    all.iter().map(|(words, _)| (Face::Sans.width(700., words, cx) * 15. + 2. * BESIDE).round()).collect()
+}
+
+/// The width of a trough with these words.
+pub fn trough<T>(all: &[(SharedString, T)], cx: &App) -> f32 {
+    wides(all, cx).iter().sum::<f32>() + 2. * RIM
+}
+
 impl Settings {
-    /// One of several words. The ground under the chosen one glides to the next.
+    /// One of several words, by their keys.
     pub fn choice<T: Copy + PartialEq + 'static>(
         &mut self,
         id: &'static str,
@@ -66,14 +76,28 @@ impl Settings {
         cx: &mut Context<Self>,
         set: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
     ) -> Div {
-        let wide: Vec<f32> = all.iter().map(|(key, _)| (Face::Sans.width(700., &t(key), cx) * 15. + 2. * BESIDE).round()).collect();
+        let all: Vec<(SharedString, T)> = all.iter().map(|(key, value)| (t(key), *value)).collect();
+        self.choice_of(id, now, &all, c, cx, set)
+    }
+
+    /// The same for words that are here already. The ground under the chosen one glides to the next.
+    pub fn choice_of<T: Copy + PartialEq + 'static>(
+        &mut self,
+        id: &'static str,
+        now: T,
+        all: &[(SharedString, T)],
+        c: &Night,
+        cx: &mut Context<Self>,
+        set: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
+        let wide = wides(all, cx);
         let chosen = all.iter().position(|(_, value)| *value == now);
         let place = chosen.map(|n| (RIM + wide[..n].iter().sum::<f32>(), wide[n]));
         let under = place.map(|place| {
             let (x, w) = self.glides.at(id, place);
             at(x, RIM).w(px(w)).h(px(WORD)).rounded(px(WORD / 2.)).bg(c.well)
         });
-        let word = |(n, (key, value)): (usize, &(&'static str, T))| {
+        let word = |(n, (words, value)): (usize, &(SharedString, T))| {
             let (value, set, text) = (*value, set.clone(), c.text);
             div()
                 .id((id, n))
@@ -87,7 +111,7 @@ impl Settings {
                 .cursor_pointer()
                 .text_color(if value == now { text } else { c.quiet })
                 .hover(move |s| s.text_color(text))
-                .child(steady(value == now, t(key)))
+                .child(steady(value == now, words.clone()))
                 .on_click(cx.listener(move |this, _, _, cx| set(this, value, cx)))
         };
         let words: Vec<_> = all.iter().enumerate().map(word).collect();

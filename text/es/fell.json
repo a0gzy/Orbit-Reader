@@ -1,0 +1,5 @@
+{
+  "fell.title": "Orbit Reader",
+  "fell.words": "El programa ha tropezado y se cierra. Tus libros, posiciones y horas de lectura están a salvo en el disco: solo tienes que abrirlo de nuevo.\n\nLo ocurrido está anotado en este archivo:\n{file}\n\nSi vuelve a pasar, envíalo aquí:\n{page}",
+  "fell.graphics": "La tarjeta gráfica no responde y la ventana no se puede abrir. El programa necesita DirectX 11.\n\nIntenta actualizar el controlador de la tarjeta gráfica o reiniciar el PC.\n\nLo ocurrido está anotado en este archivo:\n{file}"
+}

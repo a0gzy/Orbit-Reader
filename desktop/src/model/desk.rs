@@ -27,6 +27,7 @@ use orbit_core::{
     progress::Progress,
     sample,
     shelf::{self as core, Entry},
+    trouble::Trouble,
 };
 use std::{
     cell::OnceCell,
@@ -130,28 +131,30 @@ pub struct Import {
 }
 
 /// Adds a book file to the shelf on the disk and counts it. Takes seconds for a big file: only for the background.
-pub fn import(shelf: &Mutex<core::Shelf>, folder: &Path, file: &Path) -> Result<Import, String> {
+pub fn import(shelf: &Mutex<core::Shelf>, folder: &Path, file: &Path) -> Result<Import, Trouble> {
     let bytes = books::source_bytes(file)?;
     let name = file.file_name().and_then(|name| name.to_str()).unwrap_or("book");
     // Not while the shelf is held: the pages that are turned meanwhile get to the disk, and a file on which the parser breaks holds nothing
     // and nobody.
-    let id = core::Shelf::add_beside(shelf, name, &bytes)?.id;
+    let entry = core::Shelf::add_beside(shelf, name, &bytes)?;
+    let id = entry.id.clone();
     keeper::with(shelf, |shelf| {
         // One that is known already keeps the file it has.
-        if shelf.book(&id)?.original.as_ref().is_none_or(|known| !Path::new(known).is_file()) {
+        if (entry.editions.is_empty() || entry.file_id() == books::digest(&bytes))
+            && shelf.book(&id)?.original.as_ref().is_none_or(|known| !Path::new(known).is_file()) {
             shelf.set_original(&id, Some(file))?;
         }
-        Ok::<_, String>(())
+        Ok::<_, Trouble>(())
     })?;
     arrived(shelf, folder, &id)
 }
 
 /// A book that is on the shelf on the disk already, however it came there. For the background: its words are counted.
-pub fn arrived(shelf: &Mutex<core::Shelf>, folder: &Path, id: &str) -> Result<Import, String> {
+pub fn arrived(shelf: &Mutex<core::Shelf>, folder: &Path, id: &str) -> Result<Import, Trouble> {
     let (entry, card, place) = keeper::with(shelf, |shelf| {
         let entry = shelf.book(id)?.clone();
         let card = shelf.cards().into_iter().find(|card| card.id == id).ok_or("book without a card")?;
-        Ok::<_, String>((entry, card, shelf.progress(id).cloned()))
+        Ok::<_, Trouble>((entry, card, shelf.progress(id).cloned()))
     })?;
     let counted = Counted::of(&Texts::new(folder, id), &entry);
     Ok(Import { entry, card, place, counted })
@@ -365,12 +368,13 @@ impl Desk {
                 uncounted.push(entry.clone());
             }
             names.extend(shelf.dropbox_name(&card.id).map(|name| fold(&name)));
-            names.extend(entry.dropbox_hash.clone().into_iter().chain([card.id.clone()]));
+            names.insert(card.id.clone());
+            names.extend(entry.dropbox_hash.clone().into_iter().chain(entry.editions.iter().cloned()));
             tocs.insert(card.id.clone(), entry.toc.clone().into());
             let book = book_here(&folder, entry, &card, shelf.progress(&card.id), counted);
             list.push((book, Given { series: card.series, number: card.series_index }, Facts::of(&folder, entry), None));
         }
-        for away in cloud {
+        for away in cloud.into_iter().map(CloudBook::settled) {
             // The contents tell a book from another one with the same name; what an older version noted has only the name.
             let known = [away.hash.clone(), away.id.clone()].into_iter().flatten().collect::<Vec<_>>();
             let known = if known.is_empty() { vec![fold(&away.file)] } else { known };
@@ -788,7 +792,7 @@ impl Desk {
         self.ledger.part(&entry.id);
         let name = entry.filename.as_deref().map(fold);
         let same = |away: &CloudBook| {
-            let contents = away.hash.is_some() && away.hash == entry.dropbox_hash || away.id.as_ref() == Some(&entry.id);
+            let contents = away.hash.is_some() && away.hash == entry.dropbox_hash || away.id.as_deref() == Some(entry.file_id());
             contents || away.hash.is_none() && away.id.is_none() && name.as_ref().is_some_and(|name| fold(&away.file) == *name)
         };
         let fetched = at.filter(|at| self.away.contains_key(at));
@@ -889,6 +893,7 @@ impl Desk {
             }
         };
         self.save_counted(&entry, counted);
+        self.tocs.insert(entry.id.clone(), entry.toc.clone().into());
         self.facts.insert(index, facts);
         self.given[index] = Given { series: card.series, number: card.series_index };
         self.change().books[index] = book;
@@ -960,6 +965,10 @@ impl Desk {
 
     pub fn hash(&self, book: usize) -> Option<String> {
         self.facts.get(&book)?.hash.clone()
+    }
+
+    pub fn digest(&self, book: usize) -> Option<&str> {
+        self.facts.get(&book)?.digest.as_deref()
     }
 
     /// Where the files of the books may be, for somebody who looks in the background.
@@ -1041,21 +1050,26 @@ impl Desk {
         self.away.get(&book)
     }
 
-    /// Everything that lies in the books folder and in Dropbox, each book once. `asked` tells which of the two were really looked at: a
-    /// book that is not where it was goes from the shelf, but not because there is no network. Books keep their index, new ones stand at the
-    /// end. False when all of it was known.
-    pub fn lie(&mut self, found: Vec<CloudBook>, asked: &[Away]) -> bool {
+    /// Everything that is known to lie in the books folder and in the clouds; the same book in several places is one book that lies in all of them.
+    /// `asked` tells which places were really looked at: a book that lies in none of its places any more goes from the shelf, but not because
+    /// there is no network. Books keep their index, new ones stand at the end. False when all of it was known.
+    pub fn lie(&mut self, found: Vec<CloudBook>, asked: Away) -> bool {
         let here: BTreeSet<&str> = self
             .facts
             .iter()
             .filter(|(book, _)| !self.away.contains_key(book))
-            .flat_map(|(&book, facts)| facts.hash.as_deref().into_iter().chain([self.shelf.books[book].id.as_str()]))
+            .flat_map(|(&book, facts)| facts.hash.as_deref().into_iter()
+                .chain([self.shelf.books[book].id.as_str()]).chain(facts.editions.iter().map(String::as_str)))
             .collect();
         let is_here = |away: &CloudBook| [&away.hash, &away.id].into_iter().flatten().any(|name| here.contains(name.as_str()));
         let mut wanted: Vec<CloudBook> = Vec::new();
         for away in found {
-            if !is_here(&away) && !wanted.iter().any(|other| other.is(&away)) {
-                wanted.push(away);
+            if is_here(&away) {
+                continue;
+            }
+            match wanted.iter_mut().find(|other| other.is(&away)) {
+                Some(other) => other.join(away),
+                None => wanted.push(away),
             }
         }
         let mut changed = false;
@@ -1068,6 +1082,12 @@ impl Desk {
             let place = known.or_else(|| self.ledger.index(&away_id(&away)).filter(|&book| !self.shelf.books[book].here()));
             if let Some(old) = known.map(|book| &self.away[&book]) {
                 (away.edits, away.favorite, away.stars) = (old.edits.clone(), old.favorite, old.stars);
+                // Where nobody has looked it still lies.
+                let mut rest = old.clone().outside_of(asked);
+                if rest.rank() < away.rank() {
+                    std::mem::swap(&mut rest, &mut away);
+                }
+                away.join(rest);
                 if *old == away {
                     left.remove(&known.unwrap_or_default());
                     continue;
@@ -1095,8 +1115,13 @@ impl Desk {
             self.away.insert(index, away);
         }
         for book in left {
-            if asked.contains(&self.away[&book].lies()) {
+            let rest = self.away[&book].clone().outside_of(asked);
+            if rest.lies() == Away::default() {
                 changed |= self.gone(book);
+            } else if rest != self.away[&book] {
+                changed = true;
+                self.change().books[book].away = Some(rest.lies());
+                self.away.insert(book, rest);
             }
         }
         if changed {
@@ -1334,7 +1359,12 @@ mod tests {
         disk,
         model::{Loaded, Sort, Where},
     };
-    use orbit_core::{books::golden, history::Slot};
+    use crate::model::There;
+    use orbit_core::{
+        books::golden,
+        history::Slot,
+        partner::{Contents, Kind},
+    };
     use std::fs;
 
     const EVENING: Moment = Moment { date: 20261222, seconds: 20 * 3600 + 14 * 60 };
@@ -1680,23 +1710,108 @@ mod tests {
             path: path.map(PathBuf::from),
             ..CloudBook::default()
         };
-        let both = [Away::Folder, Away::Dropbox];
-        assert!(desk.lie(vec![away("a", "1", Some("D:/a")), away("other", "1", None), away("b", "2", None)], &both));
+        let away = |file: &str, hash: &str, path: Option<&str>| away(file, hash, path).settled();
+        let dropbox = Away::of([Kind::Dropbox]);
+        let both = Away { folder: true, ..dropbox };
+        let all = || vec![away("a", "1", Some("D:/a")), away("other", "1", None), away("b", "2", None)];
+        assert!(desk.lie(all(), both));
         let states = |desk: &Desk| desk.shelf().books.iter().map(|book| (book.state, book.away)).collect::<Vec<_>>();
-        let (folder_book, dropbox_book) = ((State::Cloud, Some(Away::Folder)), (State::Cloud, Some(Away::Dropbox)));
-        assert_eq!((states(&desk), desk.shelf().current), (vec![(State::Gone, None), folder_book, dropbox_book], 1));
+        let (one_book, dropbox_book) = ((State::Cloud, Some(both)), (State::Cloud, Some(dropbox)));
+        assert_eq!((states(&desk), desk.shelf().current), (vec![(State::Gone, None), one_book, dropbox_book], 1));
         // The same is no news. A name that somebody has given stays when the list is read again.
         assert!(desk.set_words(2, &Words { title: "The lamp".into(), ..desk.words(2) }).unwrap());
-        assert!(!desk.lie(vec![away("a", "1", Some("D:/a")), away("b", "2", None)], &both));
+        assert!(!desk.lie(all(), both));
         assert_eq!((desk.shelf().books[2].title.as_ref(), desk.words_in_file(2).title.as_str()), ("The lamp", "b"));
         // Its file goes from the folder and is still in Dropbox; what was not looked at stays.
-        assert!(desk.lie(vec![away("a", "1", None)], &[Away::Folder]));
+        assert!(desk.lie(Vec::new(), Away::FOLDER) && !desk.lie(Vec::new(), Away::FOLDER));
         assert_eq!(states(&desk)[1..], [dropbox_book, dropbox_book]);
-        assert!(desk.lie(vec![away("b", "2", None)], &both));
+        assert!(desk.lie(vec![away("b", "2", None)], both));
         assert_eq!((states(&desk)[1], desk.shelf().current), ((State::Gone, None), 2));
         // It is back at its old index, and so is another file under the name of one that was there.
-        assert!(desk.lie(vec![away("b", "3", None), away("a", "1", None)], &both));
+        assert!(desk.lie(vec![away("b", "3", None), away("a", "1", None)], both));
         assert_eq!((states(&desk), desk.ledger.learn("next")), (vec![(State::Gone, None), dropbox_book, dropbox_book], 3));
+    }
+
+    /// A book as one cloud lists it.
+    fn listed(cloud: Kind, file: &str, id: Option<&str>, hash: Option<&str>) -> CloudBook {
+        let word = |word: Option<&str>| word.map(str::to_owned);
+        let contents = Contents { sha256: word(id), dropbox: word(hash) };
+        let there = There { cloud, key: format!("key of {file}"), name: file.into(), version: "1".into(), contents };
+        CloudBook { file: file.into(), title: "The sea".into(), size: 7, id: word(id), hash: word(hash), clouds: vec![there], ..CloudBook::default() }
+    }
+
+    /// Every place is looked through for itself, and none of these looks takes a book from another place.
+    #[test]
+    fn a_book_in_several_places_is_one_and_stays_until_it_lies_in_none_of_them() {
+        let folder = Folder::new("places");
+        let mut desk = folder.open();
+        let (dropbox, drive) = (Away::of([Kind::Dropbox]), Away::of([Kind::Drive]));
+        let there = vec![listed(Kind::Dropbox, "a.epub", None, Some("h"))];
+        let too = vec![listed(Kind::Drive, "A.epub", Some("s"), Some("h"))];
+        let mine = vec![CloudBook { path: Some("D:/x.epub".into()), id: Some("s".into()), hash: Some("h".into()), ..CloudBook::default() }];
+        let places = |desk: &Desk| desk.shelf().books.iter().map(|book| (book.id.to_string(), book.away)).collect::<Vec<_>>();
+        assert!(desk.lie(there.clone(), dropbox) && desk.lie(too.clone(), drive));
+        assert_eq!(places(&desk), [("s".to_owned(), Some(dropbox.and(Kind::Drive)))]);
+        // What is known already is no news, whoever tells it, also after a restart.
+        desk.flush();
+        let mut desk = folder.open();
+        for _ in 0..2 {
+            assert!(!desk.lie(there.clone(), dropbox) && !desk.lie(too.clone(), drive));
+        }
+        let away = desk.away(0).unwrap().clone();
+        assert_eq!((away.file.as_str(), away.there(Kind::Drive), away.there(Kind::Dropbox)), ("a.epub", too[0].clouds.first(), there[0].clouds.first()));
+        // Into the folder and out of it again; then out of one cloud, and out of the other.
+        assert!(desk.lie(mine, Away::FOLDER));
+        assert_eq!(places(&desk)[0].1, Some(Away { folder: true, dropbox: true, drive: true }));
+        assert!(desk.lie(Vec::new(), Away::FOLDER) && desk.lie(Vec::new(), dropbox));
+        assert_eq!((places(&desk), desk.shelf().books[0].state), (vec![("s".to_owned(), Some(drive))], State::Cloud));
+        assert!(desk.lie(Vec::new(), drive));
+        assert_eq!((places(&desk), desk.shelf().books[0].state), (vec![("s".to_owned(), None)], State::Gone));
+        // It comes back at its index.
+        assert!(desk.lie(there, dropbox) && desk.lie(too, drive) && desk.shelf().books.len() <= 2);
+    }
+
+    /// A large file has no hash that both clouds know, unless this program has sent it.
+    #[test]
+    fn files_that_nobody_can_compare_are_one_book_by_their_name_and_size() {
+        let folder = Folder::new("large");
+        let mut desk = folder.open();
+        let both = Away::of(Kind::ALL);
+        let count = |desk: &Desk| desk.shelf().books.iter().filter(|book| book.state == State::Cloud).count();
+        let dropbox = listed(Kind::Dropbox, "Sea.epub", None, Some("h"));
+        desk.lie(vec![dropbox.clone(), listed(Kind::Drive, "sea.EPUB", Some("s"), None)], both);
+        assert_eq!((count(&desk), desk.away(0).map(|away| away.lies())), (1, Some(both)));
+        // Another size, another name, or contents that are certainly others.
+        desk.lie(vec![dropbox.clone(), CloudBook { size: 8, ..listed(Kind::Drive, "sea.EPUB", Some("s"), None) }], both);
+        assert_eq!(count(&desk), 2);
+        desk.lie(vec![dropbox.clone(), listed(Kind::Drive, "hill.epub", Some("s"), None)], both);
+        assert_eq!(count(&desk), 2);
+        desk.lie(vec![dropbox, listed(Kind::Drive, "sea.epub", Some("s"), Some("i"))], both);
+        assert_eq!(count(&desk), 2);
+    }
+
+    #[test]
+    fn what_was_noted_when_there_was_only_one_cloud_lies_in_dropbox_or_in_the_folder() {
+        let folder = Folder::new("noted");
+        folder.write("cloud.json", r#"[{"file":"a.epub","title":"The sea","hash":"h","size":7,"rev":"1"},{"file":"b.epub","title":"The wood","path":"D:/b.epub","id":"s","hash":"i","size":9,"rev":""},{"file":"c.epub","title":"The hill"}]"#);
+        let mut desk = folder.open();
+        let away = |desk: &Desk, title: &str| {
+            let index = desk.shelf().books.iter().position(|book| book.title == title).unwrap();
+            (index, desk.away(index).unwrap().clone())
+        };
+        let dropbox = Away::of([Kind::Dropbox]);
+        assert_eq!(["The sea", "The wood", "The hill"].map(|title| away(&desk, title).1.lies()), [dropbox, Away::FOLDER, dropbox]);
+        let sea = away(&desk, "The sea").1;
+        let there = sea.there(Kind::Dropbox).unwrap();
+        assert_eq!((there.key.as_str(), there.version.as_str(), there.contents.dropbox.as_deref()), ("a.epub", "1", Some("h")));
+        // A name alone says nothing about the version that lies there.
+        assert!(away(&desk, "The hill").1.there(Kind::Dropbox).unwrap().version.is_empty());
+        // The same file is no news, but for what is known of it better now.
+        let mut now = listed(Kind::Dropbox, "a.epub", None, Some("h"));
+        now.clouds[0].key = "a.epub".into();
+        let hill = CloudBook { title: "The hill".into(), ..away(&desk, "The hill").1 };
+        assert!(!desk.lie(vec![now, hill], dropbox));
+        assert_eq!(desk.shelf().books.iter().filter(|book| book.state == State::Cloud).count(), 3);
     }
 
     /// One book was read here, then another one in Moon+ Reader, whose place the core notes as one of its own: the window begins with that.

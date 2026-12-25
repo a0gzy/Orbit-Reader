@@ -21,6 +21,7 @@ import android.util.LruCache
 import dev.orbit.reader.core.ChapterContent
 import dev.orbit.reader.core.ImageRef
 import dev.orbit.reader.core.TextLink
+import dev.orbit.reader.say.t
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
@@ -226,7 +227,7 @@ private class PictureSpan(
                 alpha = 150
             }
             canvas.drawText(
-                image.alt.ifBlank { "Иллюстрация недоступна" },
+                image.alt.ifBlank { t("app.reader.picture.missing") },
                 box.centerX(), box.centerY() - (note.ascent() + note.descent()) / 2, note
             )
         }

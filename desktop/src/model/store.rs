@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! index.json      words of the chapters, first words of the bookmarks
-//! cloud.json      books that lie in Dropbox or in the books folder, their covers in cloud/
+//! cloud.json      books that lie in the clouds or in the books folder, their covers in cloud/
 //! left.json       pages this computer was on before a place from another device was taken
 //! ends.json       the days on which books were read to their end, see `ends`
 //! settings.json   daily goal, kinds of the devices, when the invented reading was made
@@ -22,8 +22,13 @@ use super::{
     ledger::{Device, Live},
     places::Lefts,
 };
-use crate::{disk, start};
-use orbit_core::{catalog::Edits, shelf::Shelf};
+use crate::{book::letters::fold, disk, start};
+use orbit_core::{
+    catalog::Edits,
+    partner::{Contents, File, Kind},
+    shelf::Shelf,
+    trouble::Trouble,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -50,7 +55,36 @@ impl Default for Settings {
     }
 }
 
-/// A book that is not on this shelf: it lies in Dropbox or in the books folder.
+/// The file of a book in a cloud: what `partner::File` says about it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct There {
+    pub cloud: Kind,
+    /// What it is asked for by: its name in Dropbox, its id in Google Drive.
+    pub key: String,
+    #[serde(default)]
+    pub name: String,
+    /// Which version of the file lies there, empty when that is not known yet.
+    #[serde(default)]
+    pub version: String,
+    /// What this cloud knows of its contents.
+    #[serde(default)]
+    pub contents: Contents,
+}
+
+impl There {
+    pub fn of(file: &File) -> Self {
+        let File { cloud, key, name, version, contents, .. } = file.clone();
+        Self { cloud, key, name, version, contents }
+    }
+
+    /// The file as the core asks for it.
+    pub fn file(&self, size: u64) -> File {
+        let Self { cloud, key, name, version, contents } = self.clone();
+        File { cloud, key, name, size, version, contents, modified: 0 }
+    }
+}
+
+/// A book that is not on this shelf: it lies in the books folder or in a cloud, or in several of these places.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CloudBook {
@@ -65,9 +99,12 @@ pub struct CloudBook {
     pub cover: Option<String>,
     pub favorite: bool,
     pub stars: u8,
-    /// The whole path of a file in the books folder, none for one in Dropbox.
+    /// The whole path of a file in the books folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    /// The clouds in which it lies, each once and Dropbox first. Up to 0.7.1 there was only Dropbox, and it stood nowhere: see `settled`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clouds: Vec<There>,
     /// The id that the book has on a shelf, as far as the file could be read for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -75,7 +112,8 @@ pub struct CloudBook {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
     pub size: u64,
-    /// Which version of the file Dropbox has, empty when that is not known yet.
+    /// Which version of the file Dropbox had, in a file up to 0.7.1.
+    #[serde(skip_serializing)]
     pub rev: String,
     /// What somebody has written about it before it was here.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,13 +122,68 @@ pub struct CloudBook {
 
 impl CloudBook {
     pub fn lies(&self) -> Away {
-        if self.path.is_some() { Away::Folder } else { Away::Dropbox }
+        Away { folder: self.path.is_some(), ..Away::of(self.clouds.iter().map(|there| there.cloud)) }
     }
 
-    /// Whether these are the same contents, as far as both are known.
+    /// Its file in this cloud.
+    pub fn there(&self, cloud: Kind) -> Option<&There> {
+        self.clouds.iter().find(|there| there.cloud == cloud)
+    }
+
+    /// As it was noted up to 0.7.1, in `cloud.json` or for the invented shelf: what does not lie in the folder lies in Dropbox.
+    pub fn settled(mut self) -> Self {
+        if self.path.is_none() && self.clouds.is_empty() {
+            let (name, version) = (self.file.clone(), std::mem::take(&mut self.rev));
+            let contents = Contents { sha256: None, dropbox: self.hash.clone() };
+            self.clouds.push(There { cloud: Kind::Dropbox, key: name.clone(), name, version, contents });
+        }
+        self
+    }
+
+    /// Whether these are the same contents. Where nobody can compare them it is the same file by its name and size: a large one that came to
+    /// Google Drive in some other way has no hash in common with that in Dropbox.
     pub fn is(&self, other: &Self) -> bool {
-        let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
-        same(&self.hash, &other.hash) || same(&self.id, &other.id)
+        let same = |one: &Option<String>, two: &Option<String>| one.as_ref().zip(two.as_ref()).map(|(one, two)| one == two);
+        match (same(&self.hash, &other.hash), same(&self.id, &other.id)) {
+            (Some(true), _) | (_, Some(true)) => true,
+            (None, None) => self.size > 0 && self.size == other.size && fold(&self.file) == fold(&other.file),
+            _ => false,
+        }
+    }
+
+    /// The first of its places, in the order in which they are asked: it says what the book is called.
+    pub fn rank(&self) -> usize {
+        match self.path {
+            Some(_) => 0,
+            None => self.clouds.first().map_or(Kind::ALL.len(), |there| there.cloud as usize) + 1,
+        }
+    }
+
+    /// The same book in another place. What is known of it already stays, and what nobody knew yet comes from there.
+    pub fn join(&mut self, other: Self) {
+        let same = |one: &Option<String>, two: &Option<String>| one.is_some() && one == two;
+        if same(&self.hash, &other.hash) || same(&self.id, &other.id) {
+            self.id = self.id.take().or(other.id);
+            self.hash = self.hash.take().or(other.hash);
+        }
+        if self.cover.is_none() && other.cover.is_some() || self.author.is_empty() && !other.author.is_empty() {
+            (self.title, self.author, self.series, self.number, self.cover) =
+                (other.title, other.author, other.series, other.number, other.cover);
+        }
+        self.path = self.path.take().or(other.path);
+        for there in other.clouds {
+            if self.there(there.cloud).is_none() {
+                self.clouds.push(there);
+            }
+        }
+        self.clouds.sort_by_key(|there| there.cloud);
+    }
+
+    /// Only the places that are not among these.
+    pub fn outside_of(mut self, places: Away) -> Self {
+        self.path = self.path.filter(|_| !places.folder);
+        self.clouds.retain(|there| !places.is_in(there.cloud));
+        self
     }
 }
 
@@ -137,7 +230,7 @@ impl Loaded {
     ///
     /// A library that was copied from another computer goes on under an id of its own from here on, and what was read there stays with the old
     /// one. So does one that has lost its mark, because Windows was installed anew: the minutes and places are the same.
-    pub fn open(folder: &Path) -> Result<Self, String> {
+    pub fn open(folder: &Path) -> Result<Self, Trouble> {
         let mut shelf = Shelf::open(folder, DEVICE)?;
         let (known, today) = (shelf.device().to_owned(), folder.join("today.json"));
         if let Err(error) = shelf.settle(&start::installation(folder), 0) {

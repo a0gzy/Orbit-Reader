@@ -1,9 +1,12 @@
 //! The shelf as the reader wants to see it. Grouping, filters and names come from `orbit_core::catalog`, so that the phone and
 //! the computer agree; here come what only a wide window has: a place for the books in Dropbox, and series that stay together.
 use super::shelf::{Book, State};
-use crate::{book::letters::fold, ui::fill};
+use crate::{
+    book::letters::fold,
+    ui::{fill, t},
+};
 use gpui::SharedString;
-use orbit_core::catalog::{self, Card};
+use orbit_core::catalog::{self, Card, Name};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Ordering, collections::HashMap};
 
@@ -65,7 +68,7 @@ impl Default for View {
 /// One group of the shelf.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
-    /// Empty when the shelf is not grouped.
+    /// Empty when the shelf is not grouped, and for the rest: the screens have their words for that.
     pub title: SharedString,
     /// The books that belong to no group: "without a series", always the last one.
     pub rest: bool,
@@ -213,8 +216,14 @@ pub fn arrange(items: &[Item], view: &View) -> Vec<Section> {
         query: String::new(),
     };
     let sections = catalog::arrange(&cards, &asked).into_iter().map(|section| {
-        let nobody = view.group == Group::Author && section.title.is_empty();
-        let rest = nobody || [catalog::NO_SERIES, catalog::NO_TAGS, catalog::NO_RATING].contains(&section.title.as_str());
+        let (title, rest) = match section.name {
+            Name::Own(name) => {
+                let nobody = view.group == Group::Author && name.is_empty();
+                (name.into(), nobody)
+            }
+            Name::Favorites => (t("ui.group.favorites"), false),
+            Name::NoSeries | Name::NoTags | Name::NoRating => (SharedString::default(), true),
+        };
         let mut books: Vec<&Card> = section.ids.iter().filter_map(|id| by_id.get(id.as_str())).map(|item| &item.card).collect();
         match view.sort {
             // The core already put the volumes of a series in their order.
@@ -223,7 +232,7 @@ pub fn arrange(items: &[Item], view: &View) -> Vec<Section> {
             Sort::Order => books.sort_by(|a, b| in_order(a, b)),
             _ => {}
         }
-        Section { title: section.title.into(), rest, books: books.iter().map(|card| by_id[card.id.as_str()].index).collect() }
+        Section { title, rest, books: books.iter().map(|card| by_id[card.id.as_str()].index).collect() }
     });
     let mut sections: Vec<Section> = sections.collect();
     sections.sort_by_key(|section| section.rest);
@@ -281,7 +290,7 @@ mod tests {
     fn groups_have_names_and_the_rest_comes_last() {
         let sections = arrange(&shelf(), &View { group: Group::Series, ..View::default() });
         let names: Vec<_> = sections.iter().map(|s| (s.title.to_string(), s.rest)).collect();
-        assert_eq!(names, [("Coast".into(), false), ("Signal".into(), false), (catalog::NO_SERIES.into(), true)]);
+        assert_eq!(names, [("Coast".into(), false), ("Signal".into(), false), (String::new(), true)]);
         assert_eq!(sections.iter().map(|s| s.books.clone()).collect::<Vec<_>>(), [vec![4, 0, 2], vec![3, 7], vec![5, 1]]);
         assert!(arrange(&shelf(), &View { group: Group::Favorites, ..View::default() }).is_empty());
     }

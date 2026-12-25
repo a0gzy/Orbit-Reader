@@ -25,11 +25,11 @@ fn package(chapters: &[&str]) -> String {
     format!("<package><metadata><title>Маяк</title></metadata><manifest>{items}</manifest><spine>{spine}</spine></package>")
 }
 
-fn epub(bytes: &[u8]) -> Result<Book, String> {
+fn epub(bytes: &[u8]) -> Result<Book, Trouble> {
     import_bytes("a.epub".as_ref(), "a.epub", bytes)
 }
 
-fn fb2(body: &str) -> Result<Book, String> {
+fn fb2(body: &str) -> Result<Book, Trouble> {
     import_bytes("a.fb2".as_ref(), "a.fb2", format!("<FictionBook><body>{body}</body></FictionBook>").as_bytes())
 }
 
@@ -75,8 +75,9 @@ fn a_damaged_or_missing_chapter_costs_only_itself() {
     assert_eq!((entry(&broken)["missing"].as_u64(), entry(&good).get("missing")), (Some(1), None));
     std::fs::remove_dir_all(std::env::temp_dir().join(format!("orbit-damaged-{}", std::process::id()))).unwrap();
     // Nothing left: then the book cannot be read, and the reason is told.
-    assert!(epub(&whole(&[])).err().unwrap().contains("not found"));
-    assert_eq!(epub(&epub_with(&[("one.xhtml", "<html><body><p> </p></body></html>")])).err().unwrap(), NO_TEXT);
+    let none = epub(&whole(&[])).map(drop).unwrap_err();
+    assert!(none.code == Code::Unreadable && none.detail.contains("not found"), "{none}");
+    assert_eq!(epub(&epub_with(&[("one.xhtml", "<html><body><p> </p></body></html>")])).err().unwrap().code, Code::NoText);
 }
 
 #[test]
@@ -118,7 +119,7 @@ fn a_book_of_a_shop_says_that_it_is_locked() {
             ("OPS/1.xhtml", good.as_bytes()), ("OPS/2 b.xhtml", second),
         ]))
     };
-    assert_eq!(book(&secret, &list(&["OPS/font.otf", "OPS/2%20b.xhtml"])).map(drop).unwrap_err(), LOCKED);
+    assert_eq!(book(&secret, &list(&["OPS/font.otf", "OPS/2%20b.xhtml"])).map(drop).unwrap_err().code, Code::Locked);
     // Only the letters are hidden, or the lock is gone and the list was forgotten.
     assert_eq!(book(good.as_bytes(), &list(&["OPS/font.otf"])).unwrap().chapters.len(), 2);
     assert_eq!(book(good.as_bytes(), &list(&["OPS/1.xhtml", "OPS/2%20b.xhtml"])).unwrap().chapters.len(), 2);
@@ -185,11 +186,11 @@ fn a_small_file_does_not_become_a_mountain() {
     let long = page("Глава", &format!("<p>{}</p>", "Лодка пришла. ".repeat(12_000)));
     let opf = package(&["1.xhtml"; 40]);
     let own: [(&str, &[u8]); 3] = [("META-INF/container.xml", CONTAINER.as_bytes()), ("OPS/a.opf", opf.as_bytes()), ("OPS/1.xhtml", long.as_bytes())];
-    assert_eq!(epub(&archive(&own)).map(drop).unwrap_err(), TOO_MUCH);
+    assert_eq!(epub(&archive(&own)).map(drop).unwrap_err().code, Code::TooMuch);
     let picture = "QUJD".repeat(100_000);
     let shown = "<image href=\"#a\"/>".repeat(200);
     let source = format!("<FictionBook><body><section><p>Лодка.</p>{shown}</section></body><binary id=\"a\">{picture}</binary></FictionBook>");
-    assert_eq!(import_bytes("a.fb2".as_ref(), "a.fb2", source.as_bytes()).map(drop).unwrap_err(), TOO_MUCH);
+    assert_eq!(import_bytes("a.fb2".as_ref(), "a.fb2", source.as_bytes()).map(drop).unwrap_err().code, Code::TooMuch);
 }
 
 #[test]

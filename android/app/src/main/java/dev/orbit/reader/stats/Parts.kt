@@ -65,6 +65,7 @@ import dev.orbit.reader.look.RoundButton
 import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.ground
+import dev.orbit.reader.say.t
 
 // Pieces all pages of the statistics are put together from. Buttons, signs and grounds are those of the whole program (look/Parts.kt).
 
@@ -112,7 +113,7 @@ internal fun unbroken(names: List<String>, style: TextStyle, room: Dp): TextStyl
 /** The arrow stands on the edge of the text below, its circle reaches outside. */
 @Composable
 internal fun BackButton(close: () -> Unit) =
-    RoundButton(Signs.BACK, "Назад", Modifier.width(35.dp).wrapContentWidth(Alignment.End, unbounded = true), signSize = 25.dp, on = false, action = close)
+    RoundButton(Signs.BACK, t("app.stats.back.spoken"), Modifier.width(35.dp).wrapContentWidth(Alignment.End, unbounded = true), signSize = 25.dp, on = false, action = close)
 
 /** A sign that says "this leads somewhere", at the end of a line. */
 @Composable
@@ -163,7 +164,7 @@ internal fun BigWords(count: Long, size: Int, color: Color = LocalInks.current.l
 private fun BigFigures(parts: List<Figure>, size: Int, color: Color, line: Int = size) =
     BoxWithConstraints { Figures(parts, size, maxWidth, Modifier.onLine(line).offset(x = -(size / 28).dp), color = color) }
 
-/** A sentence whose numbers, marked by asterisks in Texts.kt, stand out, and in which [COLUMN_SIGN] is a small column. */
+/** A sentence whose numbers, marked by asterisks in the tables of words, stand out, and in which [COLUMN_SIGN] is a small column. */
 @Composable
 internal fun Facts(
     text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodyMedium, align: TextAlign = TextAlign.Start,
@@ -207,8 +208,8 @@ internal fun Told(whole: String, piece: String?, modifier: Modifier = Modifier) 
 /** Time or words: one word that tells what a tap gives; the figures of the page say what is shown now. */
 @Composable
 internal fun UnitSwitch(byWords: Boolean, modifier: Modifier = Modifier, show: (Boolean) -> Unit) = SignWords(
-    Signs.SWAP, if (byWords) "время" else "слова",
-    modifier.semantics { stateDescription = if (byWords) "Показаны слова" else "Показано время" }
+    Signs.SWAP, if (byWords) t("app.stats.show.time.button") else t("app.stats.show.words.button"),
+    modifier.semantics { stateDescription = if (byWords) t("app.stats.shown.words.spoken") else t("app.stats.shown.time.spoken") }
 ) { show(!byWords) }
 
 /** A sign and a word that do something to the figure they stand at. */

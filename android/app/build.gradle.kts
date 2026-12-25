@@ -9,6 +9,7 @@ plugins {
 val workspace: File = rootProject.projectDir.parentFile
 val rustLibs = layout.buildDirectory.dir("rust/jniLibs")
 val rustBindings = layout.buildDirectory.dir("rust/kotlin")
+val carriedWords = layout.buildDirectory.dir("words")
 val abis = listOf("arm64-v8a", "x86_64")
 
 // Settings of this machine that stay out of the repository.
@@ -43,6 +44,10 @@ android {
         // The app's Dropbox client id (a public PKCE client id, not a secret),
         // read from local.properties so it stays out of the repository.
         buildConfigField("String", "DROPBOX_APP_KEY", "\"${local.getProperty("dropbox.appKey", "")}\"")
+        // The app's client at Google, of the type for devices without a keyboard. Google calls its second half a secret and says itself that an
+        // app cannot keep it. Without both the app knows no Google Drive.
+        buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${local.getProperty("google.deviceClientId", "")}\"")
+        buildConfigField("String", "GOOGLE_CLIENT_SECRET", "\"${local.getProperty("google.deviceClientSecret", "")}\"")
         ndk {
             abiFilters += abis
         }
@@ -81,6 +86,7 @@ android {
         getByName("main") {
             jniLibs.directories += rustLibs.get().asFile.absolutePath
             kotlin.directories += rustBindings.get().asFile.absolutePath
+            resources.directories += carriedWords.get().asFile.absolutePath
         }
     }
 
@@ -154,8 +160,17 @@ val uniffiBindgen = tasks.register<Exec>("uniffiBindgen") {
     )
 }
 
+// The words of the interface lie beside the three programs: the app carries those that it shows, as /text/ru/ui.json and so on.
+val carryWords = tasks.register<Sync>("carryWords") {
+    description = "Takes the words of the interface along"
+    from(File(workspace, "text")) {
+        include("books.json", "*/ui.json", "*/core.json", "*/cloud.json", "*/app.*.json")
+    }
+    into(carriedWords.map { it.dir("text") })
+}
+
 tasks.named("preBuild") {
-    dependsOn(uniffiBindgen)
+    dependsOn(uniffiBindgen, carryWords)
 }
 
 dependencies {

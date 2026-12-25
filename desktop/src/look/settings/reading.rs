@@ -146,8 +146,8 @@ impl Settings {
         .within(move |x, y| way.is_near(x, y));
         let hour = |minutes: u32| {
             let (x, y) = pt(way.x, way.y, way.r + 36., Way::angle(minutes as f32));
-            at(x - 40., y - 9.)
-                .w(px(80.))
+            at(x - 60., y - 9.)
+                .w(px(120.))
                 .text_center()
                 .child(say(600., 14., 18., numbers::span(minutes)))
                 .text_color(c.quiet.opacity(0.85))
@@ -268,14 +268,10 @@ impl Settings {
             this.kit.reader.update(cx, |reader, cx| reader.set_speed(speed.clamp(SLOWEST, FASTEST), cx));
             this.light_up(cx);
         });
-        let words = plural("ui.speed", speed as u64);
-        let (number, rest) = words.split_once(char::is_whitespace).unwrap_or((&words, ""));
-        let shown = div()
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .child(figure(26., 28., number.to_owned()).text_color(c.title))
-            .child(quiet(rest.to_owned(), c));
+        let [before, number, after] = counted("ui.speed", speed as u64);
+        let beside = |words: SharedString| (!words.is_empty()).then(|| quiet(words, c));
+        let shown = div().flex().items_center().gap(px(7.)).children(beside(before));
+        let shown = shown.child(figure(26., 28., number).text_color(c.title)).children(beside(after));
         let mine = (own > 0 && own != speed).then(|| {
             let words = fill("settings.speed.own", &[("n", &own.to_string())]);
             pill("own", words, c).on_click(cx.listener(move |this, _, _, cx| {

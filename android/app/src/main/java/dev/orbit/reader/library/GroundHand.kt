@@ -18,6 +18,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.IntSize
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.Ticks
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
@@ -180,12 +181,10 @@ private fun press(one: HandOf, key: BookKey?) {
         else -> {
             one.ticks.light()
             state.pull(key)
-            if (state.tellOnce()) one.say(CARRY)
+            if (state.tellOnce()) one.say(t("app.library.note.pulled"))
         }
     }
 }
-
-internal const val CARRY = "Нажмите ещё раз или поднимите книгу пальцем: она взлетит в орбиту"
 
 private suspend fun AwaitPointerEventScope.pullByHand(
     now: () -> HandOf, key: BookKey, out: Boolean, finger: PointerId, from: Offset, place: (Offset) -> Offset,

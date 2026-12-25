@@ -93,7 +93,7 @@ internal fun coversOf(groups: List<Group>, whole: String, view: Float, high: Flo
     val runs = ArrayList<CoverRun>()
     var first = 0
     for (group in shown) {
-        val name = groupName(group.name, shown.size, whole)
+        val name = groupName(group, shown.size, whole)
         val end = first + group.books.size
         var from = first
         while (from < end) {

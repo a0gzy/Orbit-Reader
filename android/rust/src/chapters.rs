@@ -1,11 +1,10 @@
 //! The chapters of a book as its reader knows them. The core counts in files, and in most books every chapter is one. But the maker of a book
 //! may have cut a long chapter into several, in FB2 every scene and every note is one for itself, and the contents name only the first of them.
 //! What they do not name goes on with the chapter before it, here as in the program for Windows.
+use crate::names::FRONT;
 use orbit_core::{books::TocEntry, shelf::Entry};
 use std::ops::Range;
 
-/// What stands before the first chapter that the contents name: a title page, a page of the publisher.
-const FRONT: &str = "Начало";
 /// With more characters than this it is worth a line of its own in the contents.
 const WORTH: usize = 1500;
 /// The name of a part stands over its chapters when not much more than itself is to be read before them, a motto at most: so many characters.
@@ -181,10 +180,11 @@ mod tests {
 
     /// A book of files, each with its title and its length, and with the contents: title, file, offset, level, whether nobody has written the line.
     fn book(files: &[(&str, usize)], toc: &[(&str, usize, usize, u8, bool)]) -> Entry {
-        let chapters = files.iter().map(|&(title, length)| ChapterEntry { title: title.into(), length }).collect();
-        let line = |&(title, chapter, offset, level, made): &(&str, usize, usize, u8, bool)| TocEntry { title: title.into(), chapter, offset, level, made };
+        let chapters = files.iter().map(|&(title, length)| ChapterEntry { title: title.into(), length, unnamed: false }).collect();
+        let line = |&(title, chapter, offset, level, made): &(&str, usize, usize, u8, bool)| TocEntry { title: title.into(), chapter, offset, level, made, unnamed: false };
         Entry {
             id: "a".into(),
+            editions: Vec::new(),
             title: "Маяк".into(),
             author: String::new(),
             format: "EPUB".into(),

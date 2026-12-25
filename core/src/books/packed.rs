@@ -1,6 +1,7 @@
 //! Books in a zip file: `book.fb2.zip`, as libraries give them away, or any archive with one book in it. The shelf keeps such a
 //! file as it is and knows it by its own digest; only what is read comes out of the archive.
-use super::MAX_BYTES;
+use super::{unreadable, MAX_BYTES};
+use crate::trouble::{Code, Trouble};
 use std::{
     borrow::Cow,
     io::{Cursor, Read, Seek},
@@ -12,10 +13,6 @@ use zip::ZipArchive;
 const KINDS: [&str; 4] = ["epub", "fb2", "txt", "md"];
 /// How a zip file begins.
 const ZIP: &[u8] = b"PK\x03\x04";
-
-pub(crate) const UNSUPPORTED: &str = "Поддерживаются EPUB, FB2, TXT и Markdown без DRM, также в архиве ZIP с одной книгой";
-const EMPTY: &str = "В архиве нет книги в формате EPUB, FB2, TXT или Markdown";
-const SEVERAL: &str = "В архиве несколько книг. Распакуйте его и добавьте их по одной.";
 
 fn ending(name: &str) -> String {
     Path::new(name).extension().unwrap_or_default().to_string_lossy().to_lowercase()
@@ -54,13 +51,13 @@ pub(crate) struct Opened<'a> {
 }
 
 /// Takes the book out of its archive, if it lies in one. A file is believed rather than its name: `book.fb2` may be a zip file too.
-pub(crate) fn open<'a>(name: &str, bytes: &'a [u8]) -> Result<Opened<'a>, String> {
+pub(crate) fn open<'a>(name: &str, bytes: &'a [u8]) -> Result<Opened<'a>, Trouble> {
     match kind(name) {
         Some(kind) if kind == "epub" || !bytes.starts_with(ZIP) => return Ok(Opened { kind, bytes: bytes.into() }),
-        None if ending(name) != "zip" => return Err(UNSUPPORTED.into()),
+        None if ending(name) != "zip" => return Err(Code::Unsupported.into()),
         _ => {}
     }
-    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Архив не читается: {e}"))?;
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(unreadable)?;
     let found = find(&archive)?;
     let bytes = match found.place {
         Some(place) => take(&mut archive, place)?.into(),
@@ -77,7 +74,7 @@ pub(crate) struct Found {
 }
 
 /// Looks for the book by the names in the archive. Beside a book there may be a text about it: that is not a second one.
-pub(crate) fn find<R: Read + Seek>(archive: &ZipArchive<R>) -> Result<Found, String> {
+pub(crate) fn find<R: Read + Seek>(archive: &ZipArchive<R>) -> Result<Found, Trouble> {
     if archive.index_for_name("META-INF/container.xml").is_some() {
         return Ok(Found { kind: "epub", place: None });
     }
@@ -88,17 +85,17 @@ pub(crate) fn find<R: Read + Seek>(archive: &ZipArchive<R>) -> Result<Found, Str
     let mut books = books.into_iter().filter(|(_, kind)| made == 0 || matches!(*kind, "epub" | "fb2"));
     match (books.next(), books.next()) {
         (Some((place, kind)), None) => Ok(Found { kind, place: Some(place) }),
-        (None, _) => Err(EMPTY.into()),
-        _ => Err(SEVERAL.into()),
+        (None, _) => Err(Code::NoneInside.into()),
+        _ => Err(Code::Several.into()),
     }
 }
 
-pub(crate) fn take<R: Read + Seek>(archive: &mut ZipArchive<R>, place: usize) -> Result<Vec<u8>, String> {
-    let file = archive.by_index(place).map_err(|e| format!("Архив не читается: {e}"))?;
+pub(crate) fn take<R: Read + Seek>(archive: &mut ZipArchive<R>, place: usize) -> Result<Vec<u8>, Trouble> {
+    let file = archive.by_index(place).map_err(unreadable)?;
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| format!("Архив не читается: {e}"))?;
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(unreadable)?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err("Книга больше 80 МБ".into());
+        return Err(Code::TooLarge.into());
     }
     Ok(bytes)
 }
@@ -148,13 +145,13 @@ mod tests {
     fn an_archive_with_another_number_of_books_is_refused() {
         let import = |files: &[(&str, &[u8])]| import_bytes(Path::new("a.zip"), "a.zip", &archive(files)).map(|book| book.format);
         let fb2 = golden::fb2();
-        assert_eq!(import(&[("a.fb2", &fb2), ("b.fb2", &fb2)]).unwrap_err(), SEVERAL);
-        assert_eq!(import(&[("a.txt", b"One"), ("b.md", b"Two")]).unwrap_err(), SEVERAL);
-        assert_eq!(import(&[("photo.jpg", b"x"), ("folder.txt/a.png", b"x")]).unwrap_err(), EMPTY);
+        assert_eq!(import(&[("a.fb2", &fb2), ("b.fb2", &fb2)]).unwrap_err().code, Code::Several);
+        assert_eq!(import(&[("a.txt", b"One"), ("b.md", b"Two")]).unwrap_err().code, Code::Several);
+        assert_eq!(import(&[("photo.jpg", b"x"), ("folder.txt/a.png", b"x")]).unwrap_err().code, Code::NoneInside);
         // A text about the book beside it.
         assert_eq!(import(&[("readme.txt", b"From a library"), ("a.fb2", &fb2)]).unwrap(), "FB2");
-        assert!(import_bytes(Path::new("a.zip"), "a.zip", b"no archive").is_err());
-        assert_eq!(import_bytes(Path::new("a.pdf"), "a.pdf", b"x").map(drop).unwrap_err(), UNSUPPORTED);
+        assert_eq!(import_bytes(Path::new("a.zip"), "a.zip", b"no archive").map(drop).unwrap_err().code, Code::Unreadable);
+        assert_eq!(import_bytes(Path::new("a.pdf"), "a.pdf", b"x").map(drop).unwrap_err().code, Code::Unsupported);
     }
 
     #[test]

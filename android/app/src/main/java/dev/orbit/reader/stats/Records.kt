@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReadingStreak
 import dev.orbit.reader.core.ReportBar
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 
 /** Whether there are records at all: after a day or two everything would be one. */
 fun hasRecords(all: ReadingReport): Boolean = all.activeDays >= 3u
@@ -107,7 +109,7 @@ private fun longestDay(
     val monday = dates.indexOf(date) - weekday(date)
     val week = (0..6).map { if (it == weekday(date)) best.seconds else seconds.getOrElse(monday + it) { 0.0 } }
     val shades = inks.heat
-    return RecordLine(duration(best.seconds), "больше всего за${NBSP}день, ${dayMonth(date, today)}", { onDay(date) }) {
+    return RecordLine(duration(best.seconds), t("app.stats.record.day", "date" to dayMonth(date, today)), { onDay(date) }) {
         val slot = size.width / 7
         val foot = size.height - 4.dp.toPx()
         val round = CornerRadius(PIECE_ROUND.toPx())
@@ -129,15 +131,15 @@ private fun longestRow(run: DayRun?, streak: ReadingStreak, today: Int, inks: In
     // The core may remember a longer row than the days that are here; then only its length is known.
     val known = run?.takeIf { it.days == longest }
     val detail = when {
-        known == null -> "самая длинная серия"
-        daysBetween(known.to, today) <= 1 -> "самая длинная серия, идёт с${NBSP}${dayMonth(known.from, today)}"
-        else -> "самая длинная серия, с${NBSP}${dayMonth(known.from, today)} по${NBSP}${dayMonth(known.to, today)}"
+        known == null -> t("app.stats.record.row")
+        daysBetween(known.to, today) <= 1 -> t("app.stats.record.row.since", "date" to dayMonth(known.from, today))
+        else -> t("app.stats.record.row.dates", "from" to dayMonth(known.from, today), "to" to dayMonth(known.to, today))
     }
     val first = known?.let { weekday(it.from) } ?: 0
     val count = longest.coerceAtMost(9 * 7 - first)
     val weeks = (first + count + 6) / 7
     val shades = inks.heat
-    return RecordLine("${days(longest)} подряд", detail, known?.let { { onDay(it.to) } }) {
+    return RecordLine(many("app.stats.row.days", longest), detail, known?.let { { onDay(it.to) } }) {
         val step = minOf(size.height / 7, size.width / weeks.coerceAtLeast(7))
         val gap = 1.2.dp.toPx()
         val left = (size.width - step * weeks) / 2
@@ -159,7 +161,7 @@ private fun favouriteTime(hours: List<Double>, inks: Inks): RecordLine? {
     val best = recordHour(hours) ?: return null
     val shades = inks.heat
     val share = percent(hours[best] / hours.sum())
-    return RecordLine("с${NBSP}$best до${NBSP}${best + 1}", "любимый час, $share чтения", null) {
+    return RecordLine(t("app.stats.record.hour", "from" to best, "to" to best + 1), t("app.stats.record.hour.share", "share" to share), null) {
         val foot = 10.dp.toPx()
         val room = size.height / 2 - foot - 1.dp.toPx()
         val thin = 0.5.dp.toPx()
@@ -186,12 +188,12 @@ private fun fastestMonth(all: ReadingReport, today: Int, inks: Inks, onMonth: (I
     val speeds = months.map(::speed)
     val best = speeds.indices.maxBy { speeds[it] }
     val key = months[best].key.toInt()
-    val name = MONTH_WORDS[key % 100 - 1] + if (key / 100 == today / 10000) "" else "$NBSP${key / 100}"
-    val speed = counted(Math.round(speeds[best]), "слово", "слова", "слов")
+    // Tied: no line may end in "в".
+    val speed = tied(many("ui.speed", Math.round(speeds[best])))
     val low = speeds.min()
     val rise = (speeds.max() - low).coerceAtLeast(1.0)
     val shades = inks.heat
-    return RecordLine("$speed в${NBSP}минуту", "самый быстрый месяц, $name", { onMonth(key) }) {
+    return RecordLine(speed, t("app.stats.record.month", "month" to monthYear(key, today)), { onMonth(key) }) {
         val side = 4.dp.toPx()
         val head = 9.dp.toPx()
         fun point(index: Int) = Offset(

@@ -113,8 +113,8 @@ struct Head {
     /// Words a minute, by the seconds and not by the full minutes: the book on the left says the same.
     speed: u32,
     words: SharedString,
-    /// More or less than before.
-    more: SharedString,
+    /// The same and how much more or less it is than before; empty when nobody can compare it.
+    whole: SharedString,
     /// It is the time of the book that throws the light.
     warm: bool,
 }
@@ -522,31 +522,29 @@ impl Stats {
 
     fn head_now(&self) -> Head {
         let (report, today) = (self.report(), self.today);
-        let title = words::title(self.period, &report, self.around.begun, today);
         let part = |seconds: f64| numbers::share((seconds / report.total.seconds.max(1.)) as f32);
         let (active, dated) = (self.whole.active(), words::minutes(self.whole.seconds as f32));
         let head = |minutes: u32, read: Counters, words: SharedString| {
             let known = if dated * 2 >= minutes { self.known_days() } else { 0 };
             Head { minutes, count: read.words as u64, active, known, dated, speed: speed(read), words, ..Head::default() }
         };
-        // Since when days are written down belongs to all books together.
-        let title = if self.lens.is_some() && self.is_piled() && words::undated(&report) > 0 { t("stats.of.ever") } else { title };
         match self.lens {
             Some(Lens::Book(book)) => {
                 let share = self.books.iter().find(|share| share.book == book);
                 let (minutes, read) = share.map_or((0, Counters::default()), |share| (share.minutes, share.read));
-                let words = fill("stats.with.book", &[("share", &part(read.seconds)), ("title", &title)]);
+                let words = fill("stats.with.book", &[("share", &part(read.seconds))]);
                 Head { warm: true, ..head(minutes, read, words) }
             }
             Some(Lens::Device(device)) => {
                 let read = report.devices.iter().find(|share| share.device == device).map_or(Counters::default(), |share| share.read);
                 let on = pick("stats.devices.on", device as usize);
-                let words = fill("stats.with.device", &[("device", &on), ("share", &part(read.seconds)), ("title", &title)]);
+                let words = fill("stats.with.device", &[("device", &on), ("share", &part(read.seconds))]);
                 head(self.minutes_on_devices()[device as usize], read, words)
             }
             None => {
-                let more = words::compared(self.period, &report, today).map(|more| format!(", {more}").into());
-                Head { more: more.unwrap_or_default(), ..head(report.minutes, report.total, title) }
+                let title = words::title(self.period, &report, self.around.begun, today);
+                let whole = words::compared(self.period, &report, today).map(|more| listed(&title, &more));
+                Head { whole: whole.unwrap_or_default(), ..head(report.minutes, report.total, title) }
             }
         }
     }

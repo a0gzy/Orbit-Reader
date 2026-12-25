@@ -1,0 +1,10 @@
+{
+  "app.names.chapter": "Chapter {n}",
+  "app.names.part": "Part {n}",
+  "app.names.notes": "Notes",
+  "app.names.comments": "Commentary",
+  "app.names.text": "Text of the book",
+  "app.names.beginning": "Beginning",
+  "app.names.author.none": "No author given",
+  "app.names.elsewhere": "A book from another device"
+}

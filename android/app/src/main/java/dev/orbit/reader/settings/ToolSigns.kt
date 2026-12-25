@@ -2,6 +2,7 @@ package dev.orbit.reader.settings
 
 import dev.orbit.reader.data.ToolButton
 import dev.orbit.reader.look.Signs
+import dev.orbit.reader.say.t
 
 // The buttons under a page as signs with one word each, the same in the settings and in the editor of the bar.
 
@@ -30,10 +31,10 @@ fun nameOf(button: ToolButton): String = button.label
 
 /** The word under it in the bar. */
 fun shortOf(button: ToolButton): String = when (button) {
-    ToolButton.DayNight -> "Ночь"
-    ToolButton.Auto -> "Авто"
-    ToolButton.Look -> "Текст"
-    ToolButton.Filter -> "Тепло"
-    ToolButton.Sync -> "Dropbox"
+    ToolButton.DayNight -> t("app.settings.tool.night.short")
+    ToolButton.Auto -> t("app.settings.tool.auto.short")
+    ToolButton.Look -> t("app.settings.tool.text.short")
+    ToolButton.Filter -> t("app.settings.tool.warm.short")
+    ToolButton.Sync -> t("app.reader.tool.exchange")
     else -> button.label
 }

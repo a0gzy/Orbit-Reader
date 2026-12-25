@@ -10,7 +10,6 @@ fn value(key: &str) -> Value {
     let (file, name) = key.split_once('.').unwrap_or_else(|| panic!("{key}: a file and a key are expected"));
     let json = match file {
         "letters" => include_str!("../text/tests/letters.json"),
-        "numbers" => include_str!("../text/tests/numbers.json"),
         "reader" => include_str!("../text/tests/reader.json"),
         "titles" => include_str!("../text/tests/titles.json"),
         other => panic!("no samples of {other}"),

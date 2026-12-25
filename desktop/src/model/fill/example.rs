@@ -6,7 +6,7 @@ use super::{
     prose::{Prose, Writer},
 };
 use crate::model::{clock, store::CloudBook, texts::Texts};
-use orbit_core::{catalog::Edits, progress::Progress, sample, shelf::Shelf};
+use orbit_core::{catalog::Edits, progress::Progress, sample, shelf::Shelf, trouble::Trouble};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -109,7 +109,7 @@ pub fn one(book: &CloudBook, cover: Option<Vec<u8>>) -> Result<Vec<u8>, String> 
     epub::write(&file).map_err(|e| format!("{}: {e}", book.file))
 }
 
-pub fn collect(folder: &Path) -> Result<Filled, String> {
+pub fn collect(folder: &Path) -> Result<Filled, Trouble> {
     let (example, prose) = written()?;
     let mut shelf = Shelf::open(folder, "desktop")?;
     let (mut places, mut edits, mut names) = (Vec::new(), BTreeMap::new(), Vec::new());

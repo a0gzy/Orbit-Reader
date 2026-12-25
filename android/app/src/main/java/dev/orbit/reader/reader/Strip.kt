@@ -57,6 +57,7 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.soft
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.Finger
 import dev.orbit.reader.stats.pieces
 import dev.orbit.reader.stats.rememberTicks
@@ -122,8 +123,8 @@ internal fun rememberStripFrame(width: Float, height: Float, covered: Covered, s
     val measurer = rememberTextMeasurer(4)
     return remember(width, height, covered, sizes, density) {
         val corner = with(density) {
-            val words = measurer.measure(TO_CHAPTER, sayLetters(13.5f, FontWeight.Medium), softWrap = false).size.width
-            val figures = measurer.measure("88 ч 88 мин", figureLetters(24f), softWrap = false).size.width
+            val words = measurer.measure(t("ui.to.chapter"), sayLetters(13.5f, FontWeight.Medium), softWrap = false).size.width
+            val figures = measurer.measure(longestTime(), figureLetters(24f), softWrap = false).size.width
             maxOf(words, figures).toDp().value + TOUCH.value + 4f
         }
         stripFrame(width, height, covered, StripWants(sizes.wideBar, sizes.narrowBar, corner, density.fontScale))
@@ -279,8 +280,8 @@ private fun Chapters(scene: StripScene, hands: StripHands, modifier: Modifier) {
                 },
             ))
             .semantics {
-                contentDescription = "Главы книги"
-                stateDescription = scene.book.title(chapter) + ", ${wholePercent(scene.book.share(state.rest))} %"
+                contentDescription = t("app.reader.strip.spoken")
+                stateDescription = listed(scene.book.title(chapter), t("ui.percent", "n" to wholePercent(scene.book.share(state.rest))))
                 pieces(scene.book.count, chapter) { hands.leap(scene.book.spot(it.toFloat()).first, 0) }
             }
     )

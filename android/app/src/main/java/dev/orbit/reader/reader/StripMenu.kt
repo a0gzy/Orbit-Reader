@@ -46,6 +46,7 @@ import dev.orbit.reader.look.between
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sheet
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 
 // The menus beside the buttons of the reader. They are the menus of the whole program (look/Layers.kt), but there may be as many as thirteen
@@ -138,7 +139,7 @@ private fun Lines(lines: List<Line>, close: () -> Unit, modifier: Modifier) = Co
         )
         Row(
             Modifier.fillMaxWidth().heightIn(min = TOUCH).clickable(role = Role.Button) { close(); line.action() }
-                .semantics { if (line.on) stateDescription = "Включено" }.padding(horizontal = 18.dp),
+                .semantics { if (line.on) stateDescription = t("app.reader.on.spoken") }.padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (line.sign != null) {

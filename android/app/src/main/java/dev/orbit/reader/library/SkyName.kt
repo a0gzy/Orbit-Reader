@@ -99,7 +99,7 @@ private class Scale(private val measurer: TextMeasurer, private val density: Den
             val large = style.copy(fontSize = LARGE.sp, lineHeight = LARGE.sp)
             fun wide(text: String) = measurer.measure(text, large, softWrap = false, maxLines = 1).size.width.toFloat()
             // A space on its own is measured as nothing.
-            (if (text == " ") wide("н${NBSP}н") - wide("нн") else wide(text)) / with(density) { LARGE.sp.toPx() }
+            (if (text == " ") wide("n${NBSP}n") - wide("nn") else wide(text)) / with(density) { LARGE.sp.toPx() }
         }
         return em * with(density) { style.fontSize.toPx() }
     }
@@ -137,7 +137,7 @@ internal fun rememberNamed(name: String, room: Float, sizes: List<Pair<Float, In
             laid = laid(name.text, name.size, name.lines)
         }
         val style = letters(name.size)
-        val extra = measurer.measure("Ё", style).size.height - with(density) { style.lineHeight.toPx() }
+        val extra = measurer.measure("Ë", style).size.height - with(density) { style.lineHeight.toPx() }
         val longest = (0 until laid.lineCount).maxOf { laid.getLineRight(it) - laid.getLineLeft(it) }
         val air = (laid.firstBaseline - CAPITALS * with(density) { style.fontSize.toPx() }).coerceAtLeast(0f)
         Named(name.text, style, name.lines, extra.roundToInt().coerceAtLeast(0), longest / density.density, air / density.density, name.cut || laid.hasVisualOverflow)

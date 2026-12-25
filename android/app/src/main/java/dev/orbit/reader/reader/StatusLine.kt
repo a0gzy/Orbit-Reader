@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
@@ -30,19 +29,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import dev.orbit.reader.data.clock
 import dev.orbit.reader.look.sayLetters
 import kotlinx.coroutines.delay
-import java.util.Date
 
-/** The time of day in the format of the system (12 or 24 hours), updated every minute. */
+/** The time of day, updated every minute. */
 @Composable
 fun rememberClock(): String {
-    val context = LocalContext.current
-    var text by remember { mutableStateOf(DateFormat.getTimeFormat(context).format(Date())) }
-    LaunchedEffect(context) {
+    var text by remember { mutableStateOf(clock(System.currentTimeMillis())) }
+    LaunchedEffect(Unit) {
         while (true) {
-            text = DateFormat.getTimeFormat(context).format(Date())
             val now = System.currentTimeMillis()
+            text = clock(now)
             delay(60_000 - now % 60_000 + 50)
         }
     }

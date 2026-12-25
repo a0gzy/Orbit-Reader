@@ -71,6 +71,7 @@ import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.reader.PageTurn
 import dev.orbit.reader.reader.Screen
 import dev.orbit.reader.reader.pageLook
+import dev.orbit.reader.say.t
 import kotlinx.coroutines.delay
 
 // The screen of the reader as a small picture that can be touched: its left and right parts tell what a press there does and let it be
@@ -184,29 +185,29 @@ internal fun ScreenPicture(settings: Settings, sample: Sample?, screen: DpSize, 
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = turner.glass.value }) {
             // The parts of the screen a finger can press, with what they do.
             Row(Modifier.fillMaxSize()) {
-                Zone(settings.tapLeft, "Слева", wide * PANE) { asking = true to it }
+                Zone(settings.tapLeft, t("app.settings.tap.left.spoken", "action" to settings.tapLeft.label), wide * PANE) { asking = true to it }
                 Spacer(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Что в середине") { layers.say("Нажатие в середину всегда открывает меню") }
-                        .semantics { contentDescription = "Середина экрана: меню" }
+                        .clickable(remember { MutableInteractionSource() }, null, onClickLabel = t("app.settings.tap.middle.why.spoken")) { layers.say(t("app.settings.tap.middle.note")) }
+                        .semantics { contentDescription = t("app.settings.tap.middle.spoken") }
                 )
-                Zone(settings.tapRight, "Справа", wide * PANE) { asking = false to it }
+                Zone(settings.tapRight, t("app.settings.tap.right.spoken", "action" to settings.tapRight.label), wide * PANE) { asking = false to it }
             }
             val plate = Modifier.align(Alignment.Center).ground(RoundedCornerShape(16.dp), edge = true) { if (eink) room else shelf.copy(alpha = 0.96f) }
             Box(plate.padding(horizontal = 11.dp, vertical = 6.dp)) {
-                Words("Меню", sayLetters(zoneLetters(wide * PANE), FontWeight.Bold), maxLines = 1, softWrap = false) { quiet }
+                Words(TapAction.Menu.label, sayLetters(zoneLetters(wide * PANE), FontWeight.Bold), maxLines = 1, softWrap = false) { quiet }
             }
-            Corner(Signs.SUN, "Яркость: палец вверх и вниз у левого края страницы", Modifier.align(Alignment.TopStart))
-            Corner(Signs.FLAG, "Закладка: нажатие в правом верхнем углу страницы", Modifier.align(Alignment.TopEnd))
+            Corner(Signs.SUN, t("app.settings.tap.brightness.note"), Modifier.align(Alignment.TopStart))
+            Corner(Signs.FLAG, t("app.settings.tap.bookmark.note"), Modifier.align(Alignment.TopEnd))
         }
         Edge(Modifier.fillMaxSize(), round)
     }
     asking?.let { (left, at) ->
         val now = if (left) settings.tapLeft else settings.tapRight
         Menu(at, { asking = null }, TapAction.entries.map { action ->
-            Line(tapTold(action), signOf(action), on = action == now) {
+            Line(action.label, signOf(action), on = action == now) {
                 if (left) settings.tapLeft = action else settings.tapRight = action
                 if (action == TapAction.Forward || action == TapAction.Back) turner.turn(action == TapAction.Forward)
             }
@@ -242,9 +243,9 @@ internal fun signOf(action: TapAction): String = when (action) {
     TapAction.Off -> Signs.CROSS
 }
 
-/** One side of the screen: a pane of glass over the text with the sign and the word of what a press does. */
+/** One side of the screen: a pane of glass over the text with the sign and the word of what a press does. `spoken` also tells which side it is. */
 @Composable
-private fun Zone(action: TapAction, where: String, wide: Dp, ask: (Rect) -> Unit) {
+private fun Zone(action: TapAction, spoken: String, wide: Dp, ask: (Rect) -> Unit) {
     val look = LocalLook.current
     var place by remember { mutableStateOf(Rect.Zero) }
     Box(
@@ -259,13 +260,13 @@ private fun Zone(action: TapAction, where: String, wide: Dp, ask: (Rect) -> Unit
                 drawRect(if (c.eink) c.room else c.shelf)
                 drawRoundRect(if (c.eink) c.text else c.lamp.copy(alpha = 0.55f), style = Stroke(1.2.dp.toPx()), cornerRadius = CornerRadius(11.dp.toPx()))
             }
-            .clickable(role = Role.DropdownList, onClickLabel = "Выбрать") { ask(place) }
-            .clearAndSetSemantics { contentDescription = "$where: ${tapTold(action)}" },
+            .clickable(role = Role.DropdownList, onClickLabel = t("app.settings.choose.spoken")) { ask(place) }
+            .clearAndSetSemantics { contentDescription = spoken },
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Sign(signOf(action), size = 24.dp, line = 2.3f) { if (eink) text else lamp }
-            Words(tapTold(action), sayLetters(zoneLetters(wide), FontWeight.Bold), maxLines = 1, softWrap = false, align = TextAlign.Center)
+            Words(action.label, sayLetters(zoneLetters(wide), FontWeight.Bold), maxLines = 1, softWrap = false, align = TextAlign.Center)
         }
     }
 }
@@ -278,7 +279,7 @@ private fun zoneLetters(pane: Dp): Float {
     return remember(pane, density, measurer) {
         with(density) {
             val most = (15.dp * fontScale.coerceAtMost(1.2f)).toSp().value
-            val longest = TapAction.entries.maxOf { measurer.measure(tapTold(it), sayLetters(most, FontWeight.Bold), softWrap = false).size.width }
+            val longest = TapAction.entries.maxOf { measurer.measure(it.label, sayLetters(most, FontWeight.Bold), softWrap = false).size.width }
             most * ((pane - 20.dp).toPx() / longest).coerceAtMost(1f)
         }
     }

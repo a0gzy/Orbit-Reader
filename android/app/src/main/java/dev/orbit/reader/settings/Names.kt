@@ -34,7 +34,7 @@ import dev.orbit.reader.look.PlainButton
 import dev.orbit.reader.look.RoundButton
 import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 
 // Names that are shown differently in all books: "Санни" as "Sunny". They are kept as lines "было = стало", as they always were; here they
 // stand as pairs of fields.
@@ -152,20 +152,18 @@ internal fun NamesEditor(names: NameList, change: (NameList) -> Unit, modifier: 
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val options = KeyboardOptions(capitalization = KeyboardCapitalization.Words)
-                Field(row.from, { change(names.typed(at, true, it)) }, Modifier.weight(1f).focusRequester(focus), hint = "Было", options = options, high = 46f)
+                Field(row.from, { change(names.typed(at, true, it)) }, Modifier.weight(1f).focusRequester(focus), hint = t("app.settings.names.from.hint"), options = options, high = 46f)
                 Sign(Signs.ARROW, Modifier.padding(horizontal = 9.dp), size = 18.dp)
-                Field(row.to, { change(names.typed(at, false, it)) }, Modifier.weight(1f), hint = "Стало", options = options, high = 46f)
-                RoundButton(Signs.CROSS, "Убрать ${row.from}", size = 44.dp, signSize = 18.dp) { change(names.copy(rows = names.rows.filterIndexed { index, _ -> index != at })) }
+                Field(row.to, { change(names.typed(at, false, it)) }, Modifier.weight(1f), hint = t("app.settings.names.to.hint"), options = options, high = 46f)
+                RoundButton(Signs.CROSS, t("app.settings.names.remove.spoken", "name" to row.from), size = 44.dp, signSize = 18.dp) { change(names.copy(rows = names.rows.filterIndexed { index, _ -> index != at })) }
             }
         }
-        if (names.rows.none { it.from.isBlank() && it.to.isBlank() }) PlainButton("Добавить имя", Modifier.offset(x = (-14).dp), sign = Signs.PLUS) {
+        if (names.rows.none { it.from.isBlank() && it.to.isBlank() }) PlainButton(t("app.settings.names.add.button"), Modifier.offset(x = (-14).dp), sign = Signs.PLUS) {
             fresh = names.rows.size
             change(names.copy(rows = names.rows + NameRow("", "")))
         }
     }
 }
-
-private const val ABOUT_NAMES = "Заменяются целые слова во всех книгах. Каждому падежу нужна своя${NBSP}строка"
 
 /**
  * The names among the other settings. They are written as soon as a pair is whole; over an open book only when somebody leaves them, or the
@@ -174,7 +172,7 @@ private const val ABOUT_NAMES = "Заменяются целые слова во
 @Composable
 internal fun NamesControls(names: Names) {
     Column {
-        Hint(ABOUT_NAMES)
+        Hint(t("app.settings.names.hint"))
         Spacer(Modifier.height(12.dp))
         NamesEditor(names.draft.list, names::type)
     }
@@ -182,6 +180,6 @@ internal fun NamesControls(names: Names) {
 
 /** The names over an open book. */
 @Composable
-fun NamesDialog(settings: Settings, close: () -> Unit) = Drawer("Замена имён", close) {
+fun NamesDialog(settings: Settings, close: () -> Unit) = Drawer(t("app.settings.names.title"), close) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 12.dp, bottom = 24.dp)) { NamesControls(rememberNames(settings, atOnce = false)) }
 }

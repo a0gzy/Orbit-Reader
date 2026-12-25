@@ -53,7 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,6 +61,10 @@ import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBook
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.mix
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.list
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 
 // What stands in the middle of the ring of the year, in its corners and below it.
 
@@ -86,7 +89,7 @@ internal fun RingCentre(
             // A touch in the middle opens the lens as well: not everybody will try to hit the ring first.
             val silent = remember { MutableInteractionSource() }
             val touch = if (year.latest == NO_DAY) Modifier else Modifier.clickable(
-                silent, null, onClickLabel = "Выбрать день", role = Role.Button, onClick = { settle(year.latest) }
+                silent, null, onClickLabel = t("app.charts.year.day.choose.spoken"), role = Role.Button, onClick = { settle(year.latest) }
             )
             Box(Modifier.fillMaxSize().clip(CircleShape).then(touch), contentAlignment = Alignment.Center) {
                 val book = books[lit]
@@ -118,14 +121,14 @@ private fun ringText(size: Float, radius: Dp, weight: FontWeight = FontWeight.No
     )
 }
 
-private fun overDays(count: Int): String = if (count == 1) "за${NBSP}один день" else "за${NBSP}${days(count)}"
+private fun overDays(count: Int): String = if (count == 1) t("app.charts.over.one") else many("app.charts.over.days", count)
 
 /** The year in numbers, and round them the hours of the day when it was read; the last line says what the lit ones are. */
 @Composable
 private fun RingTotal(report: ReadingReport, year: YearDays, radius: Dp, byWords: Boolean) {
     val inks = LocalInks.current
     if (report.seconds < 60) {
-        Text(if (report.seconds < 1) "Чтения не${NBSP}было" else duration(report.seconds), style = headingStyle())
+        Text(if (report.seconds < 1) t("app.charts.year.none") else duration(report.seconds), style = headingStyle())
         return
     }
     RingHours(report.hours, year.grid.year, radius, Modifier.size(radius * 2))
@@ -138,7 +141,7 @@ private fun RingTotal(report: ReadingReport, year: YearDays, radius: Dp, byWords
     val lines = listOf(
         listOf(AnnotatedString(if (byWords) duration(report.seconds) else briefWords(words))),
         if (peak == null) listOf(AnnotatedString(overDays(report.activeDays.toInt())))
-        else listOf(buildAnnotatedString { append("обычно$NBSP"); withStyle(lit) { append(peak) } }, AnnotatedString(peak, lit)),
+        else listOf(litIn(t("app.charts.year.usual", "hours" to peak), peak, lit), AnnotatedString(peak, lit)),
     )
     val measurer = rememberTextMeasurer(4)
     val density = LocalDensity.current
@@ -155,6 +158,12 @@ private fun RingTotal(report: ReadingReport, year: YearDays, radius: Dp, byWords
         Figures(figures, size, radius * (if (wide(radius)) 0.98f else 1.14f), Modifier.onLine(size), color = inks.large)
         choice.forEachIndexed { line, at -> Text(lines[line][at], style = small, color = inks.quiet, maxLines = 1, softWrap = false) }
     }
+}
+
+/** A line in which one part has a style of its own, wherever the language puts it. */
+private fun litIn(line: String, part: String, style: SpanStyle): AnnotatedString = buildAnnotatedString {
+    append(line)
+    line.indexOf(part).let { if (it >= 0) addStyle(style, it, it + part.length) }
 }
 
 /** The circle on which the hours stand, against the radius of the middle. */
@@ -237,7 +246,7 @@ private fun RingDay(
     Column(Modifier.size(radius * 2), Arrangement.Center, Alignment.CenterHorizontally) {
         Column(
             Modifier.clip(RoundedCornerShape(24.dp))
-                .clickable(enabled = read, onClickLabel = "Открыть день", role = Role.Button) { open(index) }
+                .clickable(enabled = read, onClickLabel = t("app.charts.year.day.open.button"), role = Role.Button) { open(index) }
                 .padding(horizontal = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -250,7 +259,7 @@ private fun RingDay(
                 if (ink == null || own < 60) Text(otherOf(year, index, byWords), style = small, color = inks.quiet)
                 else if (lit) {
                     val amount = if (byWords) words(year.lit?.get(index)?.words?.toLong() ?: 0) else duration(own)
-                    Text("из${NBSP}них $amount", style = small, color = glow, maxLines = 1)
+                    Text(t("app.charts.year.of.them", "amount" to amount), style = small, color = glow, maxLines = 1)
                 }
                 else Text(
                     book.name, Modifier.widthIn(max = radius * 1.6f), style = bookStyle((15 * grown(radius)).toInt(), glow),
@@ -258,7 +267,7 @@ private fun RingDay(
                 )
             } else {
                 val room = Modifier.padding(vertical = 13.dp * grown(radius))
-                Text("не читали", room, style = figureStyle((27 * grown(radius)).toInt(), inks.quiet))
+                Text(t("ui.not.read"), room, style = figureStyle((27 * grown(radius)).toInt(), inks.quiet))
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -273,7 +282,7 @@ private fun RingDay(
                 .height(38.dp).padding(start = 14.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Открыть день", style = ringText(13f, radius, FontWeight.Medium), color = accent)
+            Text(t("app.charts.year.day.open.button"), style = ringText(13f, radius, FontWeight.Medium), color = accent)
             Chevron(accent, size = 16.dp * grown(radius))
         }
     }
@@ -284,7 +293,7 @@ private fun RingArrow(direction: Int, enabled: Boolean, action: () -> Unit) {
     val inks = LocalInks.current
     Box(
         Modifier.size(42.dp, 48.dp).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = action)
-            .semantics { contentDescription = if (direction < 0) "Предыдущий день" else "Следующий день" },
+            .semantics { contentDescription = if (direction < 0) t("app.charts.year.day.before.spoken") else t("app.charts.year.day.after.spoken") },
         contentAlignment = Alignment.Center
     ) { Chevron(if (enabled) inks.text else inks.grid, size = 20.dp, sign = if (direction < 0) Signs.BEFORE else Signs.AFTER) }
 }
@@ -305,7 +314,7 @@ private fun WeekStrip(year: YearDays, index: Int, grown: Float, ink: BookInk?, s
     val colours = LocalBookInks.current
     val measurer = rememberTextMeasurer(8)
     val base = MaterialTheme.typography.labelSmall
-    val letters = remember(measurer, base) { WEEKDAYS_SHORT.map { measurer.measure(it.take(1).lowercase(), base, maxLines = 1) } }
+    val letters = remember(measurer, base) { list("app.charts.year.weekday.letters").map { measurer.measure(it, base, maxLines = 1) } }
     val pick by rememberUpdatedState(settle)
     val week = year.grid.week(index)
     fun colour(day: Int): Color = when {
@@ -379,7 +388,7 @@ internal fun RingReading(
     val book = year.books?.getOrNull(index)?.let { id -> report.books.firstOrNull { it.id == id } }
     val read = year.seconds(index) > 0
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Step(-1, "Предыдущий день", action = if (index > year.range.first) ({ settle(index - 1) }) else null)
+        Step(-1, t("app.charts.year.day.before.spoken"), action = if (index > year.range.first) ({ settle(index - 1) }) else null)
         Column(
             Modifier.weight(1f).clip(RoundedCornerShape(TOUCH_ROUND))
                 .clickable(enabled = read, role = Role.Button) { open(index) }.padding(vertical = 4.dp),
@@ -391,10 +400,10 @@ internal fun RingReading(
                 book.name, style = bookStyle(17, if (inks.eink) inks.text else LocalBookInks.current.of(book.id).glow),
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis
             )
-            Text(if (read) otherOf(year, index, byWords) else "не читали", style = type.bodyMedium, color = inks.text)
-            Text("Открыть день", style = type.labelLarge, color = if (read) inks.link else Color.Transparent)
+            Text(if (read) otherOf(year, index, byWords) else t("ui.not.read"), style = type.bodyMedium, color = inks.text)
+            Text(t("app.charts.year.day.open.button"), style = type.labelLarge, color = if (read) inks.link else Color.Transparent)
         }
-        Step(1, "Следующий день", action = if (index < year.range.last) ({ settle(index + 1) }) else null)
+        Step(1, t("app.charts.year.day.after.spoken"), action = if (index < year.range.last) ({ settle(index + 1) }) else null)
     }
 }
 
@@ -402,7 +411,7 @@ internal fun RingReading(
 @Composable
 internal fun RingLegend(scale: List<Int>, paint: RingPaint, modifier: Modifier) {
     val inks = LocalInks.current
-    val said = "Четыре ступени цвета, границы между ними: " + scale.joinToString { duration(it * 60.0) }
+    val said = t("app.charts.year.shades.spoken", "times" to saidTogether(scale.map { duration(it * 60.0) }))
     val measurer = rememberTextMeasurer(4)
     val style = axisStyle()
     val names = remember(scale, measurer, style) { scale.map { measurer.measure(legendTime(it), style, maxLines = 1, softWrap = false) } }
@@ -434,11 +443,11 @@ internal fun RingCorners(year: YearDays, paint: RingPaint, modifier: Modifier, s
     val best = remember(year) { year.range.maxByOrNull(year::meant)?.takeIf { year.meant(it) >= 60 } }
     Box(modifier) {
         if (run != null && run.days >= 3) {
-            Note(Alignment.TopStart, "${days(run.days)} подряд", "самая длинная серия") { settle(year.grid.index(run.to)) }
+            Note(Alignment.TopStart, many("app.charts.year.row", run.days), t("app.charts.year.row.longest")) { settle(year.grid.index(run.to)) }
         }
         if (best != null) {
             val date = dayMonth(year.grid.date(best), year.today)
-            Note(Alignment.BottomStart, duration(year.meant(best)), "больше всего за${NBSP}день,\n$date") { settle(best) }
+            Note(Alignment.BottomStart, duration(year.meant(best)), t("app.charts.year.best.note", "day" to date)) { settle(best) }
         }
         RingLegend(year.scale, paint, Modifier.align(Alignment.BottomEnd).padding(bottom = 6.dp))
     }
@@ -450,7 +459,7 @@ private fun BoxScope.Note(corner: Alignment, value: String, detail: String, show
     val inks = LocalInks.current
     Column(
         Modifier.align(corner).widthIn(max = 170.dp).clip(RoundedCornerShape(TOUCH_ROUND))
-            .clickable(onClickLabel = "Показать на${NBSP}кольце", role = Role.Button, onClick = show).padding(vertical = 4.dp)
+            .clickable(onClickLabel = t("app.charts.year.show.spoken"), role = Role.Button, onClick = show).padding(vertical = 4.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(value, style = headingStyle(), maxLines = 1)
@@ -461,12 +470,9 @@ private fun BoxScope.Note(corner: Alignment, value: String, detail: String, show
 }
 
 /** The widest time and the most words a day can have. */
-private val LONGEST = listOf(Figure("10", "ч"), Figure("00", "мин"))
-private val MOST_WORDS = wordsParts(100_000)
-
-/** "суббота" */
-private fun weekdayName(date: Int): String = fullDay(date, date).substringBefore(',')
+private val LONGEST get() = listOf(Figure("10", t("ui.unit.h")), Figure("00", t("ui.unit.m")))
+private val MOST_WORDS get() = wordsParts(100_000)
 
 /** "45 мин", "1,5 ч": as short as a legend has room for. */
 internal fun legendTime(minutes: Int): String =
-    if (minutes < 60) "$minutes${NBSP}мин" else "${short(Math.round(minutes / 6.0) / 10.0)}${NBSP}ч"
+    if (minutes < 60) t("ui.m", "m" to minutes) else t("ui.h", "h" to decimal(Math.round(minutes / 6.0) / 10.0))

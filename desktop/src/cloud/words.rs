@@ -1,64 +1,57 @@
-//! What the core and Dropbox say when something does not work, as one sentence for a person: what is wrong, and whether he has to do
+//! Trouble with a cloud in a round, or with one book on its way, as one sentence for a person: what is wrong, and whether he has to do
 //! something about it.
-use crate::ui::{fill, t};
-use gpui::SharedString;
-use orbit_core::{
-    dropbox::{BROKEN_OFF, BUSY, CHANGED, LATE, NO_FOLDER, NO_KEY, OFFLINE, OTHER_FILE, RIVAL, SIGNED_OUT, VANISHED},
-    shelf::NO_FILE,
+use super::names::{cloud_of, fill_of};
+use crate::{
+    told::{has_own, told},
+    ui::{fill, t},
 };
+use gpui::SharedString;
+use orbit_core::trouble::{Code, Trouble};
 
-/// The sentence, and whether Dropbox wants a new sign-in.
-pub fn sentence(lines: &[String]) -> (SharedString, bool) {
-    let says = |parts: &[&str]| lines.iter().any(|line| parts.iter().any(|part| line.contains(part)));
-    if says(&[SIGNED_OUT]) {
-        return (t("cloud.trouble.refused"), true);
-    }
-    // Its name stands at the end: whoever has mistyped it sees that at once.
-    if let Some(folder) = lines.iter().find_map(|line| line.split_once(NO_FOLDER)) {
-        return (fill("cloud.trouble.folder", &[("folder", folder.1.trim())]), false);
-    }
-    let known = match () {
-        _ if says(&[OFFLINE, LATE, BROKEN_OFF]) => "cloud.trouble.network",
-        _ if says(&["insufficient_space"]) => "cloud.trouble.full",
-        _ if says(&["missing_scope", "no_permission", "HTTP 403"]) => "cloud.trouble.rights",
-        _ if says(&[BUSY, "HTTP 5", "HTTP 429", "too_many_"]) => "cloud.trouble.later",
-        _ if says(&[RIVAL]) => "cloud.trouble.again",
-        _ if says(&[NO_KEY]) => "cloud.trouble.key",
-        _ => return (fill("cloud.trouble.other", &[("error", lines.first().map_or("", String::as_str))]), false),
+/// The sentence, and whether the cloud wants a new sign-in.
+pub fn sentence(trouble: &Trouble) -> (SharedString, bool) {
+    let said = match trouble.code {
+        // The work broke, and nobody can say why.
+        Code::Inner if trouble.detail.is_empty() => t("cloud.trouble.broken"),
+        _ if has_own(trouble) => told(trouble),
+        _ => fill("cloud.trouble.other", &[("error", &told(trouble))]),
     };
-    (t(known), false)
+    (said, trouble.code == Code::SignedOut)
 }
 
 /// The same about one book that did not come or go.
-pub fn about_book(error: &str) -> (SharedString, bool) {
-    let known = match () {
-        _ if error.contains(CHANGED) => "cloud.trouble.changed",
-        _ if error.contains(VANISHED) => "cloud.trouble.gone",
-        _ if error.contains(OTHER_FILE) => "cloud.trouble.name",
-        _ if error.contains(NO_FILE) => "cloud.trouble.missing",
+pub fn about_book(trouble: &Trouble) -> (SharedString, bool) {
+    match (trouble.code, cloud_of(trouble)) {
+        (Code::NoFile, _) => (t("cloud.trouble.missing"), false),
         // A round is tried again by itself, a book is not.
-        _ if [OFFLINE, LATE, BROKEN_OFF].iter().any(|part| error.contains(part)) => "cloud.trouble.book",
-        _ => return sentence(&[error.to_owned()]),
-    };
-    (t(known), false)
+        (Code::Offline | Code::Late | Code::BrokenOff, Some(cloud)) => (fill_of(cloud, "cloud.trouble.book", &[]), false),
+        _ => sentence(trouble),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cloud::Kind;
 
     #[test]
     fn trouble_is_a_sentence_and_only_one_kind_needs_a_new_sign_in() {
-        let of = |lines: &[&str]| sentence(&lines.iter().map(|line| (*line).to_owned()).collect::<Vec<_>>());
-        assert_eq!(of(&[&format!("x: {OFFLINE}")]), (t("cloud.trouble.network"), false));
-        assert_eq!(of(&["a", SIGNED_OUT]), (t("cloud.trouble.refused"), true));
-        assert_eq!(of(&["Dropbox HTTP 503 · internal_error/"]), (t("cloud.trouble.later"), false));
-        assert_eq!(of(&["Dropbox HTTP 409 · path/insufficient_space/"]), (t("cloud.trouble.full"), false));
+        for cloud in Kind::ALL {
+            let of = |code: Code| sentence(&cloud.trouble(code));
+            assert_eq!(of(Code::Offline), (fill_of(cloud, "cloud.trouble.network", &[]), false));
+            assert_eq!(of(Code::SignedOut), (fill_of(cloud, "cloud.trouble.refused", &[]), true));
+            assert_eq!(of(Code::Busy), (fill_of(cloud, "cloud.trouble.later", &[]), false));
+            assert_eq!(of(Code::Inner), (t("cloud.trouble.broken"), false));
+            assert_eq!(about_book(&cloud.trouble(Code::Offline)), (fill_of(cloud, "cloud.trouble.book", &[]), false));
+            assert!(about_book(&cloud.trouble(Code::SignedOut)).1);
+        }
+        // Whoever is signed in to both hears which one it is.
+        assert_ne!(sentence(&Kind::Dropbox.trouble(Code::Offline)), sentence(&Kind::Drive.trouble(Code::Offline)));
         // What nobody has thought of is said as it is.
-        assert!(of(&["strange"]).0.contains("strange") && about_book("strange").0.contains("strange"));
-        assert_eq!(about_book(OFFLINE), (t("cloud.trouble.book"), false));
+        let strange = Trouble::from("strange");
+        assert!(sentence(&strange).0.contains("strange") && about_book(&strange).0.contains("strange"));
         assert_ne!(t("cloud.trouble.network"), "cloud.trouble.network");
-        let folder = of(&[&format!("{NO_FOLDER} /Apps/Bokks")]);
+        let folder = sentence(&Kind::Dropbox.trouble(Code::NoFolder).with("folder", "/Apps/Bokks"));
         assert!(folder.0.contains("/Apps/Bokks") && !folder.1, "{folder:?}");
     }
 }

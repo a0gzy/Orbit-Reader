@@ -1,5 +1,5 @@
-//! Puts into the program what it carries inside: every font of `fonts/`, every table of words of `text/`,
-//! the icon. A new file in one of the two folders is enough, no list has to be changed.
+//! Puts into the program what it carries inside: every font of `fonts/`, every table of words of `../text/<language>/`,
+//! the icon. A new file or a new language is enough, no list has to be changed.
 mod icon;
 
 use std::{
@@ -19,6 +19,28 @@ fn files(folder: &Path, endings: &[&str]) -> Vec<PathBuf> {
     all
 }
 
+/// The tables of all languages as (language, name of the file, JSON), and the words that are the same for all of them.
+fn words(folder: &Path) -> String {
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut languages: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    // Beside them lies what tests and tools read.
+    languages.retain(|path| path.is_dir() && path.file_name().is_some_and(|name| name != "tests"));
+    languages.sort();
+    let mut code = "pub static WORDS: &[(&str, &str, &str)] = &[\n".to_owned();
+    for language in languages {
+        let name = language.file_name().unwrap_or_default().to_string_lossy();
+        for file in files(&language, &["json"]) {
+            println!("cargo:rerun-if-changed={}", file.display());
+            let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+            let _ = writeln!(code, "    ({name:?}, {stem:?}, include_str!({:?})),", file.display().to_string());
+        }
+    }
+    let books = folder.join("books.json");
+    println!("cargo:rerun-if-changed={}", books.display());
+    let _ = writeln!(code, "];\npub static BOOK_WORDS: &str = include_str!({:?});", books.display().to_string());
+    code
+}
+
 fn table(name: &str, kind: &str, include: &str, files: &[PathBuf]) -> String {
     let mut code = format!("pub static {name}: &[(&str, {kind})] = &[\n");
     for file in files {
@@ -33,9 +55,11 @@ fn main() {
     let here = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     println!("cargo:rerun-if-changed=build");
+    // By these the clouds know the program. It takes them out of the environment while it is compiled (`cloud/mod.rs`), and is compiled anew when
+    // one of them is another.
+    ["DROPBOX_APP_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"].iter().for_each(|key| println!("cargo:rerun-if-env-changed={key}"));
     let fonts = table("FONTS", "&[u8]", "include_bytes", &files(&here.join("fonts"), &["ttf", "otf"]));
-    let words = table("WORDS", "&str", "include_str", &files(&here.join("text"), &["json"]));
-    fs::write(out.join("carried.rs"), fonts + &words).expect("write carried.rs");
+    fs::write(out.join("carried.rs"), fonts + &words(&here.parent().unwrap_or(&here).join("text"))).expect("write carried.rs");
     resource(&out);
     linker(&out);
 }

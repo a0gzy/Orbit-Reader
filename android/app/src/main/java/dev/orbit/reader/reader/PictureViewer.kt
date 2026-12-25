@@ -47,6 +47,7 @@ import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -78,9 +79,9 @@ fun PictureViewer(
                 .padding(start = 6.dp, end = 10.dp, top = 6.dp, bottom = 26.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SignButton(Signs.CROSS, "Закрыть", action = close, colour = light)
-            Words("${pager.currentPage + 1} из ${images.size}", figureLetters(19f), Modifier.weight(1f), TextAlign.Center, maxLines = 1, colour = light)
-            PlainButton("К месту в книге", sign = Signs.BOOK, colour = light) { images.getOrNull(pager.currentPage)?.let(goTo) }
+            SignButton(Signs.CROSS, t("app.reader.picture.close.spoken"), action = close, colour = light)
+            Words(t("app.reader.number.of.all", "n" to pager.currentPage + 1, "all" to images.size), figureLetters(19f), Modifier.weight(1f), TextAlign.Center, maxLines = 1, colour = light)
+            PlainButton(t("app.reader.picture.place.button"), sign = Signs.BOOK, colour = light) { images.getOrNull(pager.currentPage)?.let(goTo) }
         }
     }
 }
@@ -129,7 +130,7 @@ private fun ZoomableImage(image: BookImage) {
         if (tried && bitmap == null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Sign(Signs.PICTURE, size = 46.dp, line = 1.3f) { Color.White.copy(alpha = 0.7f) }
-                Words("Картинка не читается", sayLetters(15f, FontWeight.Medium), Modifier.padding(top = 12.dp)) { Color.White.copy(alpha = 0.8f) }
+                Words(t("app.reader.picture.broken"), sayLetters(15f, FontWeight.Medium), Modifier.padding(top = 12.dp)) { Color.White.copy(alpha = 0.8f) }
             }
         } else if (bitmap == null) {
             Waiting(Modifier, Color.White.copy(alpha = 0.7f), LocalLook.current.goal.let { if (it.dark) it.lamp else Color.White })

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.DayTotal
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 
 /**
@@ -61,8 +62,9 @@ internal fun BookWay(
     // The point of a day is its evening; the way begins on the morning of the first.
     val chosen = (daysBetween(days.first().date.toInt(), day) + 1).coerceIn(1, way.lastIndex)
     val name = names[scale.chapter(scale.place(way[chosen]) - 0.001f)]
-    val said = "${dayMonth(day, today)}: *${if (name.number.isEmpty()) name.name else "глава$NBSP${name.number}"}, ${progress(way[chosen])}$NBSP%*"
-    Section("Путь через книгу", modifier) {
+    val chapter = if (name.number.isEmpty()) name.name else t("app.charts.chapter.in", "n" to name.number)
+    val said = t("app.charts.way.day", "day" to dayMonth(day, today), "chapter" to chapter, "percent" to t("ui.percent", "n" to progress(way[chosen])))
+    Section(t("app.charts.way"), modifier) {
         Facts(said, maxLines = 1)
         Spacer(Modifier.height(10.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -75,7 +77,7 @@ internal fun BookWay(
                     .fillMaxWidth()
                     .height(with(density) { painter.height.toDp() })
                     .graphicsLayer()
-                    .semantics { contentDescription = "Путь через книгу. ${unmarked(said)}" }
+                    .semantics { contentDescription = t("app.charts.way.spoken", "said" to unmarked(said)) }
                     .scrubPieces(chosen - 1, at = { painter.dayAt(it.x) }) { index, _ -> pick(days[index].date.toInt()) }
             ) { with(painter) { paint(chosen) } }
         }
@@ -159,14 +161,14 @@ internal fun BookHours(hours: List<Double>, modifier: Modifier = Modifier) {
     val tones = rememberTones()
     var picked by remember(hours) { mutableIntStateOf(-1) }
     val peak = peakHours(hours)
-    val habit = remember(hours) { habitText(hours) ?: "Пока трудно сказать" }
+    val habit = remember(hours) { habitText(hours) ?: t("app.charts.hours.unknown") }
     val said = if (picked < 0) habit
-    else "${hourRange(picked)}: *${if (hours[picked] >= 1) duration(hours[picked]) else "эту книгу не читали"}*"
+    else t("app.charts.hours.hour", "hours" to hourRange(picked), "said" to if (hours[picked] >= 1) duration(hours[picked]) else t("app.charts.book.not.read.in"))
     val measurer = rememberTextMeasurer(8)
     val style = axisStyle().copy(color = tones.quiet)
     val names = remember(measurer, style) { (0..24 step 6).map { measurer.measure("$it", style, maxLines = 1) } }
     val line = with(LocalDensity.current) { names[0].size.height.toDp() }
-    Section("В какие часы", modifier) {
+    Section(t("app.charts.hours"), modifier) {
         Told(habit, said.takeIf { picked >= 0 })
         Spacer(Modifier.height(10.dp))
         Canvas(
@@ -175,7 +177,7 @@ internal fun BookHours(hours: List<Double>, modifier: Modifier = Modifier) {
                 .height(72.dp + line + 6.dp)
                 .graphicsLayer()
                 .semantics {
-                    contentDescription = "Чтение книги по часам суток. ${unmarked(habit)}"
+                    contentDescription = t("app.charts.hours.spoken", "said" to unmarked(habit))
                     if (picked >= 0) stateDescription = unmarked(said)
                     pieces(HOURS, if (picked < 0) peak?.first ?: 0 else picked) { picked = it }
                 }
@@ -207,4 +209,4 @@ internal fun BookHours(hours: List<Double>, modifier: Modifier = Modifier) {
 
 /** On which devices the book is read. */
 @Composable
-internal fun BookDevices(devices: List<DeviceTime>, modifier: Modifier = Modifier) = Section("Устройства", modifier) { DeviceShares(devices) }
+internal fun BookDevices(devices: List<DeviceTime>, modifier: Modifier = Modifier) = Section(t("app.charts.devices"), modifier) { DeviceShares(devices) }

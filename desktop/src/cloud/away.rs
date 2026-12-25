@@ -1,7 +1,10 @@
-//! Books that are not on this shelf: files in the books folder and in Dropbox. They are read lightly, title and cover, behind the window;
+//! Books that are not on this shelf: files in the books folder and in the clouds. They are read lightly, title and cover, behind the window;
 //! what was read once is kept beside the shelf by the name of the file, its size and its time, or by its contents.
+//!
+//! Every place is looked through on a thread of its own: a cloud that does not answer takes half a minute to say so, and must not hold back what
+//! lies in the other one. `Desk::lie` puts together what lies in several of them.
 use super::*;
-use crate::model::{Away, Bell, CloudBook, Library, lock};
+use crate::model::{Away, Bell, CloudBook, Library, There};
 use gpui::WeakEntity;
 use orbit_core::{
     books::{is_open, stem},
@@ -9,51 +12,65 @@ use orbit_core::{
 };
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 /// The first screen comes first.
 const FIRST: Duration = Duration::from_millis(1500);
-/// Who comes back to the window later than this sees what is new in Dropbox.
+/// Who comes back to the window later than this sees what is new in the clouds.
 const OLD: Duration = Duration::from_secs(300);
 /// Covers that come one after the other are shown so often.
 const STEP: Duration = Duration::from_millis(400);
 
+/// Where books lie that are not here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Folder,
+    Cloud(Kind),
+}
+
+/// What lies in one place, and how it is looked for.
 #[derive(Default)]
-pub struct Lists {
-    folder: Vec<CloudBook>,
-    dropbox: Vec<CloudBook>,
+pub struct Look {
+    books: Vec<CloudBook>,
+    updates: Vec<String>,
     looking: Option<Task<()>>,
-    /// It was asked for once more meanwhile; whether Dropbox was meant too.
-    again: Option<bool>,
-    /// When Dropbox was asked last.
+    /// It was asked for once more meanwhile.
+    again: bool,
+    /// When this place was looked through last.
     asked: Option<Instant>,
-    /// Dropbox did not answer: after the next round that goes well it is asked again.
+    /// It did not answer: after the next round that goes well it is asked again.
     waits: bool,
 }
 
-impl Lists {
+impl Look {
     pub fn waits_for_a_round(&self) -> bool {
         self.waits && self.looking.is_none()
     }
 
-    /// Whether something with these contents lies in Dropbox.
-    pub fn has(&self, hash: &str) -> bool {
-        self.dropbox.iter().any(|book| book.hash.as_deref() == Some(hash))
+    /// Nobody is there any more who could be asked. What was found stays: it is brought when somebody signs in again.
+    pub fn end(&mut self) {
+        self.updates.clear();
+        (self.looking, self.again, self.waits) = (None, false, false);
     }
 
-    pub fn folder(&self) -> &[CloudBook] {
-        &self.folder
+    pub fn books(&self) -> &[CloudBook] {
+        &self.books
+    }
+
+    #[cfg(test)]
+    pub fn is_looking(&self) -> bool {
+        self.looking.is_some()
     }
 }
 
-/// What a look has found so far; a place that was not looked at is none.
+/// What a look has found so far.
 #[derive(Clone, Default)]
 struct Found {
-    folder: Option<Vec<CloudBook>>,
-    dropbox: Option<Vec<CloudBook>>,
-    trouble: Option<String>,
+    books: Option<Vec<CloudBook>>,
+    updates: Vec<String>,
+    trouble: Option<Trouble>,
+    offers: Vec<(String, String, u64)>,
 }
 
 fn noted(name: &str, peek: Peek) -> CloudBook {
@@ -69,7 +86,7 @@ fn noted(name: &str, peek: Peek) -> CloudBook {
 }
 
 /// The books of a folder. None when nobody can tell: its disk is not there.
-fn in_folder(folder: &Path, covers: &Covers, tell: &mut dyn FnMut(&[CloudBook])) -> Option<Vec<CloudBook>> {
+fn in_folder(folder: &Path, covers: &Covers) -> Option<Vec<CloudBook>> {
     if !folder.is_dir() {
         return folder.ancestors().skip(1).any(Path::is_dir).then(Vec::new);
     }
@@ -79,55 +96,62 @@ fn in_folder(folder: &Path, covers: &Covers, tell: &mut dyn FnMut(&[CloudBook]))
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let book = noted(&name, known.peek);
         books.push(CloudBook { path: Some(path), id: Some(known.id), hash: Some(known.content_hash), size: known.size, ..book });
-        tell(&books);
     }
     Some(books)
 }
 
-/// The books of the folder in Dropbox: first all their names, then titles and covers as they come.
-fn in_dropbox(door: &Door, library: &Library, covers: &Covers, tell: &mut dyn FnMut(&[CloudBook])) -> Result<Vec<CloudBook>, String> {
-    let client = door.open()?;
+/// The books of a cloud: first all their names, then titles and covers as they come.
+fn in_cloud(door: &Door, library: &Library, covers: &Covers, target: &Mutex<Found>, tell: &mut dyn FnMut(&[CloudBook])) -> Result<Vec<CloudBook>, Trouble> {
+    let device = lock(library.shelf()).device().to_owned();
+    let client = door.open(&device)?;
     let mut files = Vec::new();
-    for file in remote_books(&client)? {
+    for file in remote_books(client.partner())? {
         // What lies in a zip file its name does not say. It is looked at once, then that is known.
-        if is_open(&file.name) || !covers.fetch(&client, &file)?.other {
+        if is_open(&file.name) || !covers.fetch(client.partner(), &file)?.other {
             files.push(file);
         }
     }
     let hidden: Vec<Option<String>> = {
         let mut shelf = lock(library.shelf());
         follow_names(&mut shelf, &files)?;
-        files.iter().map(|file| shelf.hidden_by_dropbox_hash(file.content_hash.as_deref()?)).collect()
+        for (id, file, deferred) in shelf.edition_offers(&files) {
+            files.retain(|f| f.key != file.key);
+            lock(target).updates.push(id.clone());
+            if !deferred {
+                lock(target).offers.push((id, file.version, file.size));
+            }
+        }
+        files.iter().map(|file| shelf.hidden_by(&file.contents)).collect()
     };
     let mut unknown = Vec::new();
     let mut books = Vec::new();
-    for (i, (file, id)) in files.iter().zip(hidden).enumerate() {
+    for (i, (file, hidden)) in files.iter().zip(hidden).enumerate() {
         let peek = covers.known(file).unwrap_or_else(|| {
             unknown.push(i);
             Peek { title: stem(&file.name), ..Peek::default() }
         });
-        let (rev, hash) = (file.rev.clone(), file.content_hash.clone());
-        books.push(CloudBook { id, hash, size: file.size, rev, ..noted(&file.name, peek) });
+        let (id, hash) = (file.contents.sha256.clone().or(hidden), file.contents.dropbox.clone());
+        books.push(CloudBook { id, hash, size: file.size, clouds: vec![There::of(file)], ..noted(&file.name, peek) });
     }
     tell(&books);
     for i in unknown {
-        let peek = covers.fetch(&client, &files[i])?;
-        let old = &books[i];
-        books[i] =
-            CloudBook { id: old.id.clone(), hash: old.hash.clone(), size: old.size, rev: old.rev.clone(), ..noted(&files[i].name, peek) };
+        let peek = covers.fetch(client.partner(), &files[i])?;
+        let old = std::mem::take(&mut books[i]);
+        books[i] = CloudBook { id: old.id, hash: old.hash, size: old.size, clouds: old.clouds, ..noted(&files[i].name, peek) };
         tell(&books);
     }
     Ok(books)
 }
 
 impl Cloud {
-    /// Looks for books in Dropbox and in the books folder anew.
-    pub fn look(&mut self, cx: &mut Context<Self>) {
-        self.look_into(true, cx);
+    pub fn has_update(&self, id: &str) -> bool {
+        self.side(Kind::Dropbox).look.updates.iter().any(|book| book == id)
     }
 
-    pub(super) fn look_folder(&mut self, cx: &mut Context<Self>) {
-        self.look_into(false, cx);
+    /// Looks for books in the clouds and in the books folder anew.
+    pub fn look(&mut self, cx: &mut Context<Self>) {
+        self.look_into(Place::Folder, cx);
+        Kind::ALL.into_iter().for_each(|cloud| self.look_into(Place::Cloud(cloud), cx));
     }
 
     pub(super) fn look_soon(&mut self, cx: &mut Context<Self>) {
@@ -140,57 +164,72 @@ impl Cloud {
 
     /// Somebody is back at the window: he may have laid a file into the folder.
     pub(super) fn look_again(&mut self, cx: &mut Context<Self>) {
-        let old = self.lists.asked.is_none_or(|asked| asked.elapsed() >= OLD);
-        self.look_into(old, cx);
+        self.look_into(Place::Folder, cx);
+        for cloud in Kind::ALL {
+            if self.side(cloud).look.asked.is_none_or(|asked| asked.elapsed() >= OLD) {
+                self.look_into(Place::Cloud(cloud), cx);
+            }
+        }
     }
 
-    fn look_into(&mut self, dropbox: bool, cx: &mut Context<Self>) {
+    fn look_at(&mut self, place: Place) -> &mut Look {
+        match place {
+            Place::Folder => &mut self.files,
+            Place::Cloud(cloud) => &mut self.side_mut(cloud).look,
+        }
+    }
+
+    pub(super) fn look_into(&mut self, place: Place, cx: &mut Context<Self>) {
         // Invented books lie nowhere.
         if !self.has_partner(cx) || self.is_played(cx) && self.model.read(cx).example() {
             return;
         }
-        if self.lists.looking.is_some() {
-            self.lists.again = Some(dropbox || self.lists.again.unwrap_or(false));
-            return;
-        }
+        let door = match place {
+            Place::Folder => None,
+            Place::Cloud(cloud) if self.side(cloud).is_in() && !self.is_played(cx) => Some(self.way_to(cloud, cx)),
+            Place::Cloud(_) => return,
+        };
         let library = self.model.read(cx).library();
         let folder = start::books_folder_of(prefs(cx), library.folder());
-        let door = (dropbox && self.account == Account::In && !self.is_played(cx)).then(|| self.way(cx));
-        let asks_dropbox = door.is_some();
-        if asks_dropbox {
-            (self.lists.asked, self.lists.waits) = (Some(Instant::now()), false);
+        let look = self.look_at(place);
+        if look.looking.is_some() {
+            look.again = true;
+            return;
         }
+        (look.asked, look.waits) = (Some(Instant::now()), false);
         let (bell, found) = (Bell::default(), Arc::new(Mutex::new(Found::default())));
         let (rings, target, of) = (bell.clone(), found.clone(), library.clone());
         let done = aside("books elsewhere", move || {
             let covers = Covers::new(&of.folder().join("cloud"));
-            let mut told = Instant::now();
-            let mut tell = |put: &dyn Fn(&mut Found), at_once: bool| {
-                put(&mut lock(&target));
-                if at_once || told.elapsed() >= STEP {
-                    told = Instant::now();
+            // A folder that is still being read says nothing about a book that is missing in it: it is told once, at the end.
+            let Some(door) = door else {
+                lock(&target).books = in_folder(&folder, &covers);
+                return;
+            };
+            let mut told: Option<Instant> = None;
+            let books = in_cloud(&door, &of, &covers, &target, &mut |books| {
+                lock(&target).books = Some(books.to_vec());
+                if told.is_none_or(|told| told.elapsed() >= STEP) {
+                    told = Some(Instant::now());
                     rings.ring();
                 }
-            };
-            // A folder that is still being read says nothing about a book that is missing in it: only new ones are told.
-            let folder = in_folder(&folder, &covers, &mut |_| ());
-            tell(&|found| found.folder.clone_from(&folder), true);
-            let Some(door) = door else { return };
-            let mut first = true;
-            let books = in_dropbox(&door, &of, &covers, &mut |books| {
-                tell(&|found| found.dropbox = Some(books.to_vec()), std::mem::take(&mut first));
             });
             match books {
-                Ok(books) => tell(&|found| found.dropbox = Some(books.clone()), true),
-                Err(error) => tell(&|found| found.trouble = Some(error.clone()), true),
+                Ok(books) => lock(&target).books = Some(books),
+                Err(error) => lock(&target).trouble = Some(error),
             }
         });
-        self.lists.looking = Some(cx.spawn(async move |this: WeakEntity<Self>, cx| {
+        let looking = cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let mut done = Box::pin(done);
             loop {
                 let over = super::rounds::first(&mut done, bell.rung()).await;
-                let now = lock(&found).clone();
-                let told = this.update(cx, |this, cx| library.is(&this.model.read(cx).library()) && this.found(now, cx));
+                let now = {
+                    let mut found = lock(&found);
+                    let current = found.clone();
+                    found.offers.clear();
+                    current
+                };
+                let told = this.update(cx, |this, cx| library.is(&this.model.read(cx).library()) && this.found(place, now, cx));
                 match (over, told) {
                     (true, Ok(true)) => break,
                     (false, Ok(true)) => {}
@@ -198,41 +237,48 @@ impl Cloud {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                this.lists.looking = None;
-                if let Some(dropbox) = this.lists.again.take() {
-                    this.look_into(dropbox, cx);
+                let look = this.look_at(place);
+                look.looking = None;
+                if std::mem::take(&mut look.again) {
+                    this.look_into(place, cx);
                 }
             });
-        }));
+        });
+        self.look_at(place).looking = Some(looking);
     }
 
-    /// Shows what was found so far.
-    fn found(&mut self, found: Found, cx: &mut Context<Self>) -> bool {
-        let mut asked = Vec::new();
-        if let Some(folder) = found.folder {
-            self.lists.folder = folder;
-            asked.push(Away::Folder);
-        }
-        if let Some(dropbox) = found.dropbox {
-            self.lists.dropbox = dropbox;
-            asked.push(Away::Dropbox);
+    /// Shows what was found so far in this place.
+    fn found(&mut self, place: Place, found: Found, cx: &mut Context<Self>) -> bool {
+        for (id, version, size) in found.offers {
+            cx.emit(CloudEvent::Edition(id, version, size));
         }
         if let Some(error) = found.trouble {
             // The next round says what is wrong; the list comes after one that goes well. But whoever has just written the name of a folder
             // shall hear of it, also when rounds do not come by themselves.
-            eprintln!("no list of the books in Dropbox: {error}");
-            self.lists.waits = true;
-            let is_missing = error.contains(dropbox::NO_FOLDER) && !self.rounds.making && self.kept.root != prefs(cx).cloud.root;
-            let why = Some(words::sentence(&[error]).0).filter(|why| is_missing && self.trouble.as_ref() != Some(why));
+            eprintln!("no list of the books in a cloud: {error}");
+            self.look_at(place).waits = true;
+            let is_other = self.side(Kind::Dropbox).kept.root != prefs(cx).cloud.root;
+            let is_missing = error.code == Code::NoFolder && !self.rounds.making && is_other;
+            let why = Some(words::sentence(&error).0).filter(|why| is_missing && self.side(Kind::Dropbox).trouble.as_ref() != Some(why));
             if let Some(why) = why {
                 self.write(why.clone(), cx);
-                self.trouble = Some(why);
+                self.side_mut(Kind::Dropbox).trouble = Some(why);
                 cx.notify();
             }
         }
-        // The folder comes first: what lies in both is taken from there.
-        let all: Vec<CloudBook> = self.lists.folder.iter().chain(&self.lists.dropbox).cloned().collect();
-        self.model.update(cx, |model, cx| model.lie(all, &asked, cx));
+        let Some(books) = found.books else { return true };
+        if self.look_at(place).updates != found.updates {
+            self.look_at(place).updates = found.updates;
+            cx.notify();
+        }
+        self.look_at(place).books = books;
+        let asked = match place {
+            Place::Folder => Away::FOLDER,
+            Place::Cloud(cloud) => Away::of([cloud]),
+        };
+        // The folder comes first, and then Dropbox: what lies in several places has its name from the first of them.
+        let all = self.files.books.iter().chain(self.sides.iter().flat_map(|side| side.look.books())).cloned().collect();
+        self.model.update(cx, |model, cx| model.lie(all, asked, cx));
         true
     }
 }

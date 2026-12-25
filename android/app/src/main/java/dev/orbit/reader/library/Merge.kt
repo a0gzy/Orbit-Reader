@@ -1,18 +1,12 @@
 package dev.orbit.reader.library
 
 import dev.orbit.reader.core.ShelfGroup
+import dev.orbit.reader.core.ShelfSection
 import dev.orbit.reader.data.kindOf
 import dev.orbit.reader.stats.bookName
 
 // The core divides and orders the books of this device. Those that lie only in Dropbox it does not know, and a series that only the title of a
 // book tells it does not see: here they are put among the others, a volume at its place in its series. Plain arithmetic, without Android.
-
-private const val NO_SERIES = "Без серии"
-private const val NO_TAGS = "Без тегов"
-private const val NO_RATING = "Без оценки"
-
-/** The groups that stand after all named ones. */
-internal fun isRest(name: String): Boolean = name == NO_SERIES || name == NO_TAGS || name == NO_RATING
 
 /**
  * Gives books their series and numbers. Where the files say nothing about a series the titles do: "Побережье. Том 4. Ящик". Volumes whose titles
@@ -31,32 +25,42 @@ internal fun named(books: List<Book>): List<Book> {
 }
 
 /**
+ * The groups as the core has made them, with the books as the app knows them. What the core calls those that belong to none stays there: here a flag tells
+ * them, and the words for them are those of the app, see [groupName].
+ */
+internal fun groupsOf(sections: List<ShelfSection>, by: ShelfGroup, book: (String) -> Book?): List<Group> =
+    sections.map { section -> Group(if (section.rest) "" else section.title, section.books.mapNotNull { book(it.id) }, section.rest, by) }.filter { it.books.isNotEmpty() }
+
+/**
  * The shelf with the books that lie only in Dropbox, and with volumes in the series that their titles tell. Books of Dropbox have no stars and
  * nobody has marked them, so they are not among the favourites; by tags and by stars they stand with the books that have none.
  */
 internal fun withGhosts(groups: List<Group>, ghosts: List<Book>, by: ShelfGroup): List<Group> {
-    val volumes = if (by != ShelfGroup.SERIES) emptyList() else groups.filter { it.name == NO_SERIES }.flatMap { it.books }.filter { it.series.isNotEmpty() }
+    val volumes = if (by != ShelfGroup.SERIES) emptyList() else groups.filter { it.rest }.flatMap { it.books }.filter { it.series.isNotEmpty() }
     if (ghosts.isEmpty() && volumes.isEmpty() || by == ShelfGroup.FAVORITES) return groups
-    val out = groups.map { group -> group.name to (if (group.name == NO_SERIES) group.books - volumes.toSet() else group.books).toMutableList() }.toMutableList()
+    val out = groups.map { group -> group to (if (group.rest) group.books - volumes.toSet() else group.books).toMutableList() }.toMutableList()
+    fun rest(): MutableList<Book> {
+        out.firstOrNull { it.first.rest }?.let { return it.second }
+        return mutableListOf<Book>().also { out += Group("", emptyList(), rest = true, by) to it }
+    }
     fun group(name: String): MutableList<Book> {
-        out.firstOrNull { it.first == name }?.let { return it.second }
+        out.firstOrNull { !it.first.rest && it.first.name == name }?.let { return it.second }
         // A new group stands where its name belongs, but before the books that belong to none.
-        val at = if (isRest(name)) out.size else out.indexOfFirst { isRest(it.first) || natural(it.first, name) > 0 }.let { if (it < 0) out.size else it }
-        return mutableListOf<Book>().also { out.add(at, name to it) }
+        val at = out.indexOfFirst { it.first.rest || natural(it.first.name, name) > 0 }.let { if (it < 0) out.size else it }
+        return mutableListOf<Book>().also { out.add(at, Group(name, emptyList(), rest = false, by) to it) }
     }
     for (ghost in (volumes + ghosts).sortedWith { a, b -> natural(a.title, b.title) }) when (by) {
-        ShelfGroup.SERIES -> if (ghost.series.isEmpty()) group(NO_SERIES) += ghost else group(ghost.series).let { series ->
+        ShelfGroup.SERIES -> if (ghost.series.isEmpty()) rest() += ghost else group(ghost.series).let { series ->
             val number = volume(ghost)
             val at = series.indexOfFirst { volume(it) > number }
             series.add(if (at < 0) series.size else at, ghost)
         }
         ShelfGroup.AUTHOR -> group(ghost.author.trim()) += ghost
-        ShelfGroup.TAG -> group(NO_TAGS) += ghost
-        ShelfGroup.RATING -> group(NO_RATING) += ghost
+        ShelfGroup.TAG, ShelfGroup.RATING -> rest() += ghost
         ShelfGroup.FORMAT -> group(kindOf(ghost.file?.name.orEmpty())) += ghost
         else -> group("") += ghost
     }
-    return out.map { (name, books) -> Group(name, books) }.filter { it.books.isNotEmpty() }
+    return out.map { (group, books) -> group.copy(books = books) }.filter { it.books.isNotEmpty() }
 }
 
 private fun volume(book: Book): Double = book.number.replace(',', '.').toDoubleOrNull() ?: Double.MAX_VALUE

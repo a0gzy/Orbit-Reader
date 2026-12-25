@@ -1,8 +1,9 @@
 package dev.orbit.reader.settings
 
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.pick
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.duration
-import dev.orbit.reader.stats.plural
 import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.abs
@@ -45,19 +46,19 @@ internal fun dialMinutes(share: Float): Int = (share * DIAL_MINUTES / DIAL_STEP)
 /** What the last days say about a goal, a large figure and its words: "9 раз" and "вы выполнили бы её за две недели". */
 internal fun daysTold(days: List<Float>, goal: Int): Pair<String, String> {
     val read = days.count { it >= 1f }
-    if (goal <= 0) return "$read$NBSP${plural(read.toLong(), "день", "дня", "дней")}" to "вы${NBSP}читали за${NBSP}две недели"
+    if (goal <= 0) return many("ui.days", read) to t("app.settings.goal.read.small")
     val done = days.count { it >= goal }
-    if (done == 0) return "Ни${NBSP}разу" to "вы${NBSP}не${NBSP}выполнили бы${NBSP}её за${NBSP}две недели"
-    return "$done$NBSP${plural(done.toLong(), "раз", "раза", "раз")}" to "вы${NBSP}выполнили бы${NBSP}её за${NBSP}две недели"
+    if (done == 0) return t("app.settings.goal.never.large") to t("app.settings.goal.never.small")
+    return many("app.settings.goal.times.large", done) to t("app.settings.goal.times.small")
 }
 
-private val MONTHS = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
-private val DAYS_OF_WEEK = listOf("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
-internal val WEEKDAYS = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
-
 /** The same about one day, for the finger on its column: "2 ч 5 мин" and "понедельник, 21 декабря". */
-internal fun dayTold(date: LocalDate, minutes: Float): Pair<String, String> =
-    (if (minutes < 1f) "Не${NBSP}читали" else duration(minutes * 60.0)) to "${DAYS_OF_WEEK[date.dayOfWeek.value - 1]}, ${date.dayOfMonth}$NBSP${MONTHS[date.monthValue - 1]}"
+internal fun dayTold(date: LocalDate, minutes: Float): Pair<String, String> {
+    // In some languages the first day of a month has an ending.
+    val day = if (date.dayOfMonth == 1) t("ui.day.first") else "${date.dayOfMonth}"
+    val month = t("ui.date", "day" to day, "month" to pick("ui.months.of", date.monthValue - 1))
+    return (if (minutes < 1f) t("app.settings.goal.unread.large") else duration(minutes * 60.0)) to t("ui.date.week", "weekday" to pick("ui.weekdays", date.dayOfWeek.value - 1), "date" to month)
+}
 
 /** "Сегодня 20 мин". */
-internal fun todayTold(minutes: Float): String = if (minutes < 1f) "Сегодня ещё не${NBSP}читали" else "Сегодня ${duration(minutes * 60.0)}"
+internal fun todayTold(minutes: Float): String = if (minutes < 1f) t("app.settings.goal.today.none") else t("app.settings.goal.today", "time" to duration(minutes * 60.0))

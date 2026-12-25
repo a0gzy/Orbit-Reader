@@ -7,27 +7,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.data.inClouds
+import dev.orbit.reader.data.named as forms
 import dev.orbit.reader.look.Line
 import dev.orbit.reader.look.Menu
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.say.t
 
 /** Everything that can be done with a book, in the order in which one wants it. */
 internal fun menuOf(book: Book, hands: Hands): List<Line> = buildList {
     if (book.here) {
-        add(Line("Читать", Signs.BOOK) { hands.read(book, null) })
-        add(Line("О книге", Signs.STATS, hint = "Время, главы, дни чтения") { hands.about(book) })
-        add(Line("Информация", Signs.PEN, hint = "Название, серия, теги, оценка") { hands.edit(book) })
-        add(Line(if (book.liked) "Убрать из избранного" else "В избранное", Signs.HEART) { hands.like(book) })
-        hands.upload?.let { send -> add(Line("Сохранить в Dropbox", Signs.SEND) { send(book) }) }
-        add(Line("Убрать с полки", Signs.TRASH, apart = true, wrong = true) { hands.remove(book) })
+        add(Line(t("ui.read"), Signs.BOOK) { hands.read(book, null) })
+        add(Line(t("ui.about"), Signs.STATS, hint = t("app.library.menu.about.hint")) { hands.about(book) })
+        add(Line(t("app.library.menu.info"), Signs.PEN, hint = t("app.library.menu.info.hint")) { hands.edit(book) })
+        add(Line(t("ui.edition.pick"), Signs.BOOK) { hands.update(book, false) })
+        if (dev.orbit.reader.core.CloudKind.DROPBOX in hands.clouds) {
+            add(Line(t(if (hands.hasUpdate(book)) "ui.edition.available" else "ui.edition.fetch"), Signs.FETCH) { hands.update(book, true) })
+        }
+        add(Line(if (book.liked) t("ui.favorite.off") else t("ui.favorite.on"), Signs.HEART) { hands.like(book) })
+        for (shore in hands.shores(book)) add(Line(t("app.library.menu.upload", *forms(shore)), Signs.SEND) { hands.upload(book, shore) })
+        add(Line(t("app.library.menu.remove"), Signs.TRASH, apart = true, wrong = true) { hands.remove(book) })
     } else {
-        add(Line("Скачать и читать", Signs.BOOK, hint = lengthOf(book).ifEmpty { null }) { hands.fetch(book, true) })
-        add(Line("Только скачать", Signs.FETCH) { hands.fetch(book, false) })
-        add(Line("Все файлы в Dropbox", Signs.CLOUD) { hands.dropbox() })
-        add(Line("Убрать с полки", Signs.TRASH, apart = true, wrong = true, hint = "Файл останется в Dropbox") { hands.remove(book) })
+        add(Line(t("app.library.menu.fetch.read"), Signs.BOOK, hint = lengthOf(book).ifEmpty { null }) { hands.fetch(book, true) })
+        add(Line(t("app.library.menu.fetch"), Signs.FETCH) { hands.fetch(book, false) })
+        add(Line(t("app.library.menu.files", "in" to inClouds(hands.clouds)), Signs.CLOUD) { hands.toClouds() })
+        add(Line(t("app.library.menu.remove"), Signs.TRASH, apart = true, wrong = true, hint = t("app.library.menu.remove.cloud.hint", "in" to inClouds(book.file?.clouds.orEmpty()))) { hands.remove(book) })
     }
 }
 

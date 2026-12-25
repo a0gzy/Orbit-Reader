@@ -2,11 +2,11 @@ package dev.orbit.reader.reader
 
 import androidx.compose.runtime.Immutable
 import dev.orbit.reader.core.Outline
+import dev.orbit.reader.say.t
+import dev.orbit.reader.settings.decimalTold
 import dev.orbit.reader.stats.ChapterName
-import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.chapterNames
 import dev.orbit.reader.stats.duration
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -68,7 +68,7 @@ internal class StripBook(files: IntArray, words: IntArray?, titles: List<String>
 
     /** The number of a chapter with its name: "Глава 12. Сто двенадцать ступеней". */
     fun title(chapter: Int): String = names.getOrNull(chapter)?.let { (number, name) ->
-        if (number.isEmpty()) name else "Глава$NBSP$number" + if (name.isEmpty()) "" else ". $name"
+        if (number.isEmpty()) name else if (name.isEmpty()) t("app.reader.chapter.number", "n" to number) else t("app.reader.chapter.number.name", "n" to number, "name" to name)
     }.orEmpty()
 }
 
@@ -80,18 +80,27 @@ internal fun stripBook(outline: Outline, words: List<UInt>?): StripBook = StripB
 /** One place after the comma, as the foot of the page and the file for the other devices show it. */
 internal fun exactPercent(share: Float): String = (share.coerceIn(0f, 1f) * 100f).let {
     // Never more than was read, as with the whole ones: 34,0 % at the foot and 33 % on the horizon would be two places.
-    String.format(Locale.forLanguageTag("ru"), "%.1f$NBSP%%", if (it >= 99.95f) 100f else floor(it * 10f) / 10f)
+    t("ui.percent", "n" to decimalTold(if (it >= 99.95f) 100f else floor(it * 10f) / 10f, 1))
 }
 
 /** Whole percents under the lamp; 100 only at the very end. */
 internal fun wholePercent(share: Float): Int = (share.coerceIn(0f, 1f) * 100f).let { if (it >= 99.95f) 100 else it.toInt() }
 
 /** "17 мин", "7 ч 14 мин", "<1 мин". */
-internal fun minutesShort(minutes: Int): String = if (minutes <= 0) "<1${NBSP}мин" else duration(minutes * 60.0)
+internal fun minutesShort(minutes: Int): String = if (minutes <= 0) t("app.reader.minute.less.short") else duration(minutes * 60.0)
+
+/** As wide as any of them: that much room is kept, and nothing moves while they run under a finger. */
+internal fun longestTime(): String = t("ui.hm", "h" to 88, "m" to 88)
+
+/** Facts in one line, "Вы здесь, 34,2 %". One that nobody knows is left out. */
+internal fun listed(vararg facts: String?): String =
+    facts.filterNotNull().filter { it.isNotEmpty() }.reduceOrNull { before, fact -> t("ui.list", "a" to before, "b" to fact) }.orEmpty()
 
 /** "Вернуться на 34 %", and where there is no room for so much "34 %". Between two places of the same whole percent the exact one says more. */
-internal fun wayBackWords(back: Float, here: Float, whole: Boolean = true): String =
-    (if (whole) "Вернуться на$NBSP" else "") + if (wholePercent(back) == wholePercent(here)) exactPercent(back) else "${wholePercent(back)}$NBSP%"
+internal fun wayBackWords(back: Float, here: Float, whole: Boolean = true): String {
+    val percent = if (wholePercent(back) == wholePercent(here)) exactPercent(back) else t("ui.percent", "n" to wholePercent(back))
+    return if (whole) t("app.reader.back.to.button", "percent" to percent) else percent
+}
 
 /** What a finger on the book points at. */
 internal enum class What {

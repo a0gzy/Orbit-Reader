@@ -4,7 +4,7 @@ use crate::{
     model::{Period, Report, Span},
     ui::{
         fill, numbers,
-        numbers::{day_month, day_month_year, parts, shift, span, spoken, weekday},
+        numbers::{day_month, day_month_year, day_of, parts, shift, span, spoken, weekday},
         pick, plural, plural_with, sentence, t,
     },
 };
@@ -31,7 +31,7 @@ pub fn next_month(date: u32) -> u32 {
 pub fn column(over: Span, key: u32) -> SharedString {
     match over {
         Span::Day => key.to_string().into(),
-        Span::Week => format!("{} {}", pick("ui.weekdays.short", weekday(key)), key % 100).into(),
+        Span::Week => fill("stats.column.day", &[("weekday", &pick("ui.weekdays.short", weekday(key))), ("day", &(key % 100).to_string())]),
         Span::Month => (key % 100).to_string().into(),
         // Every January says which year begins.
         Span::All if key % 100 == 1 => (key / 100).to_string().into(),
@@ -59,7 +59,7 @@ pub fn strip(name: Option<SharedString>, minutes: u32) -> SharedString {
     let time = span(minutes);
     match name {
         _ if minutes == 0 => SharedString::default(),
-        Some(name) => format!("{name} {time}").into(),
+        Some(name) => fill("stats.strip", &[("name", &name), ("time", &time)]),
         None => time,
     }
 }
@@ -78,17 +78,15 @@ pub fn months(from: u32, to: u32) -> SharedString {
         return numbers::month_title(from);
     }
     if from / 10_000 == to / 10_000 {
-        return format!("{} – {} {}", sentence(&pick("ui.months", month(from))), pick("ui.months", month(to)), to / 10_000).into();
+        let [first, last] = [from, to].map(|date| pick("ui.months", month(date)));
+        return sentence(&fill("ui.range.year", &[("from", &first), ("to", &last), ("year", &(to / 10_000).to_string())]));
     }
-    let named = |date: u32| fill("ui.month.year", &[("month", &pick("ui.months", month(date))), ("year", &(date / 10_000).to_string())]);
-    format!("{} – {}", sentence(&named(from)), named(to)).into()
+    sentence(&fill("ui.range", &[("from", &numbers::month_year(from)), ("to", &numbers::month_year(to))]))
 }
 
 /// The month, with its year when it is another one: "November 2025".
 fn month_of(date: u32, today: u32) -> SharedString {
-    let name = pick("ui.months", month(date));
-    let year = (date / 10_000).to_string();
-    if this_year(date, today) { name } else { fill("ui.month.year", &[("month", &name), ("year", &year)]) }
+    if this_year(date, today) { pick("ui.months", month(date)) } else { numbers::month_year(date) }
 }
 
 /// Goes on where the big figure ends: "of reading in 22 days of December". `begun`: the first day on which reading was written down.
@@ -142,23 +140,27 @@ pub fn compared(period: Period, report: &Report, today: u32) -> Option<SharedStr
     }
     let goes_on = report.to >= today;
     let earlier = shift(report.from, -1);
-    let then = match period.span {
-        Span::Day if goes_on => t("ui.yesterday"),
-        Span::Day => t("ui.day.before"),
-        Span::Week if goes_on => t("ui.last.week"),
-        Span::Week => t("ui.week.before"),
-        Span::Month if goes_on => fill("stats.than.this.month", &[("month", &pick("ui.months.of", month(earlier)))]),
-        Span::Month => fill("stats.than.month", &[("month", &pick("stats.months.in", month(earlier)))]),
-        Span::Year if goes_on => t("stats.than.this.year"),
-        _ => fill("ui.in.year", &[("year", &(earlier / 10_000).to_string())]),
+    // Every "than" is a piece of its own, with the word that binds it, and "as much as" is a sentence for each: no language builds both alike.
+    let (then, same) = match period.span {
+        Span::Day if goes_on => ("stats.then.yesterday", "stats.same.yesterday"),
+        Span::Day => ("stats.then.day", "stats.same.day"),
+        Span::Week if goes_on => ("stats.then.this.week", "stats.same.this.week"),
+        Span::Week => ("stats.then.week", "stats.same.week"),
+        Span::Month if goes_on => ("stats.then.this.month", "stats.same.this.month"),
+        Span::Month => ("stats.then.month", "stats.same.month"),
+        Span::Year if goes_on => ("stats.then.this.year", "stats.same.this.year"),
+        _ => ("stats.then.year", "stats.same.year"),
     };
+    let month = pick(if goes_on { "ui.months.of" } else { "ui.months.in" }, month(earlier));
+    let year = (earlier / 10_000).to_string();
+    let filled = |key: &str| fill(key, &[("month", &month), ("year", &year)]);
     let (more, less) = (report.minutes.saturating_sub(before), before.saturating_sub(report.minutes));
     let key = match (more, less) {
-        (0, 0) => return Some(fill("stats.same", &[("then", &then)])),
+        (0, 0) => return Some(filled(same)),
         (0, _) => "stats.less",
         _ => "stats.more",
     };
-    Some(fill(key, &[("time", &span(more.max(less))), ("then", &then)]))
+    Some(fill(key, &[("time", &span(more.max(less))), ("then", &filled(then))]))
 }
 
 /// Over the pile: "Books of December".
@@ -184,13 +186,24 @@ pub fn whole(period: Period, today: u32) -> SharedString {
     }
 }
 
+/// The same inside of a line: "the whole December".
+pub fn whole_in(period: Period, today: u32) -> SharedString {
+    match period.span {
+        Span::Day => numbers::when(period.date, today),
+        Span::Week => t("stats.whole.week.in"),
+        Span::Month => fill("stats.whole.month.in", &[("month", &pick("ui.months", month(period.date)))]),
+        Span::Year => fill("stats.whole.year.in", &[("year", &(period.date / 10_000).to_string())]),
+        Span::All => t("ui.span.all.in"),
+    }
+}
+
 /// The day a book ends. Of the months that come next everybody knows the year; further away nobody knows more than the month.
 pub fn finish(date: u32, today: u32) -> SharedString {
     match numbers::between(today, date) {
         0 => t("ui.today"),
         1 => t("ui.tomorrow"),
         2..FAR => day_month(date),
-        _ => fill("stats.in.month", &[("month", &pick("stats.months.in", month(date))), ("year", &(date / 10_000).to_string())]),
+        _ => fill("stats.in.month", &[("month", &pick("ui.months.in", month(date))), ("year", &(date / 10_000).to_string())]),
     }
 }
 
@@ -216,7 +229,7 @@ pub fn pace(minutes: u32) -> SharedString {
 
 /// "Eight days with this book".
 pub fn days(count: u32) -> SharedString {
-    sentence(&plural_with("stats.days", count as u64, &[("count", &spoken(count, false))]))
+    sentence(&plural_with("stats.days", count as u64, &[("count", &spoken(count))]))
 }
 
 /// From one day to another, the month only once: "from 15 to 22 December".
@@ -224,8 +237,10 @@ pub fn from_to(from: u32, to: u32) -> SharedString {
     if from == to {
         return day_month(to);
     }
-    let first = if from / 100 == to / 100 { (from % 100).to_string().into() } else { day_month(from) };
-    fill("stats.from.to", &[("from", &first), ("to", &day_month(to))])
+    if from / 100 == to / 100 {
+        return fill("stats.from.to", &[("a", &day_of(from)), ("b", &day_of(to)), ("month", &pick("ui.months.of", month(to)))]);
+    }
+    fill("stats.from.to.dates", &[("from", &day_month(from)), ("to", &day_month(to))])
 }
 
 /// Words that were read: the exact number, with its word.
@@ -301,12 +316,6 @@ pub fn paper(words: usize) -> Option<(u64, SharedString)> {
         _ => ("stats.metres", numbers::decimal(millimetres / 1000.)),
     };
     (pages >= 20.).then(|| (((pages / step).round() * step) as u64, fill(unit, &[("n", &number)])))
-}
-
-/// The first letter small, for a name inside of a sentence.
-pub fn inside(text: &str) -> SharedString {
-    let mut letters = text.chars();
-    letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect()).into()
 }
 
 /// Why nothing stands before this day.

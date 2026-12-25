@@ -1,8 +1,9 @@
 use crate::catalog::FileMeta;
 use crate::moon::Models;
+use crate::trouble::{Code, Trouble};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, collections::BTreeMap, fs, io::Read, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, fmt::Display, fs, io::Read, path::Path};
 
 mod beside;
 mod contents;
@@ -39,6 +40,10 @@ pub struct Chapter {
     /// Cells of tables, items of lists, lines of programs, headings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forms: Vec<Form>,
+    /// The file has no name for it, and the title is ours: "Глава 5". An app may say that in the language of its reader. Books that were
+    /// read before version 0.7.2 do not know it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TocEntry {
@@ -52,6 +57,9 @@ pub struct TocEntry {
     /// the publisher. Its title is none of the book.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub made: bool,
+    /// The title is ours, as that of a chapter: "Глава 5", "Примечания".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unnamed: bool,
 }
 fn is_top(level: &u8) -> bool {
     *level == 0
@@ -99,16 +107,20 @@ pub struct Book {
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
+/// A file that is not as it should be; why is for the log.
+pub(crate) fn unreadable(why: impl Display) -> Trouble {
+    Trouble::new(Code::Unreadable).because(why)
+}
 /// The words of a page that is no clean XML. An error when its quotations lie in each other so deep that no letter has room.
-fn plain(s: &str) -> Result<String, String> {
+fn plain(s: &str) -> Result<String, Trouble> {
     let work = || {
         let read = || html2text::config::plain().string_from_read(s.as_bytes(), 100);
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).map_err(|_| UNREADABLE.to_owned())?.map_err(|e| e.to_string())
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).map_err(|_| unreadable("a page on which html2text breaks"))?.map_err(unreadable)
     };
     let text = match depth(s, true) {
         deep if deep <= SHALLOW => work(),
         deep if deep <= DEEPEST_LOOSE => apart(work)?,
-        _ => Err(UNREADABLE.into()),
+        _ => Err(unreadable(TOO_DEEP)),
     };
     text.map(|text| text.trim().to_string())
 }
@@ -119,12 +131,7 @@ pub const MAX_BYTES: u64 = 80_000_000;
 pub const PARSER: u32 = 4;
 /// The author of a book whose file names nobody.
 pub const NO_AUTHOR: &str = "Автор не указан";
-/// Why a file is no book that can be read here. An app may say it in its own words.
-pub const LOCKED: &str = "Книга защищена магазином, открыть её может только его программа.";
-pub const NO_TEXT: &str = "В книге нет доступного текста";
-pub const TOO_LARGE: &str = "Книга больше 80 МБ";
-const UNREADABLE: &str = "Файл устроен так, что его не удалось разобрать";
-const TOO_MUCH: &str = "Книга слишком большая: столько текста и картинок здесь не поместится";
+const TOO_DEEP: &str = "too many elements in each other";
 /// All texts of an EPUB together, and all pictures as often as they are shown: a small file may name
 /// one large chapter a thousand times.
 const MOST_TEXT: usize = if cfg!(test) { 4_000_000 } else { 64_000_000 };
@@ -139,34 +146,35 @@ const DEEPEST: usize = 10_000;
 const DEEPEST_LOOSE: usize = 100_000;
 const ROOM: usize = 64 << 20;
 
-pub fn source_bytes(path: &Path) -> Result<Vec<u8>, String> {
+pub fn source_bytes(path: &Path) -> Result<Vec<u8>, Trouble> {
+    let held = |e: std::io::Error| Trouble::new(Code::FileHeld).because(e);
     let mut bytes = Vec::new();
     fs::File::open(path)
-        .map_err(|e| e.to_string())?
+        .map_err(held)?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+        .map_err(held)?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err(TOO_LARGE.into());
+        return Err(Code::TooLarge.into());
     }
     Ok(bytes)
 }
 
-pub fn import(path: &Path) -> Result<Book, String> {
-    let name = path.file_name().and_then(|s| s.to_str()).ok_or("Нет имени файла книги")?;
+pub fn import(path: &Path) -> Result<Book, Trouble> {
+    let name = path.file_name().and_then(|s| s.to_str()).ok_or(Code::NoName)?;
     import_bytes(path, name, &source_bytes(path)?)
 }
 
-pub fn import_bytes(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> {
+pub fn import_bytes(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, Trouble> {
     if bytes.len() > 80_000_000 {
-        return Err(TOO_LARGE.into());
+        return Err(Code::TooLarge.into());
     }
     // One file that nobody foresaw must not end the program.
     let read = std::panic::AssertUnwindSafe(|| read_book(path, filename, bytes));
-    std::panic::catch_unwind(read).unwrap_or_else(|_| Err(UNREADABLE.into()))
+    std::panic::catch_unwind(read).unwrap_or_else(|_| Err(unreadable("a file on which the parser breaks")))
 }
 
-fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> {
+fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, Trouble> {
     let opened = packed::open(filename, bytes)?;
     let mut book = Book {
         // The file is known as it is, packed or not; what is read is the book in it.
@@ -199,7 +207,7 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> 
             let text = encoding::plain(bytes)?.into_owned();
             let (toc, runs) = headings::find(&text);
             book.toc = toc;
-            book.chapters.push(Chapter { title: "Текст книги".into(), text, runs, typed: true, ..Chapter::default() });
+            book.chapters.push(Chapter { title: "Текст книги".into(), text, runs, typed: true, unnamed: true, ..Chapter::default() });
         }
         "fb2" => {
             let source = sound(encoding::xml(bytes)?)?;
@@ -240,14 +248,14 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> 
             }
             let Sections { chapters, leads, places, toc, shown, .. } = sections;
             if shown > MOST_PICTURES {
-                return Err(TOO_MUCH.into());
+                return Err(Code::TooMuch.into());
             }
             (book.chapters, book.toc) = (chapters, toc);
             beside::lead(&mut book.chapters, leads, |_, name| places.get(name.trim_start_matches('#')).copied());
         }
         "epub" => {
             let mut archive =
-                zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+                zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(unreadable)?;
             let (root, opf) = epub_package(&mut archive)?;
             let d = xml(&opf)?;
             for (tag, target) in [("title", &mut book.title), ("creator", &mut book.author)] {
@@ -338,7 +346,7 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> 
                     let raw = entry(&mut archive, &chapter_path);
                     let is_page = |raw: &String| raw.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace()).starts_with('<');
                     if locked.contains(&chapter_path) && !raw.as_ref().is_ok_and(is_page) {
-                        return Err(LOCKED.into());
+                        return Err(Code::Locked.into());
                     }
                     let read = raw.and_then(|raw| epub_chapter(&raw, &chapter_path, &sheets, &mut archive, loose, &mut shown));
                     let (mut chapter, links) = match read {
@@ -353,7 +361,7 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> 
                     };
                     text += chapter.text.len();
                     if text > MOST_TEXT || shown > MOST_PICTURES {
-                        return Err(TOO_MUCH.into());
+                        return Err(Code::TooMuch.into());
                     }
                     // A heading printed in the chapter itself is the better title; the
                     // table of contents may list a whole part under the same file.
@@ -363,6 +371,7 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> 
                     }
                     if chapter.title.is_empty() {
                         chapter.title = format!("Глава {}", book.chapters.len() + 1);
+                        chapter.unnamed = true;
                     }
                     if book.cover.is_none() && book.chapters.is_empty() {
                         book.cover = chapter.images.first().map(|im| im.data.clone());
@@ -377,7 +386,7 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> 
                             let begins = chapter.forms.first().is_some_and(|form| form.from == 0 && (1..=3).contains(&form.heading));
                             let made = named.len() > 1 && !begins;
                             let level = book.toc.last().map_or(0, |last| last.level);
-                            book.toc.push(TocEntry { title: chapter.title.clone(), chapter: index, offset: 0, level, made });
+                            book.toc.push(TocEntry { title: chapter.title.clone(), chapter: index, offset: 0, level, made, unnamed: chapter.unnamed });
                         }
                         book.toc.extend(own);
                         book.chapters.push(chapter);
@@ -402,11 +411,11 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, String> 
             }
             book.moon_chapters = crate::moon::chapter_map(&mut archive, &d, &spine).unwrap_or_default();
         }
-        _ => return Err(packed::UNSUPPORTED.into()),
+        _ => return Err(Code::Unsupported.into()),
     }
     book.chapters.retain(|c| !c.text.trim().is_empty());
     if book.chapters.is_empty() {
-        return Err(first_error.unwrap_or_else(|| NO_TEXT.into()));
+        return Err(first_error.unwrap_or_else(|| Code::NoText.into()));
     }
     Ok(book)
 }
@@ -502,6 +511,7 @@ impl Sections<'_> {
     fn begin<'a, 'i>(&self, n: roxmltree::Node<'a, 'i>, level: u8) -> Section<'a, 'i> {
         let first = self.chapters.len();
         let name = n.children().find(|n| n.has_tag_name("title")).map(node_text).filter(|s| !s.is_empty());
+        let unnamed = name.is_none();
         let title = name.clone().unwrap_or_else(|| format!("Часть {}", first + 1));
         // Notes often have no title over them.
         let name = name.or_else(|| match n.attribute("name").filter(|_| n.has_tag_name("body"))? {
@@ -509,7 +519,7 @@ impl Sections<'_> {
             "comments" => Some("Комментарии".into()),
             _ => None,
         });
-        let chapter = Chapter { title, ..Chapter::default() };
+        let chapter = Chapter { title, unnamed, ..Chapter::default() };
         let nameless = name.is_none();
         Section { n, children: n.children(), first, chapter, beside: beside::Beside::default(), name, level, told: false, nameless }
     }
@@ -528,16 +538,19 @@ impl Sections<'_> {
         // Names of sections without words of their own stand over the first chapter in them.
         for section in around.iter_mut().filter(|section| !section.told) {
             section.told = true;
+            // The name of notes may be ours.
+            let unnamed = section.chapter.unnamed;
             // "Chapter 1" may have its words only in scenes without a name: the first of them is where it begins.
             if let Some(title) = section.name.as_ref().filter(|_| own.nameless) {
                 own.chapter.title.clone_from(title);
+                own.chapter.unnamed = unnamed;
             }
-            self.toc.extend(section.name.clone().map(|title| TocEntry { title, chapter: index, level: section.level, ..TocEntry::default() }));
+            self.toc.extend(section.name.clone().map(|title| TocEntry { title, chapter: index, level: section.level, unnamed, ..TocEntry::default() }));
         }
         own.told = true;
-        self.toc.extend(own.name.clone().map(|title| TocEntry { title, chapter: index, level: own.level, ..TocEntry::default() }));
-        let title = own.chapter.title.clone();
-        let mut chapter = std::mem::replace(&mut own.chapter, Chapter { title, ..Chapter::default() });
+        let (title, unnamed) = (own.chapter.title.clone(), own.chapter.unnamed);
+        self.toc.extend(own.name.clone().map(|title| TocEntry { title, chapter: index, level: own.level, unnamed, ..TocEntry::default() }));
+        let mut chapter = std::mem::replace(&mut own.chapter, Chapter { title, unnamed, ..Chapter::default() });
         chapter.forms = own.beside.forms.finish(&chapter.text);
         let (runs, leads) = own.beside.finish(&chapter.text);
         chapter.runs = runs;
@@ -661,13 +674,13 @@ fn fb2_meta(doc: &roxmltree::Document) -> FileMeta {
 
 /// Reads only the series and tags of a book file, for books imported before
 /// they were read. TXT and Markdown have none.
-pub fn read_meta(filename: &str, bytes: &[u8]) -> Result<FileMeta, String> {
+pub fn read_meta(filename: &str, bytes: &[u8]) -> Result<FileMeta, Trouble> {
     let opened = packed::open(filename, bytes)?;
     let bytes = &*opened.bytes;
     match opened.kind {
         "epub" => {
             let mut archive =
-                zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+                zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(unreadable)?;
             let (_, opf) = epub_package(&mut archive)?;
             Ok(epub_meta(&xml(&opf)?))
         }
@@ -680,20 +693,20 @@ pub fn read_meta(filename: &str, bytes: &[u8]) -> Result<FileMeta, String> {
 }
 
 /// Parses book XML. A DOCTYPE line is ordinary in EPUB files, not an error.
-pub(crate) fn xml(text: &str) -> Result<roxmltree::Document<'_>, String> {
+pub(crate) fn xml(text: &str) -> Result<roxmltree::Document<'_>, Trouble> {
     let parse = || {
         let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-        roxmltree::Document::parse_with_options(text, options).map_err(|e| e.to_string())
+        roxmltree::Document::parse_with_options(text, options).map_err(unreadable)
     };
     match depth(text, false) {
         deep if deep <= SHALLOW => parse(),
         deep if deep <= DEEPEST => apart(parse)?,
-        _ => Err(UNREADABLE.into()),
+        _ => Err(unreadable(TOO_DEEP)),
     }
 }
 
 /// The same text when it can be parsed, otherwise mended as far as that goes.
-fn sound(text: Cow<'_, str>) -> Result<Cow<'_, str>, String> {
+fn sound(text: Cow<'_, str>) -> Result<Cow<'_, str>, Trouble> {
     let Err(error) = xml(&text).map(drop) else { return Ok(text) };
     let mended = mend::mended(&text);
     xml(&mended).map_err(|_| error)?;
@@ -701,10 +714,10 @@ fn sound(text: Cow<'_, str>) -> Result<Cow<'_, str>, String> {
 }
 
 /// Does work that calls itself for every element in another one, on a thread with room for that.
-fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, String> {
+fn apart<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, Trouble> {
     std::thread::scope(|scope| {
-        let thread = std::thread::Builder::new().stack_size(ROOM).spawn_scoped(scope, work).map_err(|e| e.to_string())?;
-        thread.join().map_err(|_| UNREADABLE.into())
+        let thread = std::thread::Builder::new().stack_size(ROOM).spawn_scoped(scope, work).map_err(|e| Trouble::new(Code::Inner).because(e))?;
+        thread.join().map_err(|_| unreadable("a file on which the parser breaks"))
     })
 }
 
@@ -986,18 +999,18 @@ pub(crate) fn resolve(from: &str, href: &str) -> String {
 pub(crate) fn entry<R: Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     name: &str,
-) -> Result<String, String> {
+) -> Result<String, Trouble> {
     let name = called(archive, name).unwrap_or_else(|| name.to_owned());
-    let file = archive.by_name(&name).map_err(|e| e.to_string())?;
+    let file = archive.by_name(&name).map_err(unreadable)?;
     if file.size() > 15_000_000 {
-        return Err("Слишком большая глава".into());
+        return Err(unreadable("a chapter of more than 15 MB"));
     }
     let mut raw = Vec::new();
-    file.take(15_000_001).read_to_end(&mut raw).map_err(|e| e.to_string())?;
+    file.take(15_000_001).read_to_end(&mut raw).map_err(unreadable)?;
     if let Cow::Owned(text) = encoding::xml(&raw)? {
         return Ok(text);
     }
-    String::from_utf8(raw).map_err(|e| e.to_string())
+    String::from_utf8(raw).map_err(unreadable)
 }
 /// How a file is called in the archive: as the book says, or the same in other capitals. On the
 /// computer where such a book was made nobody saw a difference.
@@ -1070,7 +1083,7 @@ fn epub_chapter(
     a: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
     loose: bool,
     shown: &mut usize,
-) -> Result<(Chapter, Vec<beside::Lead>), String> {
+) -> Result<(Chapter, Vec<beside::Lead>), Trouble> {
     let mut load = |href: &str| {
         let picture = zip_image(a, &resolve(path, href), loose).filter(|_| *shown <= MOST_PICTURES)?;
         *shown += picture.len();
@@ -1103,7 +1116,7 @@ fn parse_chapter(
     load: &mut impl FnMut(&str) -> Option<String>,
     mut moon: Option<&mut Models>,
     sheets: &beside::Sheets,
-) -> Result<(Chapter, bool, Vec<beside::Lead>), String> {
+) -> Result<(Chapter, bool, Vec<beside::Lead>), Trouble> {
     let mut c = Chapter::default();
     let fixed = xml_text(raw);
     let Ok(doc) = xml(&fixed) else {
@@ -1167,14 +1180,14 @@ pub fn chapter_with_models(raw: &str) -> (Chapter, Option<Box<Models>>) {
 
 pub(crate) fn epub_package<R: Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), Trouble> {
     let container = sound(entry(archive, "META-INF/container.xml")?.into())?;
     let c = xml(&container)?;
     let root = c
         .descendants()
         .find(|n| n.has_tag_name("rootfile"))
         .and_then(|n| n.attribute("full-path"))
-        .ok_or("Нет EPUB package")?
+        .ok_or_else(|| unreadable("no package in the container"))?
         .to_string();
     let opf = sound(entry(archive, &root)?.into())?.into_owned();
     Ok((root, opf))
@@ -1185,11 +1198,11 @@ pub type MoonModels = Vec<(String, Option<Box<Models>>)>;
 
 /// Every text chapter of an EPUB, in import order, with its Moon+ Reader
 /// text models. Image bytes are not read; only their presence matters.
-pub fn moon_models(bytes: &[u8]) -> Result<MoonModels, String> {
+pub fn moon_models(bytes: &[u8]) -> Result<MoonModels, Trouble> {
     // Also one that lies in another zip file.
     let bytes = &*packed::open("a.zip", bytes)?.bytes;
     let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(unreadable)?;
     let (root, opf) = epub_package(&mut archive)?;
     let d = xml(&opf)?;
     let loose = other_letters(&archive, &d, &root);
@@ -1366,10 +1379,10 @@ ZXI=</binary><binary id="pic.png" content-type="image/png">cGlj</binary></Fictio
     /// anchors, illustrations, table of contents and the Moon+ chapter map.
     /// Not what stands beside the text since parser 4: the rest has to stay the same without it.
     pub fn structure(book: &Book) -> String {
-        let bare = |chapter: &Chapter| Chapter { runs: vec![], links: vec![], typed: false, forms: vec![], ..chapter.clone() };
+        let bare = |chapter: &Chapter| Chapter { runs: vec![], links: vec![], typed: false, forms: vec![], unnamed: false, ..chapter.clone() };
         let chapters: Vec<Chapter> = book.chapters.iter().map(bare).collect();
         // FB2 had no contents before.
-        let toc = book.toc.iter().filter(|_| book.format != "FB2").map(|entry| TocEntry { level: 0, made: false, ..entry.clone() });
+        let toc = book.toc.iter().filter(|_| book.format != "FB2").map(|entry| TocEntry { level: 0, made: false, unnamed: false, ..entry.clone() });
         let toc: Vec<TocEntry> = toc.collect();
         digest(
             &serde_json::to_vec(&(
@@ -1408,6 +1421,29 @@ ZXI=</binary><binary id="pic.png" content-type="image/png">cGlj</binary></Fictio
             }
         }
         assert!(wrong.is_empty(), "extracted text changed:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn a_name_that_the_file_does_not_have_is_marked() {
+        let read = |name: &str, bytes: &[u8]| import_bytes(Path::new(name), name, bytes).unwrap();
+        let chapters = |book: &Book| book.chapters.iter().map(|chapter| (chapter.title.clone(), chapter.unnamed)).collect::<Vec<_>>();
+        let contents = |book: &Book| book.toc.iter().map(|line| (line.title.clone(), line.unnamed)).collect::<Vec<_>>();
+        let told = |list: &[(&str, bool)]| list.iter().map(|(title, unnamed)| ((*title).to_owned(), *unnamed)).collect::<Vec<_>>();
+        let named = [("Вступление", false), ("Глава первая", false), ("Глава вторая", false), ("Глава 4", true)];
+        assert_eq!(chapters(&read("golden.epub", &epub())), told(&named));
+        assert_eq!(contents(&read("golden.epub", &epub())).last(), told(&named).last());
+        assert_eq!(chapters(&read("golden.txt", &txt())), told(&[("Текст книги", true)]));
+        // The second scene has no name; neither have the notes, but their first one has.
+        let source = "<FictionBook><body><section><title><p>Глава 1</p></title><section><p>Раз.</p></section><section><p>Два.</p></section></section></body>\
+            <body name=\"notes\"><section><title><p>1</p></title><p>Сноска.</p></section><section><p>Ещё одна.</p></section></body>\
+            <body name=\"comments\"><section><p>Слово.</p></section></body></FictionBook>";
+        let book = read("a.fb2", source.as_bytes());
+        assert_eq!(chapters(&book), told(&[("Глава 1", false), ("Часть 2", true), ("1", false), ("Часть 4", true), ("Комментарии", true)]));
+        assert_eq!(contents(&book), told(&[("Глава 1", false), ("Примечания", true), ("Комментарии", true)]));
+        // Nothing is written where the file has a name, and what an older version wrote is read.
+        let json = serde_json::to_string(&book.chapters[..2]).unwrap();
+        assert_eq!(json.matches("unnamed").count(), 1);
+        assert!(!serde_json::from_str::<Chapter>(r#"{"title":"Глава 5","text":"..."}"#).unwrap().unnamed);
     }
 }
 

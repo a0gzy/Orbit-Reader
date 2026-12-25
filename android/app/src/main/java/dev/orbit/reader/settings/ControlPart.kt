@@ -42,7 +42,7 @@ import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 
 /** How a book is operated: what a finger does on the page, how pages turn, which buttons lie under it. */
 @Composable
@@ -77,7 +77,7 @@ internal fun TouchControls(settings: Settings, sample: Sample?, screen: DpSize) 
                 if (roomy) ModeControl(settings, turner, Modifier.padding(bottom = 12.dp))
                 val ways = fits && !settings.scrollMode
                 Opening(ways) { TurnWays(settings, turner, if (roomy && (all - picture - 32.dp).value >= 2 * (38f + 92f * letters)) 2 else 1) }
-                Opening(!ways) { Hint("Нажмите на край экрана и${NBSP}выберите, что он делает") }
+                Opening(!ways) { Hint(t("app.settings.tap.hint")) }
                 if (roomy) TurnSpeed(settings, turner)
             }
         } else {
@@ -94,18 +94,18 @@ internal fun TouchControls(settings: Settings, sample: Sample?, screen: DpSize) 
 /** Which way up the screen stays, and whether a newer place is asked about. */
 @Composable
 internal fun ScreenControls(settings: Settings, two: Boolean) = BoxWithConstraints(Modifier.fillMaxWidth()) {
-    val lock: @Composable () -> Unit = { Named("Экран") { Pick(ScreenLock.entries.map { it to lockTold(it) }, settings.screenLock) { settings.screenLock = it } } }
-    val ask: @Composable () -> Unit = { Toggle("Спрашивать о новом месте", settings.askPosition, hint = "Если на другом устройстве вы дальше") { settings.askPosition = it } }
+    val lock: @Composable () -> Unit = { Named(t("app.settings.screen")) { Pick(ScreenLock.entries.map { it to lockTold(it) }, settings.screenLock) { settings.screenLock = it } } }
+    val ask: @Composable () -> Unit = { Toggle(t("app.settings.ask"), settings.askPosition, hint = t("app.settings.ask.hint")) { settings.askPosition = it } }
     // Both on one line, the choice as wide as it is: two equal halves would leave it too little.
     val measurer = rememberTextMeasurer(4)
     val density = LocalDensity.current
     val choice = remember(density, measurer) {
-        val words = ScreenLock.entries.map(::lockTold) + "Экран"
+        val words = ScreenLock.entries.map(::lockTold) + t("app.settings.screen")
         with(density) { words.sumOf { measurer.measure(it, sayLetters(15.5f), softWrap = false).size.width }.toDp() } + 84.dp
     }
     if (two && (maxWidth - choice - 36.dp).value >= 300f * density.fontScale) Row(horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.width(choice), verticalAlignment = Alignment.CenterVertically) {
-            Words("Экран", sayLetters(16f), maxLines = 1, softWrap = false)
+            Words(t("app.settings.screen"), sayLetters(16f), maxLines = 1, softWrap = false)
             Spacer(Modifier.width(14.dp))
             Pick(ScreenLock.entries.map { it to lockTold(it) }, settings.screenLock, Modifier.weight(1f)) { settings.screenLock = it }
         }
@@ -115,16 +115,17 @@ internal fun ScreenControls(settings: Settings, two: Boolean) = BoxWithConstrain
 
 /** Pages, or one long page that is scrolled. */
 @Composable
-internal fun ModeControl(settings: Settings, turner: Turner, modifier: Modifier = Modifier) = Pick(listOf(false to "Страницы", true to "Прокрутка"), settings.scrollMode, modifier) {
-    settings.scrollMode = it
-    turner.turn()
-}
+internal fun ModeControl(settings: Settings, turner: Turner, modifier: Modifier = Modifier) =
+    Pick(listOf(false to t("app.settings.mode.pages"), true to t("app.settings.mode.scroll")), settings.scrollMode, modifier) {
+        settings.scrollMode = it
+        turner.turn()
+    }
 
 /** How a page turns, `across` of them side by side. */
 @Composable
 private fun TurnWays(settings: Settings, turner: Turner, across: Int = 1) {
     // On e-ink nothing moves, whatever was chosen here for other screens.
-    if (settings.eink && !settings.scrollMode) return Hint("На E-ink страницы сменяются сразу, без движения")
+    if (settings.eink && !settings.scrollMode) return Hint(t("app.settings.turn.eink"))
     Opening(!settings.scrollMode) {
         Column(Modifier.padding(bottom = if (across > 1) 10.dp else 0.dp)) {
             for (row in TurnStyle.entries.chunked(across)) Row {
@@ -141,7 +142,7 @@ private fun TurnWays(settings: Settings, turner: Turner, across: Int = 1) {
 @Composable
 private fun TurnSpeed(settings: Settings, turner: Turner) = Opening(!settings.scrollMode && !settings.eink && settings.turnStyle != TurnStyle.None) {
     val speed = settings.turnSpeed
-    Slide("Скорость листания", percentTold(speed), speed, SPEED, holds = { if (!it) turner.turn() }) { settings.turnSpeed = it }
+    Slide(t("app.settings.turn.speed"), percentTold(speed), speed, SPEED, holds = { if (!it) turner.turn() }) { settings.turnSpeed = it }
 }
 
 private val SPEED = Steps(0.4f, 2.5f, 0.1f, 1f)
@@ -164,7 +165,7 @@ internal fun Radio(words: String, on: Boolean, modifier: Modifier = Modifier, ch
 internal fun BarControls(settings: Settings) {
     var editing by remember { mutableStateOf(false) }
     Column {
-        Words("Кнопки под страницей", sayLetters(16f), Modifier.padding(bottom = 8.dp))
+        Words(t("app.settings.bar"), sayLetters(16f), Modifier.padding(bottom = 8.dp))
         BarPicture(settings.toolbar) { editing = true }
     }
     if (editing) ToolbarEditor(settings) { editing = false }
@@ -189,8 +190,8 @@ internal fun BarPicture(buttons: List<ToolButton>, modifier: Modifier = Modifier
             .height(60.dp)
             .ground(shape, edge = true) { shelf }
             .clip(shape)
-            .then(if (change == null) Modifier else Modifier.clickable(onClickLabel = "Изменить", role = Role.Button, onClick = change))
-            .clearAndSetSemantics { contentDescription = "Кнопки: " + buttons.joinToString(transform = ::nameOf) }
+            .then(if (change == null) Modifier else Modifier.clickable(onClickLabel = t("app.settings.bar.change.spoken"), role = Role.Button, onClick = change))
+            .clearAndSetSemantics { contentDescription = t("app.settings.bar.spoken", "names" to listed(buttons.map(::nameOf))) }
             .padding(start = 14.dp, end = if (change == null) 14.dp else 20.dp),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -201,7 +202,7 @@ internal fun BarPicture(buttons: List<ToolButton>, modifier: Modifier = Modifier
                 // A long word reaches into the free room beside its short neighbours.
                 if (told) Words(shortOf(button), sayLetters(letters), Modifier.wrapContentWidth(unbounded = true), maxLines = 1, softWrap = false, align = TextAlign.Center) { quiet }
             }
-            if (buttons.isEmpty()) Words("Ни одной кнопки", sayLetters(15f), Modifier.weight(1f).padding(start = 8.dp)) { quiet }
+            if (buttons.isEmpty()) Words(t("app.settings.bar.none"), sayLetters(15f), Modifier.weight(1f).padding(start = 8.dp)) { quiet }
             if (change != null) {
                 Spacer(Modifier.width(6.dp))
                 Sign(Signs.PEN, size = 20.dp) { if (eink) text else lamp }

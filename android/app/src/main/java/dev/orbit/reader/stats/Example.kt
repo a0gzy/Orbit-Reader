@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.look.LocalTints
+import dev.orbit.reader.say.t
 
 // The invented year of reading: the core makes it when a query says `sample`. It is shown on every
 // page of the statistics like real reading, so a band over all of them says that it is not.
@@ -62,7 +63,7 @@ internal fun ExampleBand(leave: () -> Unit, modifier: Modifier = Modifier) {
     Column(Modifier.fillMaxWidth().background(ground).semantics { liveRegion = LiveRegionMode.Polite }) {
         BoxWithConstraints(modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = sideOf(roomFor(maxWidth))), verticalAlignment = Alignment.CenterVertically) {
-                Text("Пример, числа выдуманы", Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.titleSmall, color = inks.text)
+                Text(t("app.stats.example.band"), Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.titleSmall, color = inks.text)
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(TOUCH_ROUND))
@@ -70,7 +71,7 @@ internal fun ExampleBand(leave: () -> Unit, modifier: Modifier = Modifier) {
                         .heightIn(min = 48.dp)
                         .padding(start = 10.dp),
                     contentAlignment = Alignment.Center
-                ) { Text("Выйти из примера", style = MaterialTheme.typography.labelLarge, color = inks.link) }
+                ) { Text(t("app.stats.example.leave.button"), style = MaterialTheme.typography.labelLarge, color = inks.link) }
             }
         }
         Canvas(Modifier.fillMaxWidth().height(4.dp)) { tape(stripe) }
@@ -156,9 +157,9 @@ internal fun ExampleOffer(library: OrbitLibrary, state: StatsState, today: Int, 
     val show = { state.showExample(true) }
     val ring: @Composable () -> Unit = { SmallRing(year?.days, rememberBookInks(year?.hues.orEmpty()), 112.dp, Modifier.leads(show)) }
     val words: @Composable () -> Unit = {
-        Text("Так это будет через${NBSP}год", style = headingStyle())
+        Text(t("app.stats.example.offer"), style = headingStyle())
         // Not a second button: the page has one already, and that is for the book.
-        Link("Посмотреть на${NBSP}примере", open = show)
+        Link(t("app.stats.example.show.button"), open = show)
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // In a narrow window with large letters there is no room beside the ring.

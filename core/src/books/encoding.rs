@@ -3,11 +3,9 @@
 //! beginning, then by what an XML says about itself, then by a careful guess: how often letters stand in Russian.
 //!
 //! What is found here must never change for a file that could be read once: the text would be another one, and places are lost.
+use crate::trouble::{Code, Trouble};
 use encoding_rs::{Encoding, IBM866, KOI8_R, UTF_16BE, UTF_16LE, UTF_8, WINDOWS_1251, WINDOWS_1252};
 use std::borrow::Cow;
-
-/// Nobody can tell what stands in the file, or it is no text at all.
-pub(crate) const UNKNOWN: &str = "Не удалось понять, в какой кодировке этот файл. Сохраните его в UTF-8.";
 
 /// How many Russian letters of a thousand are which, from the first letter of the alphabet to the last.
 const OFTEN: [i64; 32] = [
@@ -21,16 +19,17 @@ const STRANGE: i64 = -60;
 const LEAST: i64 = 20;
 
 /// The text of a plain file.
-pub(crate) fn plain(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
+pub(crate) fn plain(bytes: &[u8]) -> Result<Cow<'_, str>, Trouble> {
     decode(bytes, None)
 }
 
 /// The text of an XML file, FB2 or a part of an EPUB, which may say itself how it is written.
-pub(crate) fn xml(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
+pub(crate) fn xml(bytes: &[u8]) -> Result<Cow<'_, str>, Trouble> {
     decode(bytes, declared(bytes))
 }
 
-fn decode<'a>(bytes: &'a [u8], declared: Option<&'static Encoding>) -> Result<Cow<'a, str>, String> {
+/// An error when nobody can tell what stands in the file, or when it is no text at all.
+fn decode<'a>(bytes: &'a [u8], declared: Option<&'static Encoding>) -> Result<Cow<'a, str>, Trouble> {
     if let Some(wide) = wide(bytes) {
         return Ok(wide.decode_with_bom_removal(bytes).0);
     }
@@ -43,7 +42,7 @@ fn decode<'a>(bytes: &'a [u8], declared: Option<&'static Encoding>) -> Result<Co
             return Ok(text);
         }
     }
-    guess(bytes).map(|encoding| encoding.decode_without_bom_handling(bytes).0).ok_or_else(|| UNKNOWN.into())
+    guess(bytes).map(|encoding| encoding.decode_without_bom_handling(bytes).0).ok_or(Code::Encoding.into())
 }
 
 /// UTF-16, by its mark or by the bytes themselves: the letters of a language stand on one or two pages of 256 characters, so half of

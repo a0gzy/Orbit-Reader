@@ -45,6 +45,8 @@ import dev.orbit.reader.core.ReadingStreak
 import dev.orbit.reader.look.Line
 import dev.orbit.reader.look.Menu
 import dev.orbit.reader.look.Signs
+import dev.orbit.reader.say.pick
+import dev.orbit.reader.say.t
 import kotlin.math.ceil
 
 private val GOALS = listOf(15, 30, 45, 60, 90, 120, 0)
@@ -69,11 +71,11 @@ internal fun GoalBlock(
         val row: @Composable (Modifier) -> Unit = { room ->
             Column(room) {
                 Text(
-                    if (uncounted) "Дни считаются с${NBSP}сегодняшнего" else streakTitle(current, streak.todaySeconds >= 60),
+                    if (uncounted) t("app.stats.row.uncounted") else streakTitle(current, streak.todaySeconds >= 60),
                     Modifier.semantics { heading() }, style = headingStyle()
                 )
                 Text(
-                    if (uncounted) "Раньше сохранялось только общее время" else streakText(current, streak.best.toInt(), streak.todaySeconds >= 60),
+                    if (uncounted) t("app.stats.row.uncounted.how") else streakText(current, streak.best.toInt(), streak.todaySeconds >= 60),
                     style = MaterialTheme.typography.bodySmall, color = LocalInks.current.quiet
                 )
             }
@@ -99,12 +101,13 @@ internal fun GoalBlock(
 /** "Сегодня *21 мин*, до цели *9 мин*". */
 internal fun todayText(seconds: Double, goal: Int): String {
     val left = goal * 60 - seconds
-    return "Сегодня$NBSP*${duration(seconds)}*" + when {
-        goal <= 0 -> ""
-        left <= 0 -> ", цель выполнена"
-        left < 60 -> ", до цели меньше минуты"
+    val time = duration(seconds)
+    return when {
+        goal <= 0 -> t("app.stats.today", "time" to time)
+        left <= 0 -> t("app.stats.today.done", "time" to time)
+        left < 60 -> t("app.stats.today.nearly", "time" to time)
         // Rounded up: with "12 minutes left" the goal is really reached after 12.
-        else -> ", до цели$NBSP*${duration(ceil(left / 60) * 60)}*"
+        else -> t("app.stats.today.left", "time" to time, "left" to duration(ceil(left / 60) * 60))
     }
 }
 
@@ -125,11 +128,14 @@ private fun GoalMenu(goal: Int, setGoal: (Int) -> Unit) {
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(if (goal > 0) "Цель ${duration(goal * 60.0)}" else "Поставить цель", style = MaterialTheme.typography.labelLarge, color = color)
+        Text(
+            if (goal > 0) t("app.stats.goal.button", "time" to duration(goal * 60.0)) else t("app.stats.goal.set.button"),
+            style = MaterialTheme.typography.labelLarge, color = color
+        )
         Chevron(color, Modifier.padding(start = 1.dp), 20.dp, Signs.DOWN)
     }
     if (choosing) Menu(place[0], { choosing = false }, goalsWith(goal).map { minutes ->
-        Line(if (minutes == 0) "Без цели" else duration(minutes * 60.0), on = minutes == goal, apart = minutes == 0) { setGoal(minutes) }
+        Line(if (minutes == 0) t("app.stats.goal.none") else duration(minutes * 60.0), on = minutes == goal, apart = minutes == 0) { setGoal(minutes) }
     })
 }
 
@@ -171,16 +177,17 @@ private fun Beads(goal: Int, streak: ReadingStreak, today: Int, openDay: (Int) -
                         .weight(1f)
                         .clip(RoundedCornerShape(TOUCH_ROUND))
                         .then(
-                            if (seconds > 0) Modifier.clickable(onClickLabel = "Открыть день") { openDay(date) } else Modifier
+                            if (seconds > 0) Modifier.clickable(onClickLabel = t("app.stats.day.open.button")) { openDay(date) } else Modifier
                         )
                         .semantics(mergeDescendants = true) {
-                            contentDescription = "${fullDay(date, today)}: ${if (day > now) "ещё впереди" else duration(seconds)}"
+                            val told = if (day > now) t("app.stats.day.coming") else duration(seconds)
+                            contentDescription = t("app.stats.day.spoken", "day" to fullDay(date, today), "told" to told)
                         },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Spacer(Modifier.height(BEAD_TOP * 2))
                     Text(
-                        WEEKDAYS_SHORT[day].lowercase(), Modifier.padding(bottom = 6.dp),
+                        pick("ui.weekdays.short", day), Modifier.padding(bottom = 6.dp),
                         style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
                         fontWeight = if (day == now) FontWeight.Bold else FontWeight.SemiBold,
                         color = if (day == now) inks.text else inks.quiet

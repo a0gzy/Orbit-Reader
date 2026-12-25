@@ -22,31 +22,37 @@ use orbit_core::{
     progress::{Progress, Snapshot},
     shelf::Shelf,
     statistics::ByBook,
+    trouble::{Code, Trouble},
 };
 use std::{collections::BTreeMap, fs, path::Path, sync::Mutex, time::Duration};
 
 /// Makes the invented library in a folder that is not there yet: whole or not at all. When the program ends in the middle, what was made
 /// until then lies under another name and is begun anew the next time.
-pub fn make(folder: &Path) -> Result<(), String> {
+pub fn make(folder: &Path) -> Result<(), Trouble> {
     let beside = folder.with_extension("new");
     if beside.exists() {
-        fs::remove_dir_all(&beside).map_err(|e| format!("{}: {e}", beside.display()))?;
+        fs::remove_dir_all(&beside).map_err(not_made)?;
     }
     fill(&beside)?;
     // Whoever looks into new files, as a scanner for viruses does, holds the folder for a moment.
     let moved = (0..40).find_map(|_| fs::rename(&beside, folder).map_err(|_| std::thread::sleep(Duration::from_millis(50))).ok());
-    moved.ok_or_else(|| format!("{}: cannot be moved to its place", beside.display()))
+    moved.ok_or(Code::SaveLibrary.into())
+}
+
+/// The disk does not take it.
+fn not_made(error: std::io::Error) -> Trouble {
+    Trouble::new(Code::SaveLibrary).because(error)
 }
 
 /// Fills a folder with the invented library and says in numbers what is in it now. One that is filled already gets what is new, and keeps
 /// what was read and marked in it.
-pub fn fill(folder: &Path) -> Result<String, String> {
-    fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+pub fn fill(folder: &Path) -> Result<String, Trouble> {
+    fs::create_dir_all(folder).map_err(not_made)?;
     finish(folder, example::collect(folder)?)
 }
 
 /// Writes an invented book that the example shows as lying in Dropbox and puts it on the shelf; its id. Nobody has to download it.
-pub fn invent(book: &CloudBook, shelf: &Mutex<Shelf>, folder: &Path) -> Result<String, String> {
+pub fn invent(book: &CloudBook, shelf: &Mutex<Shelf>, folder: &Path) -> Result<String, Trouble> {
     let cover = book.cover.as_ref().and_then(|cover| fs::read(folder.join("cloud").join(cover)).ok());
     let bytes = example::one(book, cover)?;
     keeper::with(shelf, |shelf| shelf.add(&book.file, &bytes)).map(|entry| entry.id)
@@ -63,7 +69,7 @@ struct Filled {
     cloud: Vec<CloudBook>,
 }
 
-fn finish(folder: &Path, filled: Filled) -> Result<String, String> {
+fn finish(folder: &Path, filled: Filled) -> Result<String, Trouble> {
     let Filled { mut shelf, places, edits, names, cloud } = filled;
     for (id, name) in names {
         shelf.set_dropbox_name(&id, &name)?;

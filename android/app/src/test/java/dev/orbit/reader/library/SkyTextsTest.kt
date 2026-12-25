@@ -3,7 +3,7 @@ package dev.orbit.reader.library
 import dev.orbit.reader.core.BookCard
 import dev.orbit.reader.core.BookMap
 import dev.orbit.reader.core.MapChapter
-import dev.orbit.reader.core.RemoteBook
+import dev.orbit.reader.stats.ChapterName
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -26,7 +26,7 @@ class SkyTextsTest {
 
     @Test
     fun aBookInDropboxAndOneThatIsStillBeingRead() {
-        val far = bookOf(RemoteBook("Город под отливом.epub", 2_400_000uL, "r", "h", "", null), null)
+        val far = bookOf(remote("Город под отливом.epub", size = 2_400_000uL), null)
         assertEquals(listOf("Лежит в Dropbox", "2,4 МБ EPUB"), plain(toldOf(far, null, null)))
         assertEquals("Скачать", actOf(far, away = false))
         assertEquals("Скачиваем…", actOf(far, away = false, coming = true))
@@ -42,7 +42,7 @@ class SkyTextsTest {
     @Test
     fun theWayBackIsSaidAsOneSaysIt() {
         fun back(percent: Float, told: Int) = backOf(bookOf(card(percent)), told).replace('\u00A0', ' ')
-        assertEquals(listOf("В начало", "Вернуться к 34 %", "Вернуться", "Вернуться"), listOf(back(0f, 0), back(0.34f, 34), back(1f, 100), back(0.004f, 0)))
+        assertEquals(listOf("В начало", "Вернуться на 34 %", "Вернуться", "Вернуться"), listOf(back(0f, 0), back(0.34f, 34), back(1f, 100), back(0.004f, 0)))
     }
 
     /** On two lines neither a series is torn from its number nor a chapter from its name. */
@@ -51,8 +51,24 @@ class SkyTextsTest {
         val book = bookOf(card(0.4f))
         assertEquals("Лев Островский\n«Хроники побережья», книга\u00A01", originApart(book))
         assertEquals(null, originApart(bookOf(card(0.4f).copy(series = null, seriesIndex = null))))
-        assertEquals("Глава\u00A012\nСто двенадцать ступеней", chapterApart("Глава\u00A012. Сто двенадцать ступеней"))
-        assertEquals(listOf(null, null, null), listOf("Пролог", "Глава\u00A03", "Прочитана").map(::chapterApart))
+        val path = OrbitPath(BookMap(listOf("Пролог", "Глава 3", "Глава 12. Сто двенадцать ступеней").map { MapChapter(it, 6000u, 0u) }, 0u, 0f, 200), 0f, Way.Unread)
+        assertEquals(listOf("Пролог", "Глава\u00A03", "Глава\u00A012. Сто двенадцать ступеней"), (0..2).map(path::title))
+        assertEquals(listOf(null, null, "Глава\u00A012\nСто двенадцать ступеней"), (0..2).map { chapterApart(path.name(it)) })
+        // Nothing is cut out of a line: a name may look like a number with a name itself.
+        assertEquals("Глава\u00A05\nГлава\u00A06. Лёд", chapterApart(ChapterName("5", "Глава\u00A06. Лёд")))
+        assertEquals(null, chapterApart(ChapterName("", "Глава\u00A06. Лёд")))
+    }
+
+    /** Where no chapter is told there is none to be written on two lines. */
+    @Test
+    fun theLineKnowsWhichChapterItTellsOf() {
+        fun told(book: Book, spot: Spot? = null) = toldOf(book, OrbitPath(map, book.percent, book.way), spot)
+        assertEquals(ChapterName("2", "Сто двенадцать ступеней"), told(bookOf(card(0.375f))).chapter)
+        assertEquals(ChapterName("3", "Лёд"), told(bookOf(card(0f)), Spot(2)).chapter)
+        for ((line, one) in listOf("Прочитана" to told(bookOf(card(1f))), "Ещё не\u00A0начата" to told(bookOf(card(0f))), "" to Told(""))) {
+            assertEquals(line, one.line)
+            assertEquals(null, chapterApart(one.chapter))
+        }
     }
 
     @Test

@@ -50,19 +50,16 @@ import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
 import dev.orbit.reader.look.turning
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.progress
 import kotlin.math.roundToInt
 
 // One book of the grid: its cover, and under it its number and state, its name and its author.
 
-/** What stands under a cover beside its number, in words as long as there is room for them. */
-internal fun cardWords(book: Book): String = when (book.way) {
-    Way.Unread -> "Не${NBSP}начата"
-    Way.Finished -> if (book.stars > 0) "" else "Прочитана"
-    Way.Cloud -> "В${NBSP}Dropbox"
-    Way.Reading -> ""
-}
+/** What stands under a cover beside its number, in words as long as there is room for them. `inside`: behind the number, "Книга 2 не начата". */
+internal fun cardWords(book: Book, inside: Boolean = false): String =
+    if (book.way == Way.Reading || book.way == Way.Finished && book.stars > 0) "" else stateOf(book, inside)
 
 /** One book of the grid: its cover, its number and state, its name and its author. */
 @Composable
@@ -91,9 +88,10 @@ internal fun CoverCard(
     val layers = LocalLayers.current
     fun hang() {
         hands.lift(book)
-        if (state.tellOnce()) layers.say(AGAIN)
+        // Said once in a lifetime, with the first book that is pressed here.
+        if (state.tellOnce()) layers.say(t("app.library.note.hung"))
     }
-    val said = remember(book, open) { spoken(book) + if (open) ", открыта" else "" }
+    val said = remember(book, open) { spoken(book).let { if (open) t("ui.list", "a" to it, "b" to t("app.library.book.open")) else it } }
     Stacked(
         Modifier
             .graphicsLayer {
@@ -105,11 +103,11 @@ internal fun CoverCard(
             }
             .size(card.dp, (card * 1.5f + 8f + 72f * letters).dp)
             .combinedClickable(
-                touch, null, onLongClickLabel = "Меню", onLongClick = {
+                touch, null, onLongClickLabel = t("app.library.book.menu.spoken"), onLongClick = {
                     val seat = grid.seat(cell, left, top)
                     state.openMenu(book, Rect(Offset(seat.left, seat.top) * density.density, Size(seat.front, seat.high) * density.density))
                 },
-                onClickLabel = if (open) "Читать" else "Повесить в небо"
+                onClickLabel = if (open) t("ui.read") else t("app.library.book.hang.spoken")
             ) { if (open) (if (book.here) hands.read(book, null) else hands.fetch(book, false)) else hang() }
             .semantics { contentDescription = said }
     ) {
@@ -131,9 +129,6 @@ internal fun CoverCard(
         Stacked(Modifier.offset(0.dp, (card * 1.5f + 8f).dp).width(card.dp)) { CardText(book, comes, { mark.value }, card, art.pens, letters) }
     }
 }
-
-/** Said once in a lifetime, with the first book that is pressed here. */
-internal const val AGAIN = "Нажмите на книгу ещё раз, и она откроется"
 
 /** The room around the covers of a row: its words are as high as the longest name in it asks for. */
 internal fun cardAir(letters: Float, width: (String) -> Float) = CardAir(arc = 22f, name = 42f + 6f * (letters - 1f)) { book, card ->
@@ -170,14 +165,14 @@ internal fun cardTitle(name: String, card: Float, letters: Float, width: (String
 @Composable
 private fun CardText(book: Book, comes: Boolean, mark: () -> Float, card: Float, pens: SpinePens, letters: Float) = Column {
     // While its file is on its way nothing else is told: beside the number there would be no room for it.
-    val volume = if (comes || book.series.isEmpty() || book.number.isEmpty()) "" else "Книга${NBSP}${book.number}"
-    val words = if (comes) "Скачивается…" else cardWords(book)
+    val volume = if (comes || book.series.isEmpty() || book.number.isEmpty()) "" else t("app.library.book.volume", "n" to book.number)
+    val words = if (comes) t("app.library.book.coming") else cardWords(book, inside = volume.isNotEmpty())
     // Its number and its state side by side, or only the sign of the state.
     val room = card / letters - (if (volume.isEmpty()) 0f else pens.smallLetters.width(volume) * 13f + 7f) - if (book.liked) 19f else 0f
     val tells = words.isNotEmpty() && pens.smallLetters.width(words) * 13f <= room
     Row(Modifier.width(card.dp).height((17f * letters).dp), verticalAlignment = Alignment.CenterVertically) {
         if (volume.isNotEmpty()) Words(volume, sayLetters(13f), Modifier.padding(end = 7.dp), maxLines = 1, softWrap = false) { quiet }
-        if (tells) Words(if (volume.isEmpty()) words else words.replaceFirstChar(Char::lowercase), sayLetters(13f), maxLines = 1, softWrap = false) { quiet }
+        if (tells) Words(words, sayLetters(13f), maxLines = 1, softWrap = false) { quiet }
         else CardMark(book, pens, letters.coerceAtMost(1.15f))
         if (book.liked) Sign(Signs.HEART, Modifier.padding(start = 6.dp), size = 13.dp, line = 1.4f, filled = true) { soft }
     }
@@ -193,7 +188,7 @@ private fun CardText(book: Book, comes: Boolean, mark: () -> Float, card: Float,
 private fun CardMark(book: Book, pens: SpinePens, scale: Float) {
     val look = LocalLook.current
     val size = 16.5f * scale
-    val percent = "${progress(book.percent)}$NBSP%"
+    val percent = t("ui.percent", "n" to progress(book.percent))
     val narrow = pens.letters.getValue(SpineFace.Narrow)
     val wide = when {
         book.way == Way.Reading -> narrow.width(percent) * size

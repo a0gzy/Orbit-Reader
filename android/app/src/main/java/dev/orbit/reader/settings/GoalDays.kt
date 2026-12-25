@@ -43,6 +43,8 @@ import dev.orbit.reader.look.answering
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.list
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.pieces
 import dev.orbit.reader.stats.scrubPieces
 
@@ -104,7 +106,7 @@ internal fun Skyline(days: List<Float>, goal: Int, state: Fortnight, bow: Bow, f
             .height(high + bow.rise.dp)
             .scrubPieces(state.asked, { touch -> place.at(touch.x / density) }, state::ask)
             .semantics {
-                contentDescription = "Чтение за две недели. " + daysTold(days, goal).let { "${it.first} ${it.second}" }
+                contentDescription = daysTold(days, goal).let { (large, small) -> t("app.settings.goal.days.spoken", "large" to large, "small" to small) }
                 pieces(days.size, if (state.asked in days.indices) state.asked else days.lastIndex) { state.ask(it, false) }
             }
             .drawBehind {
@@ -165,7 +167,7 @@ internal fun Skyline(days: List<Float>, goal: Int, state: Fortnight, bow: Bow, f
 internal fun DayNames(count: Int, weekday: Int, state: Fortnight, bow: Bow, from: Dp, wide: Dp, modifier: Modifier = Modifier, seen: () -> Float = { 1f }) {
     val look = LocalLook.current
     val measurer = rememberTextMeasurer(8)
-    val names = remember(measurer) { WEEKDAYS.map { measurer.measure(it, sayLetters(12f)) } }
+    val names = remember(measurer) { list("ui.weekdays.short").map { measurer.measure(it, sayLetters(12f)) } }
     val place = remember(wide, from, count) { columnsOf(from.value, wide.value, count) }
     Spacer(modifier.fillMaxSize().drawBehind {
         val c = look.now

@@ -1,9 +1,10 @@
 package dev.orbit.reader.library
 
 import androidx.compose.runtime.Immutable
+import dev.orbit.reader.core.ShelfGroup
 import dev.orbit.reader.look.between
-import dev.orbit.reader.stats.NBSP
-import dev.orbit.reader.stats.counted
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.round
 
@@ -78,7 +79,10 @@ data class RowReach(val x: Float, val wide: Float, val here: Float) {
 
 /** The name under a group. */
 @Immutable
-class RowLabel(val name: String, val note: String, /** A thin line goes on to the end of the group. */ val line: Boolean, val from: RowReach, val to: RowReach, val lead: RowReach? = null) {
+class RowLabel(
+    val name: String, val note: String, /** A thin line goes on to the end of the group. */ val line: Boolean, /** Under it stand all books, see [ShelfName]. */ val all: Boolean,
+    val from: RowReach, val to: RowReach, val lead: RowReach? = null,
+) {
     fun now(share: Float, hand: Float = 0f): RowReach {
         val own = if (share >= 1f) to else from.mix(to, share)
         return if (lead == null || hand <= 0f) own else own.mix(lead, hand)
@@ -89,9 +93,9 @@ class RowLabel(val name: String, val note: String, /** A thin line goes on to th
 internal class RowOf(
     val groups: List<Group>, val spines: (Book) -> Spine, /** The open book leaves a gap; one book may be pulled out. */ val open: String?, val pulled: BookKey?, val pull: PullOut,
     /** The width that fits without scrolling. */ val room: Float,
-    /** The name of the only group: a shelf without groups, or one where all belong to none. */ val whole: String,
+    /** The name of the only group: a shelf without groups, or one where all belong to none. */ val whole: ShelfName,
     /** Width of a name and of the words beside it. */ val nameWidth: (String) -> Float, val noteWidth: (String) -> Float,
-    /** Where there is no line for the names under the floor they stand turned before their books: so much room this one needs there. */ val aside: (String) -> Float = { 0f },
+    /** Where there is no line for the names under the floor they stand turned before their books: so much room one needs there. All books together need no name then. */ val aside: Float = 0f,
 )
 
 /** The whole row as it stands or as it is on its way. */
@@ -111,22 +115,23 @@ class BookRow internal constructor(
 }
 
 private class RowLaid(val key: BookKey, val book: Book, val spine: Spine, val at: Int, val stand: RowStand)
-private class RowBlock(val books: List<RowLaid>, val wide: Float, val name: String, val note: String, val line: Boolean)
+private class RowBlock(val books: List<RowLaid>, val wide: Float, val name: String, val note: String, val line: Boolean, val all: Boolean)
 
 /** "11 книг, прочитано 4": beside the name of a long group. */
 internal fun groupNote(books: List<Book>): String {
     if (books.size < COUNTED) return ""
     val done = books.count { it.way == Way.Finished }
     // Where only books are shown that were read the second number says nothing new.
-    return counted(books.size.toLong(), "книга", "книги", "книг") + if (done == 0 || done == books.size) "" else ", прочитано$NBSP$done"
+    return if (done == 0 || done == books.size) many("ui.count.books", books.size) else many("app.library.group.books.read", books.size, "read" to done)
 }
 
 private fun blocks(of: RowOf): List<RowBlock> {
     val seen = HashMap<String, Int>()
     var at = 0
     return of.groups.filter { it.books.isNotEmpty() }.map { group ->
-        val name = groupName(group.name, of.groups.size, of.whole)
-        val ahead = of.aside(name)
+        val name = groupName(group, of.groups.size, of.whole.words)
+        val all = of.whole.all && isWhole(group, of.groups.size)
+        val ahead = if (all) 0f else of.aside
         var x = ahead
         val books = group.books.mapIndexed { index, book ->
             val nth = seen.getOrDefault(book.id, 0)
@@ -149,30 +154,35 @@ private fun blocks(of: RowOf): List<RowBlock> {
             }
             RowLaid(key, book, spine, at++, stand)
         }
-        if (ahead > 0f) return@map RowBlock(books, x, name, "", false)
+        if (ahead > 0f) return@map RowBlock(books, x, name, "", false, all)
         val long = of.nameWidth(name)
         val note = groupNote(group.books)
         // A name is not cut off while there is a way: the next group stands a little further then.
         val wide = maxOf(x, minOf(long, LONGEST))
         val told = note.isNotEmpty() && long + of.noteWidth(note) + 20f < x
-        RowBlock(books, wide, name, if (told) note else "", x - long - (if (told) of.noteWidth(note) + 10f else 0f) > 56f)
+        RowBlock(books, wide, name, if (told) note else "", x - long - (if (told) of.noteWidth(note) + 10f else 0f) > 56f, all)
     }
 }
 
-/** What stands under a group. A single one without a name of its own is the whole shelf; among others it holds books of nobody known. */
-internal fun groupName(name: String, groups: Int, whole: String): String = when {
-    groups == 1 && (name.isEmpty() || isRestName(name)) -> whole
-    name.isEmpty() -> "Без автора"
+/** A single group without a name of its own is the whole shelf. */
+internal fun isWhole(group: Group, groups: Int): Boolean = groups == 1 && (group.rest || group.name.isEmpty())
+
+/**
+ * What stands under a group: its own name, whatever words somebody has made it of. One without a name holds the books that belong to none of the others, and
+ * how the shelf is divided says what they are without.
+ */
+internal fun groupName(group: Group, groups: Int, whole: String): String = when {
+    isWhole(group, groups) -> whole
+    !group.rest && group.name.isNotEmpty() -> group.name
     // The PC calls them so.
-    name == "Без серии" -> "Вне серий"
-    else -> name
+    group.by == ShelfGroup.SERIES -> t("app.library.group.no.series")
+    group.by == ShelfGroup.TAG -> t("app.library.group.no.tags")
+    group.by == ShelfGroup.RATING -> t("app.library.group.no.rating")
+    else -> t("app.library.group.no.author")
 }
 
 /** The core calls the groups of a rating by their stars: how many there are, 0 for every other name. */
 internal fun starsIn(name: String): Int = if (name.isNotEmpty() && name.all { it == '\u2605' }) name.length else 0
-
-/** The groups for books that belong to none: "Без серии" and its sisters, as the core calls them. */
-internal fun isRestName(name: String): Boolean = name.startsWith("Без ")
 
 /**
  * Lays the shelf out anew. `old` is what stood there, `share` how far that was on its way and `hand` how far a finger had led it, `shift` how
@@ -200,7 +210,7 @@ internal fun rowOf(of: RowOf, old: BookRow = BookRow.Empty, share: Float = 1f, s
         val to = RowReach(round(x), block.wide, 1f)
         val near = names.filter { it.first.name == block.name }.minByOrNull { abs(it.second.x - to.x) }
         if (near != null) names -= near
-        labels += RowLabel(block.name, block.note, block.line, near?.second ?: to.copy(here = 0f), to)
+        labels += RowLabel(block.name, block.note, block.line, block.all, near?.second ?: to.copy(here = 0f), to)
         x += block.wide + gap
     }
     val there = slots.mapTo(HashSet()) { it.key }
@@ -208,7 +218,7 @@ internal fun rowOf(of: RowOf, old: BookRow = BookRow.Empty, share: Float = 1f, s
         val from = slot.now(share, hand).let { it.copy(x = it.x + shift) }
         if (from.here > 0f) slots += RowSlot(slot.key, slot.book, slot.spine, -1, from, from.copy(here = 0f))
     }
-    for ((label, now) in names) labels += RowLabel(label.name, "", false, now, now.copy(here = 0f))
+    for ((label, now) in names) labels += RowLabel(label.name, "", false, label.all, now, now.copy(here = 0f))
     return BookRow(slots, labels, if (scrolls) inner else of.room, scrolls, of.pull)
 }
 
@@ -225,7 +235,7 @@ internal fun BookRow.ledTo(goal: BookRow, gone: Float = 0f): BookRow {
         },
         labels.mapIndexed { at, label ->
             val lead = names.getOrNull(at)?.takeIf { it.name == label.name }?.to
-            if (label.to.here == 0f || lead == null) label else RowLabel(label.name, label.note, label.line, label.from, label.to.mix(lead, gone), lead)
+            if (label.to.here == 0f || lead == null) label else RowLabel(label.name, label.note, label.line, label.all, label.from, label.to.mix(lead, gone), lead)
         },
         wide, scrolls, pull,
     )
@@ -239,7 +249,7 @@ internal fun BookRow.standsAs(other: BookRow): Boolean {
     for (at in here.indices) if (here[at].key != there[at].key || here[at].to != there[at].to || here[at].spine != there[at].spine || here[at].book != there[at].book) return false
     val names = labels.filter { it.to.here > 0f }
     val others = other.labels.filter { it.to.here > 0f }
-    fun same(a: RowLabel, b: RowLabel) = a.name == b.name && a.note == b.note && a.line == b.line && a.to == b.to
+    fun same(a: RowLabel, b: RowLabel) = a.name == b.name && a.note == b.note && a.line == b.line && a.all == b.all && a.to == b.to
     return names.size == others.size && names.indices.all { same(names[it], others[it]) }
 }
 

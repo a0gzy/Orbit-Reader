@@ -117,10 +117,9 @@ impl Stats {
                 .on_click(cx.listener(|this, _, _, cx| _ = this.leave(cx)))
         });
         // The comparison is said where there is room for it.
-        let whole = format!("{}{}", head.words, head.more);
         let room = places.chart - if self.outer.is_empty() { 0. } else { 170. };
-        let fits = Face::Sans.width(600., &whole, cx) * 15. <= room;
-        let words = if fits { whole.into() } else { head.words.clone() };
+        let fits = !head.whole.is_empty() && Face::Sans.width(600., &head.whole, cx) * 15. <= room;
+        let words = if fits { head.whole.clone() } else { head.words.clone() };
         let words = label(words).text_color(if head.warm { c.soft } else { c.quiet });
         let fact = |number: SharedString, words: SharedString| {
             div().child(figure(46., 42., number).text_color(c.text)).child(label(words).text_color(c.quiet).whitespace_nowrap())
@@ -212,8 +211,8 @@ impl Stats {
             let by = if self.stage.scene().is_by_weeks() { "stats.by.weeks" } else { "stats.by.months" };
             let (days, sum) = (self.known_days(), &self.whole);
             let each = numbers::span(words::minutes((sum.seconds / f64::from(sum.active().max(1))) as f32));
-            let active = plural("ui.days", sum.active() as u64);
-            let words = fill("stats.read.days", &[("days", &active), ("all", &numbers::grouped(u64::from(days))), ("span", &each)]);
+            let all = numbers::grouped(u64::from(days));
+            let words = plural_with("stats.read.days", sum.active() as u64, &[("all", &all), ("span", &each)]);
             let words = remark(words, c).when(self.under == Some(Under::Active), |words| words.text_color(c.text));
             // It stands where it will stay: the columns come to it.
             let stays = if piled { Places::now(room(), 0., 1., self.bare) } else { Places::now(room(), 1., 0., false) };

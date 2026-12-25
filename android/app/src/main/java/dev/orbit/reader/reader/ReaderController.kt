@@ -16,6 +16,7 @@ import dev.orbit.reader.core.Position
 import dev.orbit.reader.core.ReadingPace
 import dev.orbit.reader.data.Saver
 import dev.orbit.reader.data.localHour
+import dev.orbit.reader.data.told
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -155,7 +156,7 @@ class ReaderController(
                 refreshBookmarks()
                 refreshPace()
             } catch (failure: Exception) {
-                error = failure.message ?: failure.toString()
+                error = told(failure)
             }
         }
     }
@@ -203,7 +204,7 @@ class ReaderController(
             } catch (failure: Exception) {
                 if (turn == generation) {
                     travelling = false
-                    error = failure.message ?: failure.toString()
+                    error = told(failure)
                 }
             }
         }
@@ -418,7 +419,7 @@ class ReaderController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.message ?: failure.toString()
+                error = told(failure)
             }
         }
     }
@@ -802,7 +803,7 @@ class ReaderController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.message ?: failure.toString()
+                error = told(failure)
             }
         }
     }

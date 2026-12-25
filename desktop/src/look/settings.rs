@@ -4,15 +4,15 @@
 //!
 //! | file | |
 //! |---|---|
-//! | `themes` | light, day or night, black ground: every theme is a small window of the library |
+//! | `themes` | light, day or night, black ground: every theme is a small window of the library; the language |
 //! | `page`, `piece`, `faces` | how the text is set; the living piece of page; faces of this Windows |
 //! | `reading` | the goal as a sun over the horizon, the speed of the light, when only the page stays |
-//! | `dropbox`, `books` | the account and the journal; folders, the progress as a file |
+//! | `clouds`, `books` | the accounts and the journal; folders, the progress as a file |
 //! | `program` | version, new ones, whose work is inside |
 //! | `parts` | words in a trough, switches, sliders |
 //! | here | the groups, the ground, going from one group to another |
 mod books;
-mod dropbox;
+mod clouds;
 mod faces;
 mod page;
 mod parts;
@@ -45,7 +45,7 @@ const GROUPS: [(Topic, &str, &str); 6] = [
     (Topic::Look, "settings.look", "settings.look.about"),
     (Topic::Page, "settings.page", "settings.page.about"),
     (Topic::Reading, "settings.reading", "settings.reading.about"),
-    (Topic::Dropbox, "settings.dropbox", "settings.dropbox.about"),
+    (Topic::Clouds, "settings.clouds", "settings.clouds.about"),
     (Topic::Books, "settings.books", "settings.books.about"),
     (Topic::About, "settings.about", "settings.about.about"),
 ];
@@ -215,7 +215,7 @@ impl Settings {
             wheel: Wheel::default(),
             root,
             key,
-            unfolded: !set.cloud.app_key.is_empty() || !cloud::has_key(&set.cloud),
+            unfolded: !set.cloud.app_key.is_empty() || !cloud::has_key(cloud::Kind::Dropbox, &set.cloud),
             exchange: soon(1500).curve(curve::both),
             round: soon(1400).curve(curve::both),
             note: Note::default(),
@@ -271,9 +271,11 @@ impl Settings {
             self.lamp.set(index(asked) as f32);
             self.glides.forget();
             self.topic = asked;
+            self.turn_to_cloud(cx);
         } else if asked != self.topic {
             self.take_fields(cx);
             self.topic = asked;
+            self.turn_to_cloud(cx);
             if asked == Topic::Page {
                 // Another book may have become the light meanwhile.
                 self.piece.open(&self.kit.clone(), cx);
@@ -290,11 +292,25 @@ impl Settings {
         self.piece.rise.to(if asked == Topic::Page { 1. } else { 0. });
     }
 
-    /// Up and down go from group to group, left and right change what the group has as its picture: the light, the page, the goal. Not
-    /// while somebody types.
+    /// The group of the clouds begins with the one that somebody has come for.
+    fn turn_to_cloud(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.kit.wanted.take();
+        self.sign_in.update(cx, |sign_in, cx| sign_in.begin(wanted, cx));
+    }
+
+    /// What a group is called. Where nobody can choose, that of the clouds has the name of the only one.
+    fn name(&self, topic: Topic, cx: &App) -> SharedString {
+        match self.kit.cloud.read(cx).offered()[..] {
+            [only] if topic == Topic::Clouds => names::name(only),
+            _ => t(GROUPS[index(topic)].1),
+        }
+    }
+
+    /// Up and down go from group to group, left and right change what the group has as its picture: the light, the page, the goal, the cloud.
+    /// Not while somebody types.
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let typing = [&self.root, &self.key].into_iter().any(|field| field.read(cx).is_focused(window));
-        if typing || self.layer.is_open() {
+        if typing || self.sign_in.read(cx).is_typing(window, cx) || self.layer.is_open() {
             return;
         }
         let (now, key) = (index(self.topic), event.keystroke.key.as_str());
@@ -304,6 +320,7 @@ impl Settings {
                 Topic::Look => self.next_light(forward, cx),
                 Topic::Page => self.turn_page(forward, cx),
                 Topic::Reading => self.step_goal(if forward { 1. } else { -1. }, cx),
+                Topic::Clouds => self.sign_in.update(cx, |sign_in, cx| sign_in.next(forward, cx)),
                 _ => return,
             }
             return cx.stop_propagation();
@@ -350,7 +367,7 @@ impl Settings {
         });
         let name = |(n, (topic, name, _)): (usize, (Topic, &'static str, &'static str))| {
             let (y, on, text) = (ring_y(n as f32, room), topic == self.topic, c.text);
-            let words = say(if on { 700. } else { 600. }, 18., 24., t(name)).whitespace_nowrap();
+            let words = say(if on { 700. } else { 600. }, 18., 24., self.name(topic, cx)).whitespace_nowrap();
             at(ring_x(y, room) - 18., y - 22.).child(awake(
                 div()
                     .id(name)
@@ -452,7 +469,7 @@ impl Render for Settings {
             self.piece.follow(&set, self.kit.chosen.get(), cx);
             self.piece.sheet(&set, window, cx)
         });
-        let (_, name, about) = GROUPS[index(self.topic)];
+        let (name, (.., about)) = (self.name(self.topic, cx), GROUPS[index(self.topic)]);
         // The right half of the window, where the pictures of the groups stand.
         let right = room.w / 2. + 40.;
         let middle = (right + room.w - MARGIN) / 2.;
@@ -460,16 +477,20 @@ impl Render for Settings {
         let way = Way { x: middle, y: horizon(room).at(middle), r: ((room.w - MARGIN - right) / 2. - 44.).min(340.) };
         let column = |wide: f32, content: Div| at(LEFT, TOP).w(px(wide)).child(content);
         let (left, beside, below): (Div, Option<Div>, Option<Div>) = match self.topic {
-            Topic::Look => (column(room.w - MARGIN - LEFT, self.look(c, window, cx)), None, None),
+            Topic::Look => {
+                let wide = room.w - MARGIN - LEFT;
+                let languages = at(LEFT, room.bottom(832.)).w(px(wide)).child(self.languages(wide, c, cx));
+                (column(wide, self.look(c, window, cx)), None, Some(languages))
+            }
             Topic::Page => {
                 let papers = at(LEFT, room.bottom(832.)).w(px(room.w - MARGIN - LEFT)).child(self.papers(c, cx));
                 (column(WIDE, self.page_choices(c, window, cx)), None, Some(papers))
             }
             Topic::Reading => (column(400., self.reading(c, cx)), Some(self.goal(way, c, cx)), None),
-            Topic::Dropbox => {
+            Topic::Clouds => {
                 let wide = room.w - MARGIN - right;
                 let beside = at(right, TOP).w(px(wide)).child(self.around(wide, room.bottom(740.) - TOP, c, cx));
-                (column(400., self.dropbox(c, cx)), Some(beside), None)
+                (column(400., self.clouds(c, cx)), Some(beside), None)
             }
             Topic::Books => (column(860., self.books(c, cx)), None, None),
             Topic::About => {
@@ -480,7 +501,7 @@ impl Render for Settings {
         let below =
             below.unwrap_or_else(|| at(LEFT, room.bottom(842.)).child(say(600., 15., 20., t("settings.at.once")).text_color(c.quiet)));
         let head = at(LEFT, TITLE)
-            .child(ui::words(Face::Serif, 300., 52., 60., t(name)).whitespace_nowrap().text_color(c.title))
+            .child(ui::words(Face::Serif, 300., 52., 60., name).whitespace_nowrap().text_color(c.title))
             .child(quiet(t(about), c).mt(px(6.)).whitespace_nowrap());
         let note = self.note.get().map(|(words, seen)| told(words, seen, 154., c));
         // A group comes up a little while it appears. Everything here comes when the last screen has gone.

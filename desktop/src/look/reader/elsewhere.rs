@@ -213,7 +213,7 @@ impl Reading {
         let place = match said {
             Said::Asks { ahead: true } if percent == now => page("reader.there.page"),
             Said::Asks { ahead: false } if percent == now => page("reader.there.page.at"),
-            _ => percent,
+            _ => fill("reader.there.percent", &[("percent", &percent)]),
         };
         let key = match said {
             Said::Asks { ahead: true } => "reader.there.ahead",

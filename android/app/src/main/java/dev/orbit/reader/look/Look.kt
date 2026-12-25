@@ -31,16 +31,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.core.view.WindowCompat
 import dev.orbit.reader.data.ThemeMode
+import dev.orbit.reader.say.pick
 import kotlin.math.roundToInt
 
-/** The colour of the light, see reference/THEMES.md. The words and the stored names are the same on the PC. */
-enum class LightChoice(val key: String, val label: String, /** A row of [PALETTES]; null: the one of the open book. */ val palette: Int?) {
-    Book("book", "Свет книги", null),
-    Sea("sea", "Море", 6),
-    Forest("forest", "Лес", 5),
-    Dusk("dusk", "Сумерки", 8),
-    Lilac("lilac", "Сирень", 10),
-    Ember("ember", "Угли", 2),
+/** The colour of the light, see reference/THEMES.md. The words and the stored names are the same on the PC; the words stand in the order of these. */
+enum class LightChoice(val key: String, /** A row of [PALETTES]; null: the one of the open book. */ val palette: Int?) {
+    Book("book", null),
+    Sea("sea", 6),
+    Forest("forest", 5),
+    Dusk("dusk", 8),
+    Lilac("lilac", 10),
+    Ember("ember", 2);
+
+    val label: String get() = pick("app.charts.lights", ordinal)
 }
 
 /** What a reader chose for the whole program. */

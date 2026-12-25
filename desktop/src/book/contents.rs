@@ -76,7 +76,7 @@ pub fn lines(chapters: &[Chapter], toc: &[TocEntry], measure: &Measure) -> Rc<[L
     let mut away = away.into_iter();
     found.retain(|_| away.next() != Some(true));
     if let Some(first) = found.first().filter(|first| measure.words_before(first.place) > UNNAMED) {
-        let name = Heading { name: t("titles.beginning"), ..Heading::default() };
+        let name = Heading { name: t("reader.beginning"), ..Heading::default() };
         found.insert(0, line(name, Place::default(), first.level));
     }
     let ends: Vec<Option<(Place, u8)>> = (1..=found.len()).map(|n| found.get(n).map(|next| (next.place, next.level))).collect();
@@ -129,7 +129,7 @@ mod tests {
             chapter,
             offset,
             level,
-            made: false,
+            ..TocEntry::default()
         };
         let toc: Vec<TocEntry> = toc.iter().map(entry).collect();
         let lines = lines(&chapters, &toc, &Measure::new(&chapters));

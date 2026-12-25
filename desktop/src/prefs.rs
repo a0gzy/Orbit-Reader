@@ -7,7 +7,14 @@
 //! cx.observe_global::<Prefs>(|this, cx| this.recolour(cx)).detach();      // told after every change that changes something
 //! ```
 //! A field that this version does not know, or one with a value that it does not know, costs only itself.
-use crate::model::Model;
+use crate::{
+    model::Model,
+    start,
+    ui::{
+        text::{self, Language},
+        win32,
+    },
+};
 use gpui::{App, BorrowAppContext as _, Entity, Global, WeakEntity};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,6 +26,8 @@ const KEY: &str = "prefs";
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// None: nobody has chosen one, and the library is older than the choice. Then the program goes on in Russian, which was its only language.
+    pub language: Option<Tongue>,
     pub theme: Theme,
     pub page: Page,
     pub reading: Reading,
@@ -28,6 +37,38 @@ pub struct Prefs {
 }
 
 impl Global for Prefs {}
+
+/// In which language the program speaks: "system" or the name of one, "de".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Tongue {
+    /// As Windows does.
+    System,
+    Own(Language),
+}
+
+const AS_WINDOWS: &str = "system";
+
+impl From<Tongue> for String {
+    fn from(tongue: Tongue) -> Self {
+        match tongue {
+            Tongue::System => AS_WINDOWS.to_owned(),
+            Tongue::Own(language) => language.code().to_owned(),
+        }
+    }
+}
+
+impl TryFrom<String> for Tongue {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, String> {
+        match Language::by_code(&name) {
+            Some(language) => Ok(Self::Own(language)),
+            None if name == AS_WINDOWS => Ok(Self::System),
+            None => Err(format!("no language {name}")),
+        }
+    }
+}
 
 /// `reference/THEMES.md`: the same names on the PC and on the phone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,17 +273,22 @@ impl Global for Keeper {}
 
 /// Everything that can be read of what was kept.
 fn read(kept: &Value) -> Prefs {
-    let Ok(mut known) = serde_json::to_value(Prefs::default()) else { return Prefs::default() };
+    let mut known = Prefs::default();
+    let mut take = |change: &dyn Fn(&mut Value)| {
+        let Ok(mut with) = serde_json::to_value(&known) else { return };
+        change(&mut with);
+        if let Ok(new) = serde_json::from_value(with) {
+            known = new;
+        }
+    };
     for (part, fields) in kept.as_object().into_iter().flatten() {
-        for (name, value) in fields.as_object().into_iter().flatten() {
-            let mut with = known.clone();
-            with[part][name] = value.clone();
-            if serde_json::from_value::<Prefs>(with.clone()).is_ok() {
-                known = with;
-            }
+        match fields.as_object() {
+            Some(fields) => fields.iter().for_each(|(name, value)| take(&|known| known[part][name] = value.clone())),
+            // A thing by itself, as the language is one.
+            None => take(&|known| known[part] = fields.clone()),
         }
     }
-    serde_json::from_value(known).unwrap_or_default()
+    known
 }
 
 /// Those of a data folder, for somebody who needs them before there is a model.
@@ -260,6 +306,23 @@ pub fn load(model: &Entity<Model>, cx: &mut App) {
     let kept: Option<Value> = model.read(cx).recall(KEY);
     cx.set_global(Keeper(model.downgrade()));
     cx.set_global(kept.as_ref().map(read).unwrap_or_default());
+}
+
+/// The language that belongs to a choice. A trial speaks Russian when it shall follow Windows: it has to look the same on every computer.
+pub fn language_of(tongue: Option<Tongue>) -> Language {
+    match tongue {
+        Some(Tongue::Own(language)) => language,
+        Some(Tongue::System) if !start::is_trial() => Language::of_system(&win32::languages(), Language::is_offered),
+        _ => Language::Ru,
+    }
+}
+
+/// Lets the program speak the language that is chosen. True when that is another one than before.
+pub fn speak(tongue: Option<Tongue>) -> bool {
+    let new = language_of(tongue);
+    let changes = new != text::language();
+    text::set_language(new);
+    changes
 }
 
 /// As they are now; the usual ones in a program that has not loaded any.
@@ -297,6 +360,11 @@ mod tests {
         assert_eq!(kept["theme"], json!({"day": "system", "light": "lilac", "black": true}));
         assert_eq!(read(&kept), prefs);
         assert_eq!(read(&json!({})), Prefs::default());
+        for (tongue, name) in [(Tongue::System, "system"), (Tongue::Own(Language::Pt), "pt")] {
+            prefs.language = Some(tongue);
+            let kept = serde_json::to_value(&prefs).unwrap();
+            assert!(kept["language"] == json!(name) && read(&kept) == prefs, "{kept}");
+        }
         // Whoever has chosen a paper keeps it; the others read on that of the window.
         let paper = |kept: serde_json::Value| read(&kept).page.paper;
         assert_eq!((paper(json!({"page": {"size": 21.0}})), paper(json!({"page": {"paper": "night"}}))), (Paper::Window, Paper::Night));
@@ -309,12 +377,20 @@ mod tests {
             "page": {"size": "large", "line": 1.5, "shadow": 3},
             "reading": 7,
             "voice": {"speed": 2},
+            "language": "klingon",
         });
         let found = read(&kept);
         assert_eq!((found.theme.day, found.theme.light), (Day::Light, Light::Book));
         assert_eq!((found.page.size, found.page.line), (19., 1.5));
-        assert_eq!(found.reading, Reading::default());
+        assert_eq!((found.reading, found.language), (Reading::default(), None));
         assert_eq!(read(&json!([1, 2])), Prefs::default());
+    }
+
+    #[test]
+    fn who_has_chosen_no_language_hears_russian() {
+        assert_eq!((language_of(None), language_of(Some(Tongue::Own(Language::De)))), (Language::Ru, Language::De));
+        // A trial does not ask Windows.
+        assert_eq!(language_of(Some(Tongue::System)), Language::Ru);
     }
 
     #[test]

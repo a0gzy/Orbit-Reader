@@ -250,7 +250,7 @@ fn by_week(report: &Report, model: &Model) -> Vec<Column> {
         Column {
             days,
             when: if days.1 < today { When::Past } else { When::Now },
-            name: format!("{} {}", first % 100, pick("ui.months.short", numbers::parts(first).1 - 1)).into(),
+            name: numbers::day_month_short(first),
             value: words::value(Span::Year, f64::from(seconds), minutes),
             title: numbers::range(days.0, days.1, today),
             parts: sum.books.into_iter().filter(|part| part.1 >= GLANCE).collect(),

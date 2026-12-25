@@ -229,16 +229,14 @@ impl Reading {
             What::Chapter(_) => row.filter(|row| row.words > 0).map(|row| numbers::span(row.minutes)).unwrap_or_default(),
             _ => SharedString::default(),
         };
-        let mut place = vec![fill("ui.page", &[("n", &numbers::grouped(peek.page as u64))]), numbers::percent(peek.share * 100.)];
-        if !first.is_empty() {
-            place.insert(0, first);
-        }
+        let place = listed(&fill("ui.page", &[("n", &numbers::grouped(peek.page as u64))]), &numbers::percent(peek.share * 100.));
+        let place = if first.is_empty() { place } else { listed(&first, &place) };
         let name = mark.map_or(peek.heading.name.clone(), |mark| mark.words.clone());
         let number = peek.heading.number.map(|number| figure(38., 40., number.to_string()).flex_none().text_color(paper.name2));
         let words = div()
             .min_w_0()
             .when(!name.is_empty(), |words| words.child(title(18., 23., name).truncate().text_color(paper.title)))
-            .child(say(500., 14., 18., sentence(&place.join(", "))).truncate().text_color(paper.quiet));
+            .child(say(500., 14., 18., sentence(&place)).truncate().text_color(paper.quiet));
         // A small shadow: the lamp and the numbers right below keep their light.
         sheet(&paper)
             .shadow(vec![shadow(3., 14., 0.3)])

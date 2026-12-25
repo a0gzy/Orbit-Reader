@@ -38,7 +38,7 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.soft
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.floor
 
@@ -281,7 +281,7 @@ internal class StripPainter(private val strong: Figures, private val plain: Figu
         val share = wholePercent(scene.book.share(state.toldPlace(ranks, aim)))
         if (share != percent) {
             percent = share
-            percentWords = "$share$NBSP%"
+            percentWords = t("ui.percent", "n" to share)
         }
         with(strong) {
             val half = wide(percentWords, f.percent) / 2 + 5f

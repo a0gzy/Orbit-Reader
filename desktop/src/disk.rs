@@ -3,7 +3,10 @@
 //! What cannot be read is not the same as what is not there. A scanner, a backup or OneDrive may have a file for itself just when the program
 //! starts: that is waited for, and if it does not end, nothing is written over that file as long as this program runs (`is_held`).
 use crate::model::lock;
-use orbit_core::shelf::{read_patiently, write_atomic};
+use orbit_core::{
+    shelf::{read_patiently, write_atomic},
+    trouble::{Code, Trouble},
+};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
@@ -77,14 +80,14 @@ pub fn is_held(file: &Path) -> bool {
     lock(&HELD).contains(file)
 }
 
-pub fn write(file: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write(file: &Path, bytes: &[u8]) -> Result<(), Trouble> {
     if is_held(file) {
-        return Err(format!("{}: it could not be read, so nothing is written over it", file.display()));
+        return Err(Trouble::new(Code::Save).because(format!("{}: it could not be read, so nothing is written over it", file.display())));
     }
     write_atomic(file, bytes)
 }
 
-pub fn write_json(file: &Path, value: &impl Serialize) -> Result<(), String> {
+pub fn write_json(file: &Path, value: &impl Serialize) -> Result<(), Trouble> {
     write(file, &serde_json::to_vec(value).map_err(|error| format!("{}: {error}", file.display()))?)
 }
 

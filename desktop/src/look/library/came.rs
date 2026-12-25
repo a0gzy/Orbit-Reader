@@ -38,8 +38,11 @@ impl Came {
                 // A single one that is no book among others is named, so that somebody can look at it.
                 let (one, more) = if let [why] = refused { (Some(why), 0) } else { (None, refused.len()) };
                 let parts = [many("library.added.many", new.len()), known, many("library.refused.many", more)];
-                let told = parts.into_iter().flatten().map(|part| part.to_string()).collect::<Vec<_>>().join(", ");
-                one.map_or(told.clone(), |why| format!("{told}. {why}")).into()
+                let told = parts.into_iter().flatten().reduce(|told, part| listed(&told, &part)).unwrap_or_default();
+                match one {
+                    Some(why) => fill("library.refused.besides", &[("told", &told), ("why", why)]),
+                    None => told,
+                }
             }
         }
     }

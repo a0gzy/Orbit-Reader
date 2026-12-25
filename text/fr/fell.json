@@ -1,0 +1,5 @@
+{
+  "fell.title": "Orbit Reader",
+  "fell.words": "Le programme a trébuché et se ferme. Vos livres, vos positions et vos heures de lecture sont à l’abri sur le disque, relancez-le simplement.\n\nCe qui s’est passé est noté dans ce fichier~:\n{file}\n\nSi cela se reproduit, envoyez-le ici~:\n{page}",
+  "fell.graphics": "La carte graphique ne répond pas, la fenêtre ne peut pas s’ouvrir. Le programme a besoin de DirectX 11.\n\nEssayez de mettre à jour le pilote de la carte graphique ou de redémarrer l’ordinateur.\n\nCe qui s’est passé est noté dans ce fichier~:\n{file}"
+}

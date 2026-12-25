@@ -97,10 +97,11 @@ impl Stats {
             let book = shelf.books.get(index)?;
             let on = self.under == Some(Under::Hours(hour, hours));
             let part = pick("stats.day.parts", (hour / 6) as usize);
-            let told = format!("{} · {}", numbers::span(minutes), words::words(count));
+            let told = fill("stats.near.told", &[("time", &numbers::span(minutes)), ("words", &words::words(count))]);
             // The hours stand in a column of their own where the names of the books have room beside it.
             let wide = rest.beside_wide >= 290.;
-            let clock = figure(if wide { 20. } else { 17. }, 22., format!("{hour}–{}", hour + hours));
+            let clock = fill("stats.near.hours", &[("from", &hour.to_string()), ("to", &(hour + hours).to_string())]);
+            let clock = figure(if wide { 20. } else { 17. }, 22., clock);
             let clock = clock.text_color(if on { c.title } else { c.text });
             let name = title(if wide { 16. } else { 15.5 }, 22., book.short.clone()).truncate();
             let told = say(500., 13.5, 17., told).text_color(c.quiet).truncate();

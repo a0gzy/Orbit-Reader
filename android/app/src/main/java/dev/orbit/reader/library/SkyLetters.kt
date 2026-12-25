@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.Density
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlin.math.floor
 
 // The sizes of everything that is written about the open book. The buttons always stand at the same place, everything else grows upwards from
@@ -37,13 +37,13 @@ internal class SkyLetters(
     /** The origin has no room. */ val short: Boolean,
     /** Width for the name, and its letters from the largest to the smallest with the lines it may take in them. */ val wide: Float, val names: List<Pair<Float, Int>>,
     /** What stands beside the lamp button has room for words; otherwise its sign has to do. */ val aboutFits: Boolean, val homeFits: Boolean, val percentFits: Boolean,
-    /** Beside "Добавить книгу" in an empty sky: room for the word Dropbox, or at least for its sign. */ val dropboxFits: Boolean, val cloudFits: Boolean,
+    /** Beside "Добавить книгу" in an empty sky: room for the name of the clouds, or at least for their sign. */ val cloudsFit: Boolean, val cloudFits: Boolean,
     /** On the smallest phones that lie the lamp button has one word, and only the end of the book is told. */ val narrow: Boolean,
 )
 
 /** What the system makes of letters: the height of a style and the width of words, in dp. */
 internal class Ruler(private val measurer: TextMeasurer, private val density: Density) {
-    fun high(style: TextStyle, lines: Int = 1): Float = measurer.measure(List(lines) { "Ёу" }.joinToString("\n"), style, maxLines = lines).size.height / density.density
+    fun high(style: TextStyle, lines: Int = 1): Float = measurer.measure(List(lines) { "Ëy" }.joinToString("\n"), style, maxLines = lines).size.height / density.density
     fun wide(text: String, style: TextStyle): Float = measurer.measure(text, style, softWrap = false, maxLines = 1).size.width / density.density
 }
 
@@ -83,8 +83,8 @@ private fun lettersOf(frame: Frame, ruler: Ruler, density: Density): SkyLetters 
     val figures = figureLetters(figure)
     val abouts = sayLetters(about)
     // By the longest that may come, or the words would jump from one order to the other under a running finger.
-    val numbers = ruler.wide("59${NBSP}мин", figures) + ruler.wide("29${NBSP}ч${NBSP}59${NBSP}мин", figures)
-    val widest = numbers + ruler.wide("до${NBSP}конца главы", abouts) + ruler.wide("до${NBSP}конца книги", abouts) + 14f + SPACE
+    val numbers = ruler.wide(span(59), figures) + ruler.wide(span(29 * 60 + 59), figures)
+    val widest = numbers + ruler.wide(t("ui.to.chapter"), abouts) + ruler.wide(t("ui.to.book"), abouts) + 14f + SPACE
     val stacked = widest > box.width
     val facts = ruler.high(figures) + if (stacked) ruler.high(abouts) else 0f
     val chapter = ruler.high(chapterLetters(line), lines)
@@ -97,17 +97,20 @@ private fun lettersOf(frame: Frame, ruler: Ruler, density: Density): SkyLetters 
     val names = generateSequence(most) { it - 0.5f }.takeWhile { it >= LEAST }.map { it to linesIn(it) }.toList()
     // What the lamp button leaves beside it with these words, its sign and its round ends.
     fun beside(words: String) = box.width - ruler.wide(words, sayLetters(if (frame.scene == Scene.Low) 15.5f else 18f, FontWeight.Bold)) - 32f - button - BESIDE
-    val free = beside("Читать отсюда")
+    // By the longest of the words that it may say to a book, see [actOf]: what stands beside it does not change its kind from one to the next.
+    val acts = listOf(t("ui.begin"), t("ui.go.on"), t("ui.again"), t("ui.download"), t("app.library.sky.here.button"), t("app.library.sky.coming.button"))
+    val free = acts.minOf { beside(it) }
     val left = free - 28f
-    val first = beside("Добавить книгу")
+    val first = beside(t("ui.add"))
+    val percent = t("ui.percent", "n" to 99)
     val plain = sayLetters(15.5f)
     // From edge to edge of an upright tablet a long name is one thin line; in two it stands under the orbit. In half a screen the orbit is small, the words are not.
     val wide = if (frame.scene == Scene.Tall) (frame.r * 2.9f).coerceAtLeast(480f).coerceAtMost(box.width) else box.width
     return SkyLetters(
         origin, line, figure, about, button, lift, gaps, lines, stacked, chapter, facts, short, wide, names,
-        ruler.wide("О${NBSP}книге", plain) <= left, ruler.wide("Вернуться к${NBSP}99$NBSP%", plain) <= left,
-        ruler.wide("99$NBSP%", plain) + 27f <= left,
-        ruler.wide("Dropbox", plain) + 27f + 28f <= first, STEP - 4f <= first,
+        ruler.wide(t("ui.about"), plain) <= left, ruler.wide(t("ui.return", "percent" to percent), plain) <= left,
+        ruler.wide(percent, plain) + 27f <= left,
+        maxOf(ruler.wide(t("cloud.name.dropbox"), plain), ruler.wide(t("app.cloud.all"), plain)) + 27f + 28f <= first, STEP - 4f <= first,
         narrow = free < 44f,
     )
 }

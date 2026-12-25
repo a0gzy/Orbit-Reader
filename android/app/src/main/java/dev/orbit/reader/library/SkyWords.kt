@@ -31,6 +31,8 @@ import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.t
+import dev.orbit.reader.stats.ChapterName
 import dev.orbit.reader.stats.NBSP
 
 // The words about the open book: its name as large as there is room, who wrote it, the chapter under the lamp and what is left from there.
@@ -62,7 +64,7 @@ internal fun SkyWords(book: Book, told: Told, frame: Frame, letters: SkyLetters,
             heading()
             // What holds its words together is only for the eye.
             if (name.cut || '-' in book.name) contentDescription = book.name
-            telling.about?.let { act -> onClick("О${NBSP}книге") { act(); true } }
+            telling.about?.let { act -> onClick(t("ui.about")) { act(); true } }
         }
         Words(
             name.text, name.style, Modifier.width(letters.wide.dp).trimmed(name.extra).onPlaced { places?.tell("name", it, name, centred) }.then(leads),
@@ -74,7 +76,7 @@ internal fun SkyWords(book: Book, told: Told, frame: Frame, letters: SkyLetters,
             Origin(book, letters, box.width, centred, Modifier.onPlaced { places?.tell("origin", it) })
         }
         Spacer(Modifier.height(letters.gaps[1].dp))
-        Chapter(told.line, letters, letters.wide, centred, telling)
+        Chapter(told, letters, letters.wide, centred, telling)
         if (letters.gaps[2] > 0f) Spacer(Modifier.height(letters.gaps[2].dp))
         val nearer = if (letters.gaps[2] < 0f) Modifier.absoluteOffset(y = letters.gaps[2].dp) else Modifier
         Box(nearer.height(letters.factsHigh.dp), if (centred) Alignment.TopCenter else Alignment.TopStart) {
@@ -85,10 +87,10 @@ internal fun SkyWords(book: Book, told: Told, frame: Frame, letters: SkyLetters,
 
 /** The chapter stands at the foot of a room that is always as high: a short name leaves air above it and moves nothing. The steps from chapter to chapter stand beside it. */
 @Composable
-private fun Chapter(text: String, letters: SkyLetters, width: Float, centred: Boolean, telling: Telling) {
+private fun Chapter(told: Told, letters: SkyLetters, width: Float, centred: Boolean, telling: Telling) {
     // At both sides of it, or behind it.
     val aside = if (!telling.away) 0f else if (centred) AISLE else AISLE + STEP
-    val line = rememberChapter(text.ifEmpty { NBSP }, letters, width - if (centred) aside * 2 else aside, telling.led)
+    val line = rememberChapter(told.line.ifEmpty { NBSP }, told.chapter, letters, width - if (centred) aside * 2 else aside, telling.led)
     val room = if (centred) Modifier.padding(horizontal = aside.dp) else Modifier.padding(end = aside.dp)
     Box(Modifier.width(width.dp).then(room).height(letters.chapterHigh.dp), if (centred) Alignment.BottomCenter else Alignment.BottomStart) {
         Words(line.text, line.style, Modifier.onPlaced { telling.places?.tell("chapter", it) }, if (centred) TextAlign.Center else TextAlign.Start, letters.lines)
@@ -97,9 +99,9 @@ private fun Chapter(text: String, letters: SkyLetters, width: Float, centred: Bo
 
 /** A long chapter stands in slightly smaller letters rather than cut off. Where it has two lines its name always begins on the second: so all of them look alike. */
 @Composable
-private fun rememberChapter(text: String, letters: SkyLetters, width: Float, led: Boolean): Named {
-    val apart = if (letters.lines > 1) chapterApart(text) else null
-    if (led) return remember(text, letters) { Named(apart ?: text, chapterLetters(letters.line), letters.lines) }
+private fun rememberChapter(text: String, chapter: ChapterName?, letters: SkyLetters, width: Float, led: Boolean): Named {
+    val apart = if (letters.lines > 1) chapterApart(chapter) else null
+    if (led) return remember(text, apart, letters) { Named(apart ?: text, chapterLetters(letters.line), letters.lines) }
     val scale = LocalDensity.current.fontScale
     val sizes = remember(letters, scale) {
         // Letters that the system has made larger may give more of it back: they are still not smaller than usual ones.
@@ -108,10 +110,7 @@ private fun rememberChapter(text: String, letters: SkyLetters, width: Float, led
     }
     @Composable
     fun named(text: String, lines: Int) = rememberNamed(text, width, remember(sizes, lines) { sizes.map { it to lines } }, ::chapterLetters)
-    if (apart != null) {
-        val (number, name) = apart.split('\n')
-        named(name, 1).let { if (!it.cut) return Named("$number\n${it.text}", it.style, letters.lines) }
-    }
+    if (apart != null && chapter != null) named(chapter.name, 1).let { if (!it.cut) return Named(chapterApart(chapter.copy(name = it.text)) ?: apart, it.style, letters.lines) }
     return named(text, letters.lines)
 }
 
@@ -135,9 +134,9 @@ private fun Origin(book: Book, letters: SkyLetters, width: Float, centred: Boole
         val sign = with(density) { style.fontSize.toDp() }
         if (book.stars > 0) {
             Words("${book.stars}", figureLetters(style.fontSize.value * 1.15f), Modifier.padding(start = 9.dp), maxLines = 1, softWrap = false) { soft }
-            Sign(Signs.STAR, Modifier.padding(start = 2.dp).semantics { contentDescription = "Оценка ${book.stars} из${NBSP}5" }, sign * 0.95f, filled = true) { soft }
+            Sign(Signs.STAR, Modifier.padding(start = 2.dp).semantics { contentDescription = t("app.library.sky.stars.spoken", "n" to book.stars) }, sign * 0.95f, filled = true) { soft }
         }
-        if (book.liked) Sign(Signs.HEART, Modifier.padding(start = 8.dp).semantics { contentDescription = "В${NBSP}избранном" }, sign, filled = true) { soft }
+        if (book.liked) Sign(Signs.HEART, Modifier.padding(start = 8.dp).semantics { contentDescription = t("app.library.book.liked") }, sign, filled = true) { soft }
     }
 }
 

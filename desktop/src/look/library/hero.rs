@@ -5,6 +5,8 @@ use super::*;
 /// End of the words and top of the buttons.
 const WORDS: f32 = 374.;
 const BUTTONS: f32 = 398.;
+/// Between two facts in a row.
+const BESIDE: f32 = 22.;
 /// The title in the largest type that has room: size, distance of the lines, how many of them.
 const STEPS: [(f32, f32, usize); 8] =
     [(82., 80., 2), (68., 68., 2), (54., 56., 3), (46., 48., 3), (38., 42., 4), (32., 36., 5), (26., 30., 6), (22., 26., 7)];
@@ -83,18 +85,20 @@ impl Library {
             vec![chapters, hours]
         };
         let (line, facts) = match (place, book.state) {
-            (None, State::Unread) => (fill("library.state.unread", &[("state", &state_words(book))]), whole()),
+            (None, State::Unread) => (t(if is_volume(book) { "library.state.unread.volume" } else { "library.state.unread" }), whole()),
             (None, State::Finished) => (sentence(&state_words(book)), whole()),
             // It goes from the shelf: only its name is seen until it is gone.
             (None, State::Gone) => (SharedString::default(), Vec::new()),
             (None, State::Cloud) => {
-                let (folder, volume) = (fetch::in_folder(book), is_volume(book));
+                let (folder, volume) = (in_folder(book), is_volume(book));
                 let opens = self.wish.is_some_and(|wish| wish.opens(index));
+                let lies = book.away.unwrap_or_default();
                 let (line, about) = match self.coming.comes(index) {
-                    true if folder => ("library.comes.folder", None),
-                    true => ("library.comes.cloud", None),
-                    false if folder => ("library.state.folder", Some(t("library.state.folder.how"))),
-                    false => ("library.state.cloud", Some(sentence(&not_here(book)))),
+                    true if folder => (t("library.comes.folder"), None),
+                    // Of several clouds the first that has it gives it.
+                    true => (lies.only().map_or_else(|| t("library.comes.clouds"), |cloud| names::fill_of(cloud, "library.comes.cloud", &[])), None),
+                    false if folder => (t("library.state.folder"), Some(t("library.state.folder.how"))),
+                    false => (fill("library.state.cloud", &[("in", &names::within(lies))]), Some(sentence(&not_here(book)))),
                 };
                 let about = about.unwrap_or_else(|| {
                     t(match opens {
@@ -103,7 +107,7 @@ impl Library {
                         false => "library.comes.how",
                     })
                 });
-                (t(line), vec![say(600., 16., 22., about).text_color(c.soft)])
+                (line, vec![say(600., 16., 22., about).text_color(c.soft)])
             }
             _ => {
                 let chapter = book.line(place.unwrap_or(book.place_now())).map(|line| line.heading.title()).unwrap_or_default();
@@ -114,12 +118,13 @@ impl Library {
                     }
                     None => (book.chapter_minutes_left, book.minutes_left),
                 };
-                let mut facts = vec![fact(numbers::span(to_book), t("ui.to.book"))];
-                // In the last chapter both would be the same.
-                if to_chapter < to_book {
-                    facts.insert(0, fact(numbers::span(to_chapter), t("ui.to.chapter")));
-                }
-                (chapter, facts)
+                let [short, long] = [(to_chapter, "ui.to.chapter"), (to_book, "ui.to.book")].map(|(time, key)| (numbers::span(time), t(key)));
+                let wide = |(number, about): &(SharedString, SharedString)| {
+                    Face::Narrow.width(900., number, cx) * 29. + 7. + Face::Sans.width(600., about, cx) * 15.
+                };
+                // In the last chapter both would be the same. Where there is no room for both the book is what somebody wants to know.
+                let both = to_chapter < to_book && wide(&short) + BESIDE + wide(&long) <= width;
+                (chapter, both.then_some(short).into_iter().chain([long]).map(|(number, about)| fact(number, about)).collect())
             }
         };
         // Small words that stand in the light of the beam. Many files name neither an author nor a series.
@@ -134,13 +139,13 @@ impl Library {
             .child(Face::Serif.fit(300., &book.short, width, &STEPS, cx).flush(Face::Serif, 300., cx).text_color(c.title))
             .children(from)
             .child(title(22., 30., line).mt(px(22.)).text_color(c.text).truncate())
-            .child(div().mt(px(6.)).flex().gap(px(22.)).children(facts));
+            .child(div().mt(px(6.)).flex().gap(px(BESIDE)).children(facts));
         Some(if light < 1. { words.opacity(light) } else { words })
     }
 
     pub(super) fn button_words(&self) -> SharedString {
         let index = self.shelf.chosen();
-        let (state, folder) = self.books.books.get(index).map_or((State::Unread, false), |book| (book.state, fetch::in_folder(book)));
+        let (state, folder) = self.books.books.get(index).map_or((State::Unread, false), |book| (book.state, in_folder(book)));
         t(match state {
             _ if self.coming.comes(index) => "library.stop",
             State::Cloud if folder => "ui.read",
@@ -161,7 +166,7 @@ impl Library {
     pub(super) fn buttons(&self, c: &Night, cx: &mut Context<Self>) -> Div {
         let index = self.shelf.chosen();
         let (comes, at_hand) =
-            (self.coming.comes(index), self.books.books.get(index).is_some_and(|book| book.here() || fetch::in_folder(book)));
+            (self.coming.comes(index), self.books.books.get(index).is_some_and(|book| book.here() || in_folder(book)));
         let sign = match () {
             _ if comes => CROSS,
             _ if at_hand => ARROW,

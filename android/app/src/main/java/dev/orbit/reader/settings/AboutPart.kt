@@ -45,7 +45,7 @@ import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -63,33 +63,33 @@ internal fun AboutPart(library: OrbitLibrary, updates: Updates) {
             Column(Modifier.weight(1f)) {
                 BigOrbit(212.dp, Modifier.offset(x = (-8).dp))
                 Words("Orbit Reader", titleLetters(36f), Modifier.padding(top = 6.dp), maxLines = 1) { title }
-                Words("Версия ${updates.version} для${NBSP}Android", sayLetters(16f, FontWeight.Medium), Modifier.padding(top = 2.dp)) { soft }
-                if (device.isNotEmpty()) Hint("Это устройство в журнале обмена: $device", Modifier.padding(top = 18.dp))
+                Words(t("app.settings.about.version", "version" to updates.version), sayLetters(16f, FontWeight.Medium), Modifier.padding(top = 2.dp)) { soft }
+                if (device.isNotEmpty()) Hint(t("app.settings.about.device", "device" to device), Modifier.padding(top = 18.dp))
             }
             Column(Modifier.weight(1f)) {
-                Heading("Шрифты")
-                Hint("Под свободной лицензией SIL Open Font License", Modifier.padding(top = 3.dp, bottom = 12.dp))
+                Heading(t("app.settings.fonts"))
+                Hint(t("app.settings.fonts.hint"), Modifier.padding(top = 3.dp, bottom = 12.dp))
                 for ((name, letters, maker) in FACES) Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     Words(name, letters, Modifier.weight(1f), maxLines = 1)
                     Words(maker, sayLetters(14f, FontWeight.Medium), maxLines = 1) { quiet }
                 }
-                SoftButton("Текст лицензии", Modifier.padding(top = 12.dp)) { fonts = true }
+                SoftButton(t("app.settings.fonts.licence.button"), Modifier.padding(top = 12.dp)) { fonts = true }
                 Spacer(Modifier.height(34.dp))
-                Heading("Части программы")
-                Hint("Открытые библиотеки, у каждой своя лицензия", Modifier.padding(top = 3.dp, bottom = 14.dp))
-                SoftButton("Показать все") { parts = true }
+                Heading(t("app.settings.parts"))
+                Hint(t("app.settings.parts.hint"), Modifier.padding(top = 3.dp, bottom = 14.dp))
+                SoftButton(t("app.settings.parts.all.button")) { parts = true }
             }
         } else Column(horizontalAlignment = Alignment.CenterHorizontally) {
             BigOrbit(sign)
             Words("Orbit Reader", titleLetters(34f), Modifier.padding(top = 8.dp), align = TextAlign.Center, maxLines = 1) { title }
-            Words("Версия ${updates.version}", sayLetters(16f, FontWeight.Medium), Modifier.padding(top = 1.dp, bottom = 22.dp), align = TextAlign.Center) { soft }
-            Doorway("Шрифты", "Spectral и Sofia Sans, открытая лицензия") { fonts = true }
-            Doorway("Части программы", "Открытые библиотеки, у каждой своя лицензия") { parts = true }
-            if (device.isNotEmpty()) Hint("Это устройство в журнале обмена: $device", Modifier.fillMaxWidth().padding(top = 12.dp))
+            Words(t("app.settings.version", "version" to updates.version), sayLetters(16f, FontWeight.Medium), Modifier.padding(top = 1.dp, bottom = 22.dp), align = TextAlign.Center) { soft }
+            Doorway(t("app.settings.fonts"), t("app.settings.fonts.hint.short")) { fonts = true }
+            Doorway(t("app.settings.parts"), t("app.settings.parts.hint")) { parts = true }
+            if (device.isNotEmpty()) Hint(t("app.settings.about.device", "device" to device), Modifier.fillMaxWidth().padding(top = 12.dp))
         }
     }
-    if (fonts) Reading("Шрифты", { fonts = false }) { Words(licence(), sayLetters(14f, FontWeight.Medium)) }
-    if (parts) Reading("Части программы", { parts = false }) { Words(CREDITS, sayLetters(15f, FontWeight.Medium)) }
+    if (fonts) Reading(t("app.settings.fonts"), { fonts = false }) { Words(licence(), sayLetters(14f, FontWeight.Medium)) }
+    if (parts) Reading(t("app.settings.parts"), { parts = false }) { Words(creditsTold(), sayLetters(15f, FontWeight.Medium)) }
 }
 
 /** The letters of the program, each name in its own, and who drew them. */
@@ -111,18 +111,21 @@ private fun licence(): String {
         runCatching {
             val id = context.resources.getIdentifier("ofl", "raw", context.packageName)
             context.resources.openRawResource(id).use { it.readBytes().toString(Charsets.UTF_8) }.trim()
-        }.getOrNull() ?: FONTS
+        }.getOrNull() ?: fontsTold()
     }
 }
 
-private const val FONTS = "Spectral, Copyright 2017 The Spectral Project Authors (https://github.com/productiontype/Spectral).\n\n" +
+/** What is said about the fonts where nobody can read their licence. */
+private fun fontsTold(): String = "Spectral, Copyright 2017 The Spectral Project Authors (https://github.com/productiontype/Spectral).\n\n" +
     "Sofia Sans, Copyright 2019 The Sofia Sans Project Authors (https://github.com/lettersoup/Sofia-Sans).\n\n" +
-    "Оба шрифта распространяются по лицензии SIL Open Font License 1.1: https://openfontlicense.org."
+    t("app.settings.fonts.licence")
 
-private const val CREDITS = "Экраны: Kotlin, Jetpack Compose, AndroidX, kotlinx.coroutines, JNA.\n\n" +
-    "Ядро, общее с программой для компьютера, на Rust: serde, reqwest, rustls, sha2, zip, roxmltree, html2text, encoding_rs, UniFFI.\n\n" +
-    "У каждой библиотеки своя открытая лицензия.\n\n" +
-    "Orbit Reader${NBSP}– самостоятельная программа. Moon+ Reader принадлежит его автору и назван здесь только потому, что Orbit умеет обмениваться с ним местом в книге."
+/** What the program is made of. */
+private fun creditsTold(): String = listOf(
+    t("app.settings.parts.screens", "names" to "Kotlin, Jetpack Compose, AndroidX, kotlinx.coroutines, JNA"),
+    t("app.settings.parts.core", "names" to "serde, reqwest, rustls, sha2, zip, roxmltree, html2text, encoding_rs, UniFFI"),
+    t("app.settings.parts.licences"), t("app.settings.parts.moon"),
+).joinToString("\n\n")
 
 /** The sign of the program, large, as a night of its own over a piece of ground; its planet goes round once when the page opens, and whenever somebody presses it. */
 @Composable
@@ -137,8 +140,8 @@ private fun BigOrbit(size: Dp, modifier: Modifier = Modifier) {
     }
     Spacer(
         modifier.size(size)
-            .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Ещё круг") { turns++ }
-            .semantics { contentDescription = "Знак Orbit" }
+            .clickable(remember { MutableInteractionSource() }, null, onClickLabel = t("app.settings.about.sign.turn.spoken")) { turns++ }
+            .semantics { contentDescription = t("app.settings.about.sign.spoken") }
             .drawBehind {
                 val c = look.now
                 val dp = 1.dp.toPx()

@@ -22,6 +22,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBook
+import dev.orbit.reader.say.sentence
+import dev.orbit.reader.say.t
 
 // The period in figures and in words. The dial and the ring hold the largest number themselves, over columns and over
 // the pile it stands here.
@@ -91,7 +93,7 @@ internal fun Details(state: StatsState, overview: Overview, answer: Answer, alig
         if (told.isNotEmpty()) Facts(told, Modifier.fillMaxWidth(), align = align)
         if (first < overview.knownSince) {
             Spacer(Modifier.height(4.dp))
-            Remark("Дни считаются с${NBSP}${dayMonth(overview.since, overview.today)}, прочитанное раньше сюда не вошло.", Modifier.fillMaxWidth(), align)
+            Remark(t("app.stats.counted.since", "date" to dayMonth(overview.since, overview.today)), Modifier.fillMaxWidth(), align)
         }
     }
 }
@@ -141,7 +143,7 @@ private fun againstText(state: StatsState, overview: Overview, answer: Answer): 
     if (span == Span.Day && report.previousSeconds < 60) return null
     val told = if (state.byWords) comparison(span, current, report.words.toLong(), report.previousWords.toLong(), report.hasEarlier)
     else comparison(span, current, report.seconds, report.previousSeconds, report.hasEarlier)
-    return told?.replaceFirstChar(Char::uppercase)
+    return told?.let(::sentence)
 }
 
 /** Time while the figures show words, words while they show time; of one book, if it is named. */
@@ -151,7 +153,7 @@ private fun amountText(state: StatsState, answer: Answer, book: ReportBook?): St
     return otherText(state.byWords, seconds, words, toldSpeed(seconds, if (book == null) answer.report.wordsPerMinute else speedOf(seconds, words)))
 }
 
-private fun List<String?>.joinTold(): String = filter { !it.isNullOrEmpty() }.joinToString(". ")
+private fun List<String?>.joinTold(): String = filterNotNull().filter { it.isNotEmpty() }.sentences()
 
 /** A period without reading: why, and where to go from here. */
 @Composable
@@ -167,18 +169,18 @@ internal fun NothingRead(state: StatsState, overview: Overview, answer: Answer) 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (middle) Alignment.CenterHorizontally else Alignment.Start) {
         // The figure says it already, where there is one.
         if (!middle) {
-            Text(if (unknown) "Дни ещё не считались" else if (current) "Ещё не читали" else "Чтения не было", style = figureStyle(34))
+            Text(if (unknown) t("app.stats.empty.uncounted") else if (current) t("app.stats.empty.now") else t("app.stats.empty"), style = figureStyle(34))
             Spacer(Modifier.height(4.dp))
         }
         // Of a past period the heading, or the figure, has said all there is to say.
         when {
-            unknown -> Remark("Чтение по дням считается с${NBSP}$since. Прочитанное раньше входит во${NBSP}«Всё время».", align = align)
+            unknown -> Remark(t("app.stats.empty.uncounted.how", "date" to since, "span" to t("ui.span.all")), align = align)
             current -> Facts(
                 when {
-                    span == Span.Day -> "Часы появятся на${NBSP}круге, как только вы${NBSP}откроете книгу."
+                    span == Span.Day -> t("app.stats.empty.day.how")
                     // The columns below are those of the week before.
-                    weekBefore(overview, answer) != null -> "Всё ещё впереди. Так было $COLUMN_SIGN${NBSP}на${NBSP}прошлой неделе."
-                    else -> "Всё ещё впереди."
+                    weekBefore(overview, answer) != null -> t("app.stats.empty.week.how", "column" to COLUMN_SIGN)
+                    else -> t("app.stats.empty.how")
                 },
                 align = align
             )
@@ -186,7 +188,7 @@ internal fun NothingRead(state: StatsState, overview: Overview, answer: Answer) 
         // Nothing here is no reason to stop.
         val near = remember(overview, first, unknown) { if (unknown) overview.since else overview.lastRead(first) }
         val to = if (unknown) span else Span.Day
-        if (near != null) Link(if (unknown) "К${NBSP}первому дню" else "Последнее чтение ${dayMonth(near, overview.today)}") {
+        if (near != null) Link(if (unknown) t("app.stats.empty.first.button") else t("app.stats.empty.last.button", "date" to dayMonth(near, overview.today))) {
             state.enter(to, anchor(to, near, overview.today))
         }
     }

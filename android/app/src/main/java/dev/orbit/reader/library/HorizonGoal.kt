@@ -37,8 +37,8 @@ import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.Finger
-import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.pieces
 import dev.orbit.reader.stats.rememberTicks
 import dev.orbit.reader.stats.scrub
@@ -58,16 +58,16 @@ internal fun GoalQuestion(today: Today, set: (Int) -> Unit, close: () -> Unit) {
         goal = to
     }
     Question(
-        "Цель на день", "Готово", { close(); set(goal) }, close, no = null, wide = 340.dp,
-        more = { if (today.goal > 0) PlainButton("Без цели", colour = { quiet }) { close(); set(0) } }
+        t("app.library.goal"), t("app.library.goal.set.button"), { close(); set(goal) }, close, no = null, wide = 340.dp,
+        more = { if (today.goal > 0) PlainButton(t("app.library.goal.drop.button"), colour = { quiet }) { close(); set(0) } }
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(contentAlignment = Alignment.BottomCenter) {
                 Dial(today, goal, ::turn)
                 // The dial is open below: there stand its steps.
                 Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                    RoundButton(Signs.MINUS, "Меньше") { turn(goalStep(goal, more = false)) }
-                    RoundButton(Signs.PLUS, "Больше") { turn(goalStep(goal, more = true)) }
+                    RoundButton(Signs.MINUS, t("app.library.goal.less.spoken")) { turn(goalStep(goal, more = false)) }
+                    RoundButton(Signs.PLUS, t("app.library.goal.more.spoken")) { turn(goalStep(goal, more = true)) }
                 }
             }
             Words(goalText(Today(minutes = today.minutes, goal = goal)), sayLetters(14.5f), Modifier.padding(top = 10.dp), maxLines = 1) { quiet }
@@ -85,7 +85,7 @@ private fun Dial(today: Today, goal: Int, turn: (Int) -> Unit) {
     Box(
         Modifier
             .size((MIDST * 2).dp, (MIDST + FACE * 0.76f + 10f).dp)
-            .semantics { contentDescription = "Цель на день: ${span(goal)}"; pieces(MOST_GOAL / 5, goal / 5 - 1) { turn((it + 1) * 5) } }
+            .semantics { contentDescription = t("app.library.goal.dial.spoken", "time" to span(goal)); pieces(MOST_GOAL / 5, goal / 5 - 1) { turn((it + 1) * 5) } }
             .scrub(
                 Finger(
                     tap = {}, holds = { at -> abs(hypot(at.x / density - MIDST, at.y / density - MIDST) - FACE) < 30f },
@@ -121,7 +121,7 @@ private fun Dial(today: Today, goal: Int, turn: (Int) -> Unit) {
         })
         Column(Modifier.padding(top = (MIDST - 34f).dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Words(span(goal), figureLetters(42f), maxLines = 1, softWrap = false) { title }
-            Words("в${NBSP}день", sayLetters(14f), maxLines = 1) { quiet }
+            Words(t("app.library.goal.per.day"), sayLetters(14f), maxLines = 1) { quiet }
         }
     }
 }

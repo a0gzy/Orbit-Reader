@@ -56,6 +56,7 @@ import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.answering
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.rememberTicks
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
@@ -97,7 +98,7 @@ fun ToolbarEditor(settings: Settings, close: () -> Unit) {
         order = to
         if (to.shown != settings.toolbar) settings.toolbar = to.shown
     }
-    Drawer("Кнопки", close, aside = { if (order.shown != usual) PlainButton("Обычный набор", colour = { quiet }) { change(ToolOrder.of(usual)) } }) {
+    Drawer(t("app.settings.bar.title"), close, aside = { if (order.shown != usual) PlainButton(t("app.settings.bar.usual.button"), colour = { quiet }) { change(ToolOrder.of(usual)) } }) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             BarPicture(order.shown)
             Spacer(Modifier.height(12.dp))
@@ -161,7 +162,7 @@ private fun ToolRows(order: ToolOrder, scroll: ScrollState, change: (ToolOrder) 
             }
             val spot = Modifier.fillMaxWidth().height(ROW).zIndex(if (mine) 1f else 0f).offset { IntOffset(0, (if (mine) y else place.value).roundToInt()) }
             if (one == null) Row(spot, verticalAlignment = Alignment.CenterVertically) {
-                Words("Остальные в меню", sayLetters(13.5f)) { quiet }
+                Words(t("app.settings.bar.rest"), sayLetters(13.5f)) { quiet }
                 Spacer(Modifier.width(12.dp))
                 Spacer(Modifier.weight(1f).height(1.dp).drawBehind { drawRect(look.now.faint(0.3f)) })
             } else {
@@ -178,10 +179,10 @@ private fun ToolRows(order: ToolOrder, scroll: ScrollState, change: (ToolOrder) 
                         }
                         .semantics(mergeDescendants = true) {
                             contentDescription = nameOf(one)
-                            stateDescription = if (on) "Под страницей" else "В меню"
+                            stateDescription = if (on) t("app.settings.bar.shown.spoken") else t("app.settings.bar.hidden.spoken")
                             customActions = listOf(
-                                CustomAccessibilityAction("Выше") { change(order.moved(at, at - 1)); true },
-                                CustomAccessibilityAction("Ниже") { change(order.moved(at, at + 1)); true },
+                                CustomAccessibilityAction(t("app.settings.bar.up.spoken")) { change(order.moved(at, at - 1)); true },
+                                CustomAccessibilityAction(t("app.settings.bar.down.spoken")) { change(order.moved(at, at + 1)); true },
                             )
                         }
                         .padding(start = 8.dp),

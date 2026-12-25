@@ -38,12 +38,10 @@ import dev.orbit.reader.look.answering
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlinx.coroutines.delay
 
 // The words that belong to the horizon: "Сегодня 20 мин из 1 ч", and what it answers when a finger asks about a piece of the day.
-
-private const val DAY = "Сегодня"
 
 /** Letters of the hours under the line. */
 internal fun hourLetters(): TextStyle = sayLetters(11.5f, FontWeight.SemiBold)
@@ -83,7 +81,8 @@ internal fun HorizonToday(frame: Frame, today: Today, state: SkyState, places: P
     val done = today.goal > 0 && today.minutes >= today.goal
     val measurer = rememberTextMeasurer(4)
     val density = LocalDensity.current
-    val aim = if (today.goal > 0) "из${NBSP}${span(today.goal)}" else ""
+    val aim = if (today.goal > 0) t("app.library.today.goal", "goal" to span(today.goal)) else ""
+    val day = t("app.library.today")
     val told = remember(frame, today, density) {
         fun long(text: String, style: TextStyle) = measurer.measure(text, style, softWrap = false).size.width / density.density
         val room = when {
@@ -93,7 +92,7 @@ internal fun HorizonToday(frame: Frame, today: Today, state: SkyState, places: P
             else -> frame.width - frame.side * 2 - 24f
         }
         val minutes = long(span(today.minutes), figureLetters(large)) + if (done) small * 1.2f + 6f else 0f
-        toldToday(room, long(DAY, sayLetters(small)) + 6f, minutes, if (aim.isEmpty()) 0f else long(aim, sayLetters(small)) + 6f, done)
+        toldToday(room, long(day, sayLetters(small)) + 6f, minutes, if (aim.isEmpty()) 0f else long(aim, sayLetters(small)) + 6f, done)
     }
     val sure = rememberSure(today, state)
     Box(
@@ -109,12 +108,12 @@ internal fun HorizonToday(frame: Frame, today: Today, state: SkyState, places: P
                 .height(TOUCH)
                 // First the ones go, then the others come.
                 .graphicsLayer { alpha = light() * if (answer == null) 1f else (1f - lit() * 2.2f).coerceAtLeast(0f) }
-                .semantics(mergeDescendants = true) { role = Role.Button; onClick("Изменить цель") { acts.today(); true } },
+                .semantics(mergeDescendants = true) { role = Role.Button; onClick(t("app.library.goal.change.spoken")) { acts.today(); true } },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row {
                 if (told.named) {
-                    Words(DAY, sayLetters(small * told.size), Modifier.alignByBaseline(), maxLines = 1, softWrap = false) { quiet }
+                    Words(day, sayLetters(small * told.size), Modifier.alignByBaseline(), maxLines = 1, softWrap = false) { quiet }
                     Spacer(Modifier.width(6.dp))
                 }
                 Words(span(today.minutes), figureLetters(large * told.size), Modifier.alignByBaseline(), maxLines = 1, softWrap = false) { title }
@@ -158,7 +157,7 @@ internal fun Modifier.answers(answer: Answer, act: () -> Unit): Modifier = seman
     liveRegion = LiveRegionMode.Polite
     if (answer.book != null || answer.mark == NOW) {
         role = Role.Button
-        onClick(if (answer.book != null) "Показать в${NBSP}небе" else "Изменить цель") { act(); true }
+        onClick(if (answer.book != null) t("app.library.sky.show.spoken") else t("app.library.goal.change.spoken")) { act(); true }
     }
 }
 

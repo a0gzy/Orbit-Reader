@@ -53,6 +53,10 @@ import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBook
 import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
+import dev.orbit.reader.say.list
+import dev.orbit.reader.say.pick
+import dev.orbit.reader.say.sentence
+import dev.orbit.reader.say.t
 import kotlin.math.sqrt
 
 // Small parts of the page that say more with a drawing than with a list.
@@ -83,7 +87,7 @@ internal fun WhenYouRead(report: ReadingReport, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer(16)
     val style = MaterialTheme.typography.labelSmall
     val axis = axisStyle()
-    val names = remember(measurer, style) { WEEKDAYS_SHORT.map { measurer.measure(it.lowercase(), style, maxLines = 1) } }
+    val names = remember(measurer, style) { list("ui.weekdays.short").map { measurer.measure(it, style, maxLines = 1) } }
     val hours = remember(measurer, axis) { listOf(0, 3, 6, 9, 12, 15, 18, 21, 24).map { it to measurer.measure("$it", axis, maxLines = 1) } }
     val most = remember(week) { week.max() }
     var picked by remember(report.from, report.to) { mutableIntStateOf(-1) }
@@ -99,9 +103,13 @@ internal fun WhenYouRead(report: ReadingReport, modifier: Modifier = Modifier) {
     val habit = remember(week) { habitText(report.hours) }
     val favourite = remember(week) { if (report.activeDays >= 14u) favouriteDay(week) else null }
     Column(modifier) {
-        val usual = (habit ?: "Времени пока мало, чтобы увидеть привычку") + if (favourite != null) ". $favourite" else ""
-        val hour = if (picked < 0) null
-        else "${WEEKDAYS_SHORT[picked / 24]}, ${hourRange(picked % 24)}: *${if (week[picked] < 60) "чтения не было" else duration(week[picked])}*"
+        val usual = listOfNotNull(habit ?: t("app.stats.habit.soon"), favourite).sentences()
+        val hour = if (picked < 0) null else sentence(
+            t(
+                "app.stats.habit.hour", "weekday" to pick("ui.weekdays.short", picked / 24), "hours" to hourRange(picked % 24),
+                "time" to if (week[picked] < 60) t("app.stats.day.none") else duration(week[picked])
+            )
+        )
         Told(usual, hour)
         Spacer(Modifier.height(12.dp))
         Canvas(
@@ -109,11 +117,11 @@ internal fun WhenYouRead(report: ReadingReport, modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .height(row * 7 + foot + 7.dp)
                 .semantics {
-                    contentDescription = "Чтение по дням недели и часам. ${unmarked(habit.orEmpty())}"
+                    contentDescription = listOfNotNull(t("app.stats.habit.spoken"), habit?.let(::unmarked)).joinToString(" ")
                     if (hour != null) stateDescription = unmarked(hour)
                     val most = week.indices.maxBy { week[it] }
                     pieces(week.size, if (picked < 0) most else picked) { picked = it }
-                    customActions = listOf(CustomAccessibilityAction("Самый частый час") { picked = most; true })
+                    customActions = listOf(CustomAccessibilityAction(t("app.stats.habit.most.spoken")) { picked = most; true })
                 }
                 .scrubPieces(
                     picked,
@@ -224,7 +232,7 @@ internal fun LitBook(book: ReportBook, off: () -> Unit, modifier: Modifier = Mod
             .clip(shape)
             .drawBehind { drawRect(Brush.horizontalGradient(listOf(ink.deep, ink.foot))) }
             .then(if (inks.eink) Modifier.border(1.dp, inks.text, shape) else Modifier)
-            .clickable(onClickLabel = "Погасить книгу", role = Role.Button, onClick = off)
+            .clickable(onClickLabel = t("app.stats.book.unlight.spoken"), role = Role.Button, onClick = off)
             .heightIn(min = 40.dp)
             .padding(start = 14.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -239,7 +247,7 @@ internal fun LitBook(book: ReportBook, off: () -> Unit, modifier: Modifier = Mod
 
 /** The way back from one book to all of them: like the switch of the unit a sign and what a tap gives. */
 @Composable
-internal fun AllBooks(show: () -> Unit) = SignWords(Signs.CROSS, "все книги", Modifier.padding(end = 8.dp), show)
+internal fun AllBooks(show: () -> Unit) = SignWords(Signs.CROSS, t("app.stats.books.all.button"), Modifier.padding(end = 8.dp), show)
 
 /** The book that is being read, in one line: for a day on which nothing was read yet. */
 @Composable
@@ -247,7 +255,7 @@ internal fun ReadOnLine(book: ReportBook, about: () -> Unit, open: ((String) -> 
     val inks = LocalInks.current
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(TOUCH_ROUND)).clickable(onClickLabel = "О книге", onClick = about).padding(vertical = 4.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(TOUCH_ROUND)).clickable(onClickLabel = t("ui.about"), onClick = about).padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SpineCover(book, 44.dp)
@@ -263,7 +271,7 @@ internal fun ReadOnLine(book: ReportBook, about: () -> Unit, open: ((String) -> 
         }
         if (book.onShelf && open != null) {
             Spacer(Modifier.width(12.dp))
-            Link("Читать") { open(book.id) }
+            Link(t("ui.read")) { open(book.id) }
         }
     }
 }

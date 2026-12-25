@@ -1,7 +1,10 @@
-//! The themes: a row of small windows, each of them the library of this person in another light. Then day or night, and the black ground.
-//! As long as the light is that of the book, the covers of the shelf stand on the horizon: a press makes another one the light.
+//! The themes: a row of small windows, each of them the library of this person in another light. Then day or night, and the black ground; at the
+//! foot the language. As long as the light is that of the book, the covers of the shelf stand on the horizon: a press makes another one the light.
 use super::{parts::quiet, *};
-use crate::prefs::{Day, Light, Theme};
+use crate::{
+    prefs::{Day, Light, Theme, Tongue},
+    ui::text::Language,
+};
 
 /// The lights with their names, in the order of `reference/THEMES.md`.
 const LIGHTS: [(Light, &str); 6] = [
@@ -13,6 +16,8 @@ const LIGHTS: [(Light, &str); 6] = [
     (Light::Ember, "settings.light.ember"),
 ];
 const DAYS: [(&str, Day); 3] = [("settings.day.dark", Day::Dark), ("settings.day.light", Day::Light), ("settings.day.system", Day::System)];
+/// The earth with its circles.
+const GLOBE: &str = "M3.5 12A8.5 8.5 0 1 1 20.5 12A8.5 8.5 0 1 1 3.5 12ZM3.5 12H20.5M12 3.5A13 13 0 0 1 12 20.5A13 13 0 0 1 12 3.5Z";
 /// Size of a window in the row, and how much larger it may be where there is room for it.
 const CARD: (f32, f32) = (164., 226.);
 const LARGER: f32 = 1.12;
@@ -287,6 +292,28 @@ impl Settings {
         div().child(self.windows(theme, c, window, cx)).child(quiet(whose, c).mt(px(6.))).child(
             div().mt(px(34.)).w(px(620.)).child(parts::line(t("settings.day"), day, c)).child(div().mt(px(4.)).relative().child(black)),
         )
+    }
+
+    /// The languages, each under its own name, with a sign for somebody who cannot read the rest. They lie on the ground as the papers of the page
+    /// do. Another one is spoken at once, see `Orbit::speak`. The sentence beside them, which every group has there, goes when it has no room.
+    pub(super) fn languages(&mut self, wide: f32, c: &Night, cx: &mut Context<Self>) -> Div {
+        const GAP: f32 = 16.;
+        // Whoever has a library from before the choice hears Russian, and that is what is chosen then.
+        let now = prefs(cx).language.unwrap_or(Tongue::Own(Language::Ru));
+        let own = Language::ALL.into_iter().filter(|language| language.is_offered() || now == Tongue::Own(*language));
+        let all = own.map(|own| (own.name(), Tongue::Own(own)));
+        let all: Vec<(SharedString, Tongue)> = std::iter::once((t("settings.day.system"), Tongue::System)).chain(all).collect();
+        let (name, said) = (t("settings.language"), t("settings.at.once"));
+        let long = |weight: f32, size: f32, words: &str| Face::Sans.width(weight, words, cx) * size;
+        let row = parts::trough(&all, cx) + GAP + long(600., 16., &name) + 29.;
+        let fits = long(600., 15., &said) + 2. * GAP + row <= wide;
+        let said = fits.then(|| say(600., 15., 20., said).whitespace_nowrap().text_color(c.quiet));
+        let choice = self.choice_of("language", now, &all, c, cx, |_, tongue, cx| {
+            prefs::change(cx, |prefs| prefs.language = Some(tongue));
+        });
+        let name = div().flex().items_center().gap(px(9.)).child(glyph(GLOBE, 20.)).child(say(600., 16., 20., name).whitespace_nowrap());
+        let row = div().flex().flex_none().items_center().gap(px(GAP)).child(name.text_color(c.text)).child(choice);
+        div().h(px(40.)).flex().items_center().justify_between().child(div().children(said)).child(row)
     }
 }
 

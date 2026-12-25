@@ -62,9 +62,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.core.RemoteBook
 import dev.orbit.reader.core.RemotePeek
 import dev.orbit.reader.data.Cloud
+import dev.orbit.reader.data.Line
+import dev.orbit.reader.data.Went
+import dev.orbit.reader.data.clock
+import dev.orbit.reader.data.cloudsName
+import dev.orbit.reader.data.inClouds
+import dev.orbit.reader.data.named
+import dev.orbit.reader.data.told
 import dev.orbit.reader.look.Choice
 import dev.orbit.reader.look.Drawer
 import dev.orbit.reader.look.Field
@@ -83,18 +91,18 @@ import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.rememberHalo
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.clearOfBars
-import dev.orbit.reader.stats.counted
 import dev.orbit.reader.stats.pageFoot
 import dev.orbit.reader.stats.skyOf
 import java.util.Locale
 import kotlin.math.roundToInt
 
-// The page "Dropbox": how the exchange goes, and the books of the folder. Those that are not on this device come first; the files
+// The page about the clouds: how the exchange goes, and the books that lie there. Those that are not on this device come first; the files
 // themselves are in CloudTile.kt.
 
-/** A file of the folder as the page shows it. */
+/** A book in a cloud as the page shows it. */
 internal class CloudFile(val file: RemoteBook, val book: Book) {
     /** Its book on this device. */
     val here: String? get() = file.bookId
@@ -108,10 +116,10 @@ internal class Folder(val new: List<CloudFile>, val here: List<CloudFile>, val a
 /** `stays`: files that were new a moment ago. They stay among the new ones when they have come: a list that runs away under the finger is no list. */
 internal fun folderOf(files: List<RemoteBook>, peeks: Map<String, RemotePeek>, query: String, stays: Set<String> = emptySet()): Folder {
     val words = query.trim().lowercase(Locale.ROOT)
-    val shown = files.map { CloudFile(it, bookOf(it, peeks[it.name])) }.filter { one ->
+    val shown = files.map { CloudFile(it, bookOf(it, peeks[it.key])) }.filter { one ->
         words.isEmpty() || listOf(one.file.name, one.book.title, one.book.author, one.book.series).any { words in it.lowercase(Locale.ROOT) }
     }
-    val (new, here) = shown.partition { it.here == null || it.file.name in stays }
+    val (new, here) = shown.partition { it.here == null || it.file.key in stays }
     return Folder(new, here, files.size)
 }
 
@@ -121,13 +129,14 @@ private class Sheet(val phone: Boolean, val wide: Boolean) {
 }
 
 /**
- * All book files of the folder in Dropbox with covers and titles, read from parts of the files. A tap opens a book that is here, and
+ * All books in the clouds with covers and titles, read from parts of the files. A tap opens a book that is here, and
  * brings another one first. `open` gets the id of a book on this device; `settings` leads to where one signs in.
  */
 @Composable
 fun CloudShelf(files: CloudBooks, cloud: Cloud, fetches: Fetches, open: (String) -> Unit, settings: () -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
-    LaunchedEffect(cloud.signedIn) {
+    val clouds = cloud.connected.map { it.kind }
+    LaunchedEffect(clouds) {
         files.recall()
         files.askAlong(all = true)
     }
@@ -152,13 +161,13 @@ fun CloudShelf(files: CloudBooks, cloud: Cloud, fetches: Fetches, open: (String)
         val sheet = Sheet(phone = room < 600.dp, wide = room >= 860.dp)
         val stays = remember(round) { HashSet<String>() }
         val folder = remember(list, files.peeks, query, stays) {
-            for (file in list.orEmpty()) if (file.bookId == null) stays += file.name
+            for (file in list.orEmpty()) if (file.bookId == null) stays += file.key
             folderOf(list.orEmpty(), files.peeks, query, stays)
         }
         val search: @Composable (Modifier) -> Unit = { Search(query, it) { words -> query = words } }
         val filter: @Composable () -> Unit = {
             val sign: (@Composable () -> Unit)? = if (onlyNew) ({ Sign(Signs.CHECK, size = 17.dp, line = 2.6f) { if (eink) text else soft } }) else null
-            Choice("Только новые", onlyNew, role = Role.Checkbox, high = 44.dp, sign = sign) { onlyNew = !onlyNew }
+            Choice(t("app.cloud.files.new.only"), onlyNew, role = Role.Checkbox, high = 44.dp, sign = sign) { onlyNew = !onlyNew }
         }
         Column(Modifier.widthIn(max = 1320.dp).fillMaxSize()) {
             Head(cloud, sheet, busy, ask, close) {
@@ -169,21 +178,21 @@ fun CloudShelf(files: CloudBooks, cloud: Cloud, fetches: Fetches, open: (String)
                 Spacer(Modifier.width(6.dp))
             }
             if (!cloud.signedIn) return@Column Missing(
-                "Dropbox не${NBSP}подключён",
-                "Подключите его, и здесь появятся книги из${NBSP}вашей папки с${NBSP}обложками, а${NBSP}место в${NBSP}книге станет общим с${NBSP}компьютером и${NBSP}Moon+ Reader",
-                "Подключить", settings, sign = Signs.CLOUD
+                t("cloud.none"), t("app.cloud.files.none"), t("app.cloud.join.yes"), settings, sign = Signs.CLOUD
             )
             val exchange: @Composable (Modifier) -> Unit = { ExchangeLine(cloud, oneLine = !sheet.phone, it, settings) { journal = true } }
-            val trouble = files.error
+            // One of two clouds may be silent: its books are shown as they were known.
+            val trouble = files.error ?: files.silent.values.firstOrNull()?.let(::told)
             if (folder.all == 0) {
                 exchange(Modifier.padding(horizontal = sheet.side).padding(top = 4.dp))
                 // Refused, the lamp above says what helps.
                 fun button(words: String) = words.takeUnless { cloud.refused }
                 return@Column when {
-                    list == null && trouble == null -> Missing("Смотрим, что лежит в${NBSP}папке", "", null, {}, Signs.FOLDER, busy = true)
-                    list == null -> Missing("Папка не${NBSP}открылась", trouble.orEmpty(), button("Повторить"), ask, Signs.CLOUD_WRONG, busy, wrong = true)
+                    list == null && trouble == null -> Missing(t("app.cloud.files.looking", "in" to inClouds(clouds)), "", null, {}, Signs.FOLDER, busy = true)
+                    list == null -> Missing(t("app.cloud.files.shut"), trouble.orEmpty(), button(t("app.cloud.files.again")), ask, Signs.CLOUD_WRONG, busy, wrong = true)
                     else -> Missing(
-                        "В${NBSP}папке пока нет книг", "Положите файлы книг в${NBSP}${cloud.root}, и${NBSP}они появятся здесь", button("Обновить"), ask, Signs.FOLDER, busy
+                        t("app.cloud.files.empty"), if (CloudKind.DROPBOX in clouds) t("app.cloud.files.empty.dropbox", "folder" to cloud.root) else t("app.cloud.files.empty.drive"),
+                        button(t("app.cloud.files.look")), ask, Signs.FOLDER, busy
                     )
                 }
             }
@@ -205,30 +214,32 @@ fun CloudShelf(files: CloudBooks, cloud: Cloud, fetches: Fetches, open: (String)
     if (journal) Journal(cloud.log) { journal = false }
 }
 
-/** Back, what page this is and which folder it shows, and the one more look into it. It alone stays when the books are scrolled; `tools` stand there where there is room. */
+/** Back, what page this is and what it shows, and the one more look into it. It alone stays when the books are scrolled; `tools` stand there where there is room. */
 @Composable
 private fun Head(cloud: Cloud, sheet: Sheet, busy: Boolean, ask: () -> Unit, close: () -> Unit, tools: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = sheet.side - 13.dp, end = sheet.side - 12.dp).heightIn(min = 64.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RoundButton(Signs.BACK, "Назад", signSize = 25.dp, action = close)
+        RoundButton(Signs.BACK, t("app.cloud.files.back.spoken"), signSize = 25.dp, action = close)
         Column(Modifier.weight(1f).padding(start = 6.dp)) {
-            Words("Dropbox", figureLetters(29f), Modifier.semantics { heading() }, maxLines = 1)
-            if (cloud.signedIn) Words("Папка ${cloud.root}", sayLetters(13.5f, FontWeight.Medium), maxLines = 1) { quiet }
+            val clouds = cloud.connected.map { it.kind }
+            val about = if (clouds.size > 1) t("app.cloud.both") else if (CloudKind.DRIVE in clouds) t("app.cloud.drive.folder") else t("app.cloud.folder", "folder" to cloud.root)
+            Words(cloudsName(clouds), figureLetters(29f), Modifier.semantics { heading() }, maxLines = 1)
+            if (cloud.signedIn) Words(about, sayLetters(13.5f, FontWeight.Medium), maxLines = 1) { quiet }
         }
         if (!cloud.signedIn) return@Row
         if (sheet.wide) tools()
-        if (busy) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Turning(23.dp, "Обновляется") }
-        else RoundButton(Signs.TURN, "Обновить список", action = ask)
+        if (busy) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Turning(23.dp, t("app.cloud.files.busy.spoken")) }
+        else RoundButton(Signs.TURN, t("app.cloud.files.look.spoken"), action = ask)
     }
 }
 
 @Composable
 private fun Search(query: String, modifier: Modifier, change: (String) -> Unit) {
-    val empty: (@Composable RowScope.() -> Unit)? = if (query.isEmpty()) null else ({ RoundButton(Signs.CROSS, "Стереть", size = 44.dp, signSize = 19.dp) { change("") } })
+    val empty: (@Composable RowScope.() -> Unit)? = if (query.isEmpty()) null else ({ RoundButton(Signs.CROSS, t("app.cloud.files.search.clear.spoken"), size = 44.dp, signSize = 19.dp) { change("") } })
     // Large letters leave no room for all that can be looked for.
-    val hint = if (LocalDensity.current.fontScale > 1.15f) "Найти" else "Книга, автор, серия"
+    val hint = if (LocalDensity.current.fontScale > 1.15f) t("app.cloud.files.search.short") else t("app.cloud.files.search")
     Field(query, change, modifier, hint = hint, sign = Signs.SEARCH, round = 22f, high = 44f, after = empty)
 }
 
@@ -246,14 +257,14 @@ private fun rememberPress(fetches: Fetches, cloud: Cloud, open: (String) -> Unit
             val here = one.here
             when {
                 here != null -> opening(here)
-                cloud.refused -> layers.say("Сначала войдите в Dropbox заново")
+                cloud.refused -> layers.say(t("cloud.refused", *named(cloud.connected.first().kind)))
                 else -> fetches.fetch(one.book) { opening(it) }
             }
         }
     }
 }
 
-/** The books of the folder: the new ones, then those that are on this device already. What stands `above` them goes with them when they are scrolled. */
+/** The books in the clouds: the new ones, then those that are on this device already. What stands `above` them goes with them when they are scrolled. */
 @Composable
 private fun Files(
     files: CloudBooks, fetches: Fetches, folder: Folder, onlyNew: Boolean, query: String, sheet: Sheet, grid: LazyGridState, refused: Boolean,
@@ -274,9 +285,9 @@ private fun Files(
         PaddingValues(start = sheet.side, end = sheet.side, top = 4.dp, bottom = 32.dp + pageFoot()),
         horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (sheet.phone) 18.dp else 24.dp),
     ) {
-        fun books(list: List<CloudFile>, new: Boolean) = items(list, key = { it.file.name }, contentType = { "book" }) { one ->
+        fun books(list: List<CloudFile>, new: Boolean) = items(list, key = { it.file.key }, contentType = { "book" }) { one ->
             FileTile(
-                one, new, wide, high, looking = one.file.name !in files.peeks && one.file.name !in files.unread, fetches, able = !refused, press,
+                one, new, wide, high, looking = one.file.key !in files.peeks && one.file.key !in files.unread, fetches, able = !refused, press,
                 // They come and go softly; flying past each other they would only be in the way.
                 if (still) Modifier else Modifier.animateItem(answering(), null, answering())
             )
@@ -287,15 +298,15 @@ private fun Files(
             books(folder.new, new = true)
         }
         if (folder.here.isNotEmpty() && !onlyNew) {
-            line("here") { GroupHead("Уже на${NBSP}полке", folder.here.size, share = { 1f }, dot = false, top = if (folder.new.isEmpty()) 0.dp else 10.dp) }
+            line("here") { GroupHead(t("app.cloud.files.here"), folder.here.size, share = { 1f }, dot = false, top = if (folder.new.isEmpty()) 0.dp else 10.dp) }
             books(folder.here, new = false)
         }
         if (folder.new.isEmpty() && (onlyNew || folder.here.isEmpty())) line("nothing") {
-            val all = "Показать все книги"
+            val all = t("ui.show.all")
             if (query.isNotBlank()) {
-                val about = if (onlyNew && folder.here.isNotEmpty()) "Среди новых такой книги нет, а${NBSP}на${NBSP}полке есть" else "Такой книги в${NBSP}папке нет"
-                Told("Ничего не${NBSP}нашлось", about, all, showAll, Signs.SEARCH)
-            } else Told("Новых книг нет", "Всё, что лежит в${NBSP}папке, уже на${NBSP}полке: ${counted(folder.all.toLong(), "книга", "книги", "книг")}", all, showAll, Signs.CHECK)
+                val about = if (onlyNew && folder.here.isNotEmpty()) t("app.cloud.files.search.none.new") else t("app.cloud.files.search.none.here")
+                Told(t("app.cloud.files.search.none"), about, all, showAll, Signs.SEARCH)
+            } else Told(t("app.cloud.files.new.none"), t("app.cloud.files.new.none.all", "books" to many("ui.count.books", folder.all)), all, showAll, Signs.CHECK)
         }
     }
 }
@@ -326,8 +337,8 @@ private fun Trouble(words: String?, busy: Boolean, sheet: Sheet, again: () -> Un
             Sign(Signs.CLOUD_WRONG, size = 22.dp) { wrong }
             Spacer(Modifier.width(12.dp))
             Words(last[0], sayLetters(15f, FontWeight.Medium), Modifier.weight(1f).padding(vertical = 8.dp), maxLines = 3) { wrong }
-            if (busy) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Turning(21.dp, "Ещё раз") }
-            else PlainButton("Повторить", action = again)
+            if (busy) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Turning(21.dp, t("app.cloud.files.busy.spoken")) }
+            else PlainButton(t("app.cloud.files.again"), action = again)
         }
     }
 }
@@ -370,7 +381,7 @@ private fun Moon(sign: String, busy: Boolean) {
         contentAlignment = Alignment.Center
     ) {
         Sign(sign, size = 48.dp, line = 1.4f) { if (eink) text else title }
-        if (busy) Turning(128.dp, "Идёт")
+        if (busy) Turning(128.dp, t("app.cloud.files.busy.spoken"))
     }
 }
 
@@ -380,14 +391,14 @@ private fun Moon(sign: String, busy: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExchangeLine(cloud: Cloud, oneLine: Boolean, modifier: Modifier, settings: () -> Unit, journal: () -> Unit) {
-    val refused = cloud.refused
-    val said = if (cloud.syncing) "Сверяемся с${NBSP}другими устройствами" else if (refused) "Dropbox просит войти заново" else cloud.status ?: "Обмена ещё не${NBSP}было"
-    val good = !refused && cloud.status?.startsWith("Синхронизировано") == true
-    val never = !refused && cloud.status == null
+    val refused = cloud.worst?.refused == true
+    val said = if (cloud.syncing) t("app.cloud.exchange.busy") else cloud.worst?.takeIf { it.refused }?.let { t("cloud.refused", *named(it.kind)) } ?: cloud.status ?: t("cloud.never")
+    val good = !refused && cloud.went?.how == Went.How.Done
+    val never = !refused && cloud.went == null
     val state: @Composable (Modifier) -> Unit = { room ->
         Row(room, verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(30.dp), contentAlignment = Alignment.CenterStart) {
-                if (cloud.syncing) Turning(22.dp, "Идёт обмен")
+                if (cloud.syncing) Turning(22.dp, t("cloud.busy"))
                 else Sign(if (good) Signs.SYNCED else if (never) Signs.CLOUD else Signs.CLOUD_WRONG, size = 24.dp) { if (good) soft else if (never) quiet else wrong }
             }
             Spacer(Modifier.width(8.dp))
@@ -395,39 +406,32 @@ private fun ExchangeLine(cloud: Cloud, oneLine: Boolean, modifier: Modifier, set
         }
     }
     val again: @Composable () -> Unit = {
-        if (refused) LampButton("Войти заново", high = 44.dp, large = false, action = settings)
-        else SoftButton("Синхронизировать", enabled = !cloud.syncing) { cloud.syncNow() }
+        if (refused) LampButton(t("app.cloud.sign.again"), high = 44.dp, large = false, action = settings)
+        else SoftButton(t("app.cloud.now"), enabled = !cloud.syncing) { cloud.syncNow() }
     }
     if (oneLine) Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         state(Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(22.dp))
         again()
-        PlainButton("Журнал", sign = Signs.LIST, colour = { quiet }, action = journal)
+        PlainButton(t("app.cloud.journal"), sign = Signs.LIST, colour = { quiet }, action = journal)
     } else Column(modifier.fillMaxWidth()) {
         state(Modifier.heightIn(min = 34.dp))
         // With large letters the second one goes below instead of being cut.
         FlowRow(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             again()
-            PlainButton("Журнал", colour = { quiet }, action = journal)
+            PlainButton(t("app.cloud.journal"), colour = { quiet }, action = journal)
         }
     }
 }
 
 /** What the last exchanges said, the newest first. */
 @Composable
-private fun Journal(lines: List<String>, close: () -> Unit) = Drawer("Журнал", close, wide = 480.dp) {
+private fun Journal(lines: List<Line>, close: () -> Unit) = Drawer(t("app.cloud.journal"), close, wide = 480.dp) {
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 26.dp)) {
-        if (lines.isEmpty()) Words("С${NBSP}запуска программы обмена не${NBSP}было", sayLetters(15.5f, FontWeight.Medium)) { quiet }
+        if (lines.isEmpty()) Words(t("app.cloud.journal.none"), sayLetters(15.5f, FontWeight.Medium)) { quiet }
         for (line in lines) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics(mergeDescendants = true) {}) {
-            val (time, words) = journalLine(line)
-            Words(time, figureLetters(19f), Modifier.width(62.dp), maxLines = 1, softWrap = false) { if (eink) text else soft }
-            Words(words, sayLetters(15.5f, FontWeight.Medium, 21f), Modifier.weight(1f))
+            Words(clock(line.at), figureLetters(19f), Modifier.width(62.dp), maxLines = 1, softWrap = false) { if (eink) text else soft }
+            Words(line.words, sayLetters(15.5f, FontWeight.Medium, 21f), Modifier.weight(1f))
         }
     }
-}
-
-/** "12:40 · Позиция отправлена" as its time and its words. */
-internal fun journalLine(line: String): Pair<String, String> {
-    val at = line.indexOf(" · ")
-    return if (at in 1..11) line.take(at) to line.substring(at + 3) else "" to line
 }

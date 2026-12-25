@@ -43,8 +43,10 @@ fn said(shelf: &Shelf, book: usize, under: Option<usize>) -> SharedString {
     if let Some(book) = under.and_then(|book| shelf.books.get(book)) {
         let name = if is_volume(book) { "ui.volume" } else { "ui.book" };
         let name = book.number.map_or_else(|| book.short.clone(), |number| sentence(&fill(name, &[("n", &numbers::decimal(number))])));
-        let left = (book.here() && book.minutes_left > 0).then(|| format!(", {} {}", t("ui.left"), numbers::rough_span(book.minutes_left)));
-        return format!("{name}: {}{}", state_words(book), left.unwrap_or_default()).into();
+        let left = book.here() && book.minutes_left > 0;
+        let time = if left { numbers::rough_span(book.minutes_left) } else { SharedString::default() };
+        let key = if left { "stats.series.book.left" } else { "stats.series.book" };
+        return fill(key, &[("book", &name), ("state", &state_words(book)), ("time", &time)]);
     }
     let series = shelf.series(book);
     let volumes = || series.iter().map(|&i| &shelf.books[i]);

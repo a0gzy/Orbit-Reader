@@ -1,5 +1,7 @@
 package dev.orbit.reader.stats
 
+import dev.orbit.reader.say.pick
+import dev.orbit.reader.say.t
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -89,15 +91,14 @@ fun sittings(seconds: List<List<Double>>, words: List<List<Long>>): List<Sitting
 }
 
 /** What people call this time of the day. */
-fun partOfDay(hour: Int): String = when (hour) {
-    in 0..4 -> "ночью"
-    in 5..11 -> "утром"
-    in 12..16 -> "днём"
-    else -> "вечером"
-}
+fun partOfDay(hour: Int): String = pick("app.charts.day.parts", if (hour < 5) 0 else if (hour < 12) 1 else if (hour < 17) 2 else 3)
 
 /** The hours of a sitting are named after the one in its middle. */
 fun Sitting.partOfDay(): String = partOfDay((from + to - 1) / 2)
+
+/** Facts that are heard or read one after the other, "35 мин, 8 200 слов", with the comma of the language. An empty one says nothing. */
+internal fun saidTogether(facts: List<String>): String =
+    facts.filter { it.isNotEmpty() }.reduceOrNull { said, fact -> t("ui.list", "a" to said, "b" to fact) }.orEmpty()
 
 /** A book on the ribbon of the month: days `from`..`to` by their place in the month, `days` are those with reading. */
 data class Stretch(val book: Int, val from: Int, val to: Int, val days: List<Int>, val lane: Int)

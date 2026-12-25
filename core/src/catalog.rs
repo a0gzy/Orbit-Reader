@@ -64,13 +64,24 @@ impl Edits {
     }
 }
 
+impl Edits {
+    /// Whether these are the ones that hold: the later ones. Of two that were saved in the same second every device has to choose the same,
+    /// in whatever order they come: the one whose text is the greater.
+    fn beats(&self, other: &Edits) -> bool {
+        let text = |edits: &Edits| serde_json::to_string(edits).unwrap_or_default();
+        match self.updated_at.cmp(&other.updated_at) {
+            Ordering::Equal => self.updated_at > 0 && text(self) > text(other),
+            order => order == Ordering::Greater,
+        }
+    }
+}
+
 /// Takes over the edits of other devices that are newer than the ones here.
 /// Returns the ids of the books whose edits changed.
 pub fn merge_edits(local: &mut BTreeMap<String, Edits>, remote: &BTreeMap<String, Edits>) -> Vec<String> {
     let mut changed = Vec::new();
     for (id, theirs) in remote {
-        let newer = local.get(id).is_none_or(|ours| theirs.updated_at > ours.updated_at);
-        if newer && local.get(id) != Some(theirs) {
+        if local.get(id).is_none_or(|ours| theirs.beats(ours)) {
             local.insert(id.clone(), theirs.clone());
             changed.push(id.clone());
         }
@@ -166,18 +177,6 @@ impl Group {
         Group::Rating,
         Group::Format,
     ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Group::All => "Все книги",
-            Group::Favorites => "Избранное",
-            Group::Series => "По серии",
-            Group::Author => "По автору",
-            Group::Tag => "По тегу",
-            Group::Rating => "Рейтинги",
-            Group::Format => "По формату",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,16 +194,6 @@ pub enum Sort {
 
 impl Sort {
     pub const ALL: [Sort; 5] = [Sort::Recent, Sort::Title, Sort::Author, Sort::Added, Sort::Progress];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Sort::Recent => "Список последних",
-            Sort::Title => "По названию книги",
-            Sort::Author => "По автору",
-            Sort::Added => "По времени добавления",
-            Sort::Progress => "По прочитанному",
-        }
-    }
 }
 
 /// How the shelf is shown; kept by each app between starts.
@@ -233,18 +222,24 @@ impl Default for View {
     }
 }
 
-/// One group of the shelf: a series, an author, a tag... `title` is empty
-/// when the shelf is not grouped.
+/// One group of the shelf: a series, an author, a tag...
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
-    pub title: String,
+    pub name: Name,
     pub ids: Vec<String>,
 }
 
-pub const NO_SERIES: &str = "Без серии";
-pub const NO_TAGS: &str = "Без тегов";
-pub const NO_RATING: &str = "Без оценки";
-pub const FAVORITES: &str = "Избранное";
+/// What stands over a group. An app has its own words for those that no book gives.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Name {
+    /// A series, an author, a tag, a category, a format, or stars. Empty when the shelf is not grouped.
+    Own(String),
+    /// Favourite books that the reader has given no category.
+    Favorites,
+    NoSeries,
+    NoTags,
+    NoRating,
+}
 
 /// Groups, filters and sorts the books for the shelf.
 pub fn arrange(cards: &[Card], view: &View) -> Vec<Section> {
@@ -282,7 +277,7 @@ pub fn arrange(cards: &[Card], view: &View) -> Vec<Section> {
                 books.sort_by(order);
             }
             Section {
-                title: key.title,
+                name: key.name,
                 ids: books.into_iter().map(|c| c.id.clone()).collect(),
             }
         })
@@ -297,12 +292,13 @@ fn matches(card: &Card, query: &str) -> bool {
 }
 
 /// Sections are ordered by `rank` (named groups before "without ..."), then
-/// by `order` (natural order of names, or stars from five down).
+/// by `order` (natural order of names, or stars from five down; favourites
+/// without a category before the categories).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct GroupKey {
     rank: u8,
     order: String,
-    title: String,
+    name: Name,
 }
 
 impl Ord for GroupKey {
@@ -310,7 +306,7 @@ impl Ord for GroupKey {
         self.rank
             .cmp(&other.rank)
             .then_with(|| natural(&self.order, &other.order))
-            .then_with(|| self.title.cmp(&other.title))
+            .then_with(|| self.name.cmp(&other.name))
     }
 }
 
@@ -324,36 +320,33 @@ fn named(title: &str) -> GroupKey {
     GroupKey {
         rank: 0,
         order: title.to_lowercase(),
-        title: title.to_owned(),
+        name: Name::Own(title.to_owned()),
     }
 }
 
-fn rest(title: &str) -> GroupKey {
+fn rest(name: Name) -> GroupKey {
     GroupKey {
         rank: 1,
         order: String::new(),
-        title: title.to_owned(),
+        name,
     }
 }
 
 fn keys(card: &Card, group: Group) -> Vec<GroupKey> {
     match group {
-        Group::All => vec![GroupKey {
-            rank: 0,
-            order: String::new(),
-            title: String::new(),
-        }],
+        Group::All => vec![named("")],
         Group::Favorites if !card.favorite => vec![],
-        Group::Favorites => vec![named(if card.category.is_empty() { FAVORITES } else { &card.category })],
-        Group::Series => vec![card.series.as_deref().map_or_else(|| rest(NO_SERIES), named)],
+        Group::Favorites if card.category.is_empty() => vec![GroupKey { name: Name::Favorites, ..named("") }],
+        Group::Favorites => vec![named(&card.category)],
+        Group::Series => vec![card.series.as_deref().map_or_else(|| rest(Name::NoSeries), named)],
         Group::Author => vec![named(card.author.trim())],
-        Group::Tag if card.tags.is_empty() => vec![rest(NO_TAGS)],
+        Group::Tag if card.tags.is_empty() => vec![rest(Name::NoTags)],
         Group::Tag => card.tags.iter().map(|t| named(t)).collect(),
-        Group::Rating if card.rating == 0 => vec![rest(NO_RATING)],
+        Group::Rating if card.rating == 0 => vec![rest(Name::NoRating)],
         Group::Rating => vec![GroupKey {
             rank: 0,
             order: format!("{}", 5 - card.rating),
-            title: "★".repeat(card.rating as usize),
+            name: Name::Own("★".repeat(card.rating as usize)),
         }],
         Group::Format => vec![named(&card.format)],
     }
@@ -469,9 +462,23 @@ mod tests {
         };
         let sections = arrange(&cards, &view);
         assert_eq!(sections.len(), 2);
-        assert_eq!(sections[0].title, "Хроники побережья");
+        assert_eq!(sections[0].name, Name::Own("Хроники побережья".into()));
         assert_eq!(sections[0].ids, ["a", "b", "c"]);
-        assert_eq!(sections[1].title, NO_SERIES);
+        assert_eq!(sections[1].name, Name::NoSeries);
+    }
+
+    #[test]
+    fn of_two_edits_in_one_second_every_device_keeps_the_same() {
+        let edits = |rating, updated_at| BTreeMap::from([("sea".to_owned(), Edits { rating, updated_at, ..Edits::default() })]);
+        let meet = |mut here: BTreeMap<String, Edits>, there: &BTreeMap<String, Edits>| {
+            merge_edits(&mut here, there);
+            here
+        };
+        let (one, two) = (edits(2, 100), edits(5, 100));
+        assert_eq!(meet(one.clone(), &two), meet(two.clone(), &one));
+        assert_eq!(meet(two, &edits(1, 101)), edits(1, 101));
+        // What nobody has saved says nothing.
+        assert_eq!(meet(edits(0, 0), &edits(4, 0)), edits(0, 0));
     }
 
     #[test]
@@ -513,10 +520,12 @@ mod tests {
         let b = card("b", "Б", None);
         assert_eq!(a.tags, ["фэнтези", "ЛитРПГ"]);
         let tags = arrange(&[a.clone(), b.clone()], &View { group: Group::Tag, ..View::default() });
-        let titles: Vec<_> = tags.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["ЛитРПГ", "фэнтези", NO_TAGS]);
-        let favourites = arrange(&[a.clone(), b.clone()], &View { group: Group::Favorites, ..View::default() });
-        assert_eq!((favourites.len(), favourites[0].title.as_str()), (1, FAVORITES));
+        let names: Vec<_> = tags.into_iter().map(|s| s.name).collect();
+        assert_eq!(names, [Name::Own("ЛитРПГ".into()), Name::Own("фэнтези".into()), Name::NoTags]);
+        let ordered = Card { favorite: true, category: "Авторы".into(), ..b.clone() };
+        let favourites = arrange(&[ordered, a.clone(), b.clone()], &View { group: Group::Favorites, ..View::default() });
+        let names: Vec<_> = favourites.into_iter().map(|s| s.name).collect();
+        assert_eq!(names, [Name::Favorites, Name::Own("Авторы".into())]);
         let unread_only = View { finished: false, reading: false, ..View::default() };
         assert_eq!(arrange(&[a, b], &unread_only)[0].ids, ["b"]);
     }

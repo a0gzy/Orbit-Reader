@@ -4,16 +4,20 @@ import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.core.ShelfGroup
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.data.inClouds
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.Night
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.drawSign
+import dev.orbit.reader.say.t
 
 // How the shelf and its groups are called, and where their names stand: under the floor, or on a very small screen turned before the first book,
 // like the cards between the books of a library.
@@ -26,25 +30,30 @@ internal const val ASIDE = 20f
 private const val ASIDE_LETTERS = 15.5f
 private const val ASIDE_LEAST = 12f
 
-internal const val ALL_BOOKS = "Все книги"
-private const val ONLY_CLOUD = "Только в Dropbox"
+/** What a shelf is called that is not divided into groups. `all`: every book stands there, nothing was chosen from them; where a name would only take room from the books, this one can go. */
+@Immutable
+data class ShelfName(val words: String, val all: Boolean)
+
+private fun allBooks() = ShelfName(t("ui.books.all"), all = true)
+private fun onlyCloud(where: Collection<CloudKind>) = ShelfName(t("app.library.shelf.cloud", "in" to inClouds(where)), all = false)
 
 /** What a shelf is called that is not divided, as far as one sees it from its books. Whoever knows what was chosen asks [shelfName]. */
-internal fun wholeName(shelf: Shelf): String = if (shelf.books.isNotEmpty() && shelf.books.all { it.way == Way.Cloud }) ONLY_CLOUD else ALL_BOOKS
+internal fun wholeName(shelf: Shelf): ShelfName = if (shelf.books.isNotEmpty() && shelf.books.all { it.way == Way.Cloud }) onlyCloud(shelf.counts.where) else allBooks()
 
 /**
  * What a shelf is called that is not divided into groups: "Все книги", or what was chosen from them, so that nobody misses the others: "Избранное",
  * "Прочитанные", "Читаю, прочитанные". `shows`: whether books are shown that are not begun, that are being read, that are finished.
  */
-internal fun shelfName(group: ShelfGroup, shows: List<Boolean>, onlyCloud: Boolean): String {
-    if (onlyCloud) return ONLY_CLOUD
-    val some = if (shows.all { it }) emptyList() else KIND_WORDS.filterIndexed { kind, _ -> shows[kind] }
-    val words = (if (group == ShelfGroup.FAVORITES) listOf(groupWords(group)) else emptyList()) + some
-    return if (words.isEmpty()) ALL_BOOKS else words.mapIndexed { at, word -> if (at == 0) word else word.replaceFirstChar(Char::lowercase) }.joinToString(", ")
+internal fun shelfName(group: ShelfGroup, shows: List<Boolean>, onlyCloud: Boolean, where: Collection<CloudKind> = listOf(CloudKind.DROPBOX)): ShelfName {
+    if (onlyCloud) return onlyCloud(where)
+    val liked = if (group == ShelfGroup.FAVORITES) listOf(groupWords(group)) else emptyList()
+    val some = if (shows.all { it }) emptyList() else KINDS.indices.filter { shows[it] }
+    val words = liked + some.mapIndexed { at, kind -> kindWords(kind, inside = at > 0 || liked.isNotEmpty()) }
+    return if (words.isEmpty()) allBooks() else ShelfName(listed(words), all = false)
 }
 
 /** The name of the shelf as it is set now: for `name` of [Ground] and [CoverGrid]. */
-fun shelfName(settings: Settings, onlyCloud: Boolean): String = shelfName(settings.shelfGroup, KINDS.map(settings::shows), onlyCloud)
+fun shelfName(settings: Settings, onlyCloud: Boolean, where: Collection<CloudKind>): ShelfName = shelfName(settings.shelfGroup, KINDS.map(settings::shows), onlyCloud, where)
 
 /** Names of the groups. One that began further left stays in sight as long as there is a book of its group. */
 @Composable
@@ -64,7 +73,7 @@ internal fun GroupNames(frame: Frame, state: ShelfState, pens: SpinePens, letter
                 if (here <= 0f || to < frame.shelf.left || from > frame.shelf.right) continue
                 fun seen(colour: Color) = colour.copy(alpha = colour.alpha * here)
                 if (turned) {
-                    if (label.name != ALL_BOOKS) drawAside(label.name, from, frame, seen(if (c.dark && !c.eink) c.name else c.text), pens)
+                    if (!label.all) drawAside(label.name, from, frame, seen(if (c.dark && !c.eink) c.name else c.text), pens)
                 } else drawBelow(label, from, to, edge, now.wide, frame, scale, ::seen, c, pens)
             }
         }

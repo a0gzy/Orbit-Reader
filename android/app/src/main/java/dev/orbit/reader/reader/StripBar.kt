@@ -53,6 +53,7 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sheet
+import dev.orbit.reader.say.t
 import dev.orbit.reader.ui.lockLabel
 
 // The bar that floats over the ground, with the buttons the reader chose himself.
@@ -70,34 +71,29 @@ internal data class ToolState(
 
 /** One or two short words under the sign or beside it. */
 internal fun toolWord(button: ToolButton, state: ToolState): String = when (button) {
-    ToolButton.DayNight -> if (state.dark) "День" else "Ночь"
-    ToolButton.Auto -> if (state.auto) "Стоп" else "Авто"
-    ToolButton.Filter -> "Тепло"
-    ToolButton.Scroll -> if (state.scroll) "Страницы" else "Прокрутка"
-    ToolButton.Rotation -> if (state.lock == ScreenLock.Free) "Поворот" else "Закреплён"
-    ToolButton.Sync -> if (state.syncing) "Обмен…" else "Dropbox"
+    ToolButton.DayNight -> if (state.dark) t("app.reader.tool.day.short") else t("app.reader.tool.night.short")
+    ToolButton.Auto -> if (state.auto) t("app.reader.tool.auto.stop.short") else t("app.reader.tool.auto.short")
+    ToolButton.Filter -> t("app.reader.tool.warm.short")
+    ToolButton.Scroll -> if (state.scroll) t("app.reader.tool.scroll.pages.short") else t("app.reader.tool.scroll.short")
+    ToolButton.Rotation -> if (state.lock == ScreenLock.Free) t("app.reader.tool.rotation.short") else t("app.reader.tool.rotation.held.short")
+    ToolButton.Sync -> if (state.syncing) t("app.reader.tool.exchanging.short") else t("app.reader.tool.exchange")
     else -> button.label
 }
 
 /** All words a button may have in its turn. The bar keeps room for the longest, so that nothing in it moves away from under a finger. */
-internal fun toolWords(button: ToolButton): List<String> = when (button) {
-    ToolButton.DayNight -> listOf("День", "Ночь")
-    ToolButton.Auto -> listOf("Авто", "Стоп")
-    ToolButton.Scroll -> listOf("Прокрутка", "Страницы")
-    ToolButton.Rotation -> listOf("Поворот", "Закреплён")
-    ToolButton.Sync -> listOf("Dropbox", "Обмен…")
-    else -> listOf(toolWord(button, ToolState()))
-}
+internal fun toolWords(button: ToolButton): List<String> = listOf(false, true).map { on ->
+    toolWord(button, ToolState(auto = on, scroll = on, dark = !on, lock = if (on) ScreenLock.Portrait else ScreenLock.Free, syncing = on))
+}.distinct()
 
 /** What it is, where there is room to say it: in the menus and for those who hear the page. What can be on is named, and a tick tells that it is. */
 internal fun toolSentence(button: ToolButton, state: ToolState): String = when (button) {
-    ToolButton.DayNight -> if (state.dark) "Дневная страница" else "Ночная страница"
-    ToolButton.Look -> "Оформление текста"
-    ToolButton.Themes -> "Темы и яркость"
-    ToolButton.Eink -> "Режим e-ink"
-    ToolButton.Scroll -> "Прокрутка вместо страниц"
-    ToolButton.Rotation -> if (state.lock == ScreenLock.Free) lockLabel(state.lock) else "Ориентация закреплена"
-    ToolButton.Sync -> if (state.syncing) "Обмен с Dropbox…" else "Синхронизировать с Dropbox"
+    ToolButton.DayNight -> if (state.dark) t("app.reader.menu.day") else t("app.reader.menu.night")
+    ToolButton.Look -> t("app.reader.menu.text")
+    ToolButton.Themes -> t("app.reader.menu.themes")
+    ToolButton.Eink -> t("app.reader.menu.eink")
+    ToolButton.Scroll -> t("app.reader.menu.scroll")
+    ToolButton.Rotation -> if (state.lock == ScreenLock.Free) lockLabel(state.lock) else t("app.reader.menu.rotation.held")
+    ToolButton.Sync -> if (state.syncing) t("app.reader.kept.exchanging") else t("app.cloud.now")
     else -> button.label
 }
 
@@ -190,7 +186,7 @@ internal fun rememberBarSizes(buttons: List<ToolButton>, state: ToolState): BarS
     val density = LocalDensity.current
     val figures = buttons.map { roomOf(it, state) } + 0
     return remember(buttons, figures, density, measurer) {
-        val words = buttons.map(::toolWords) + listOf(listOf(MORE))
+        val words = buttons.map(::toolWords) + listOf(listOf(moreTold))
         BarSizes(
             words.mapIndexed { at, ways ->
                 val count = if (figures[at] > 0) 6f + measurer.wide("8".repeat(figures[at]), figureLetters(19f), density) else 0f
@@ -201,7 +197,8 @@ internal fun rememberBarSizes(buttons: List<ToolButton>, state: ToolState): BarS
     }
 }
 
-internal const val MORE = "Ещё"
+/** The word of the last button, behind which the others are. */
+private val moreTold get() = t("app.reader.tool.more.short")
 
 /** The bar itself. `press` hears of a button, `more` of the last one: it tells where it stands, for the menu beside it. */
 @Composable
@@ -231,7 +228,7 @@ internal fun StripBar(
                 val word = toolWord(button, state)
                 val name = Modifier.semantics {
                     contentDescription = toolSentence(button, state)
-                    if (isSwitch(button)) stateDescription = if (isOn(button, state)) "Включено" else "Выключено"
+                    if (isSwitch(button)) stateDescription = if (isOn(button, state)) t("app.reader.on.spoken") else t("app.reader.off.spoken")
                 }
                 if (wide) WideTool(word, width, name, { press(button) }, countOf(button, state), lamp = button == ToolButton.Auto) { colour ->
                     ToolSign(button, state, if (button == ToolButton.Auto) 19f else 21f) { if (button == ToolButton.Auto) ink else if (isOn(button, state)) lamp else colour() }
@@ -240,9 +237,9 @@ internal fun StripBar(
         }
         val at = remember { arrayOf(Rect.Zero) }
         val width = widths.last() + if (scrolls) 0f else spare / widths.size
-        val place = Modifier.onGloballyPositioned { at[0] = it.boundsInWindow() }.semantics { contentDescription = "Ещё кнопки" }
-        if (wide) WideTool(MORE, width, place, { more(at[0]) }) { colour -> Sign(Signs.MORE, size = 21.dp, line = 2.6f) { colour() } }
-        else NarrowTool(MORE, width, place, { more(at[0]) }) { Sign(Signs.MORE, size = 22.dp, line = 2.6f) { soft } }
+        val place = Modifier.onGloballyPositioned { at[0] = it.boundsInWindow() }.semantics { contentDescription = t("app.reader.tool.more.spoken") }
+        if (wide) WideTool(moreTold, width, place, { more(at[0]) }) { colour -> Sign(Signs.MORE, size = 21.dp, line = 2.6f) { colour() } }
+        else NarrowTool(moreTold, width, place, { more(at[0]) }) { Sign(Signs.MORE, size = 22.dp, line = 2.6f) { soft } }
     }
 }
 

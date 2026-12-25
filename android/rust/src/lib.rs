@@ -5,12 +5,13 @@
 //! the unit shared with the Windows app. Kotlin strings count UTF-16 units, so
 //! the app converts at the edge (`CharOffsets` in the reader).
 use orbit_core::{
-    books, catalog, cloud, dropbox,
+    books, catalog,
     history::{self, History},
     sample,
     statistics::{self, ByBook, Counters},
     progress::Progress,
     shelf::{Entry, Shelf},
+    trouble::{Code, Line, Trouble},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -19,29 +20,58 @@ use std::{
 };
 
 mod chapters;
+mod clouds;
+mod names;
 mod notes;
 
 use chapters::Chapters;
+use names::Made;
 
 uniffi::setup_scaffolding!();
 
-/// An error with a message that can be shown to the reader as is.
+/// What the core says, without a language: the app has the words, in text/<language>/core.json.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Said {
+    /// The name of its sentence: "cloud.offline".
+    pub code: String,
+    /// What stands in the holes of the sentence. `cloud` is "dropbox" or "drive".
+    pub with: HashMap<String, String>,
+    /// English, for whoever looks for the reason.
+    pub detail: String,
+}
+
+fn trouble(trouble: Trouble) -> Said {
+    let with = trouble.with.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
+    Said { code: trouble.code.key().to_owned(), with, detail: trouble.detail }
+}
+
+/// A line of the journal.
+fn said(line: Line) -> Said {
+    let with = line.with.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
+    Said { code: line.code.key().to_owned(), with, detail: line.about.map(|about| about.detail).unwrap_or_default() }
+}
+
 #[derive(Debug, uniffi::Error)]
-#[uniffi(flat_error)]
 pub enum OrbitError {
-    Failed(String),
+    Trouble { said: Said },
+    /// What was typed as the number of a book in its series is none.
+    NoNumber,
 }
 
 impl std::fmt::Display for OrbitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self::Failed(message) = self;
-        f.write_str(message)
+        match self {
+            Self::Trouble { said } => write!(f, "{}: {}", said.code, said.detail),
+            Self::NoNumber => f.write_str("not a number"),
+        }
     }
 }
 
-impl From<String> for OrbitError {
-    fn from(message: String) -> Self {
-        Self::Failed(message)
+impl std::error::Error for OrbitError {}
+
+impl From<Trouble> for OrbitError {
+    fn from(what: Trouble) -> Self {
+        Self::Trouble { said: trouble(what) }
     }
 }
 
@@ -277,6 +307,10 @@ pub struct ShelfView {
 pub struct ShelfSection {
     pub title: String,
     pub books: Vec<BookCard>,
+    /// The books that belong to none of the groups: without a series, without tags, without stars. `title` is empty then, the app has a name for
+    /// them, and nobody has to compare names to find this out.
+    #[uniffi(default = false)]
+    pub rest: bool,
 }
 
 /// The information dialog of a book: what the file says and what the reader
@@ -352,13 +386,12 @@ pub struct OrbitLibrary {
     shelf: Mutex<Shelf>,
     /// Words per chapter by book id, with the text revision they were counted on.
     words: Mutex<HashMap<String, (String, Vec<u32>)>>,
-    /// Folder of the library; covers of books in Dropbox are kept under it.
+    /// Folder of the library; covers of books in the clouds are kept under it.
     dir: std::path::PathBuf,
-    /// An open Dropbox session and who it is for. It renews its access itself.
-    dropbox: Mutex<Option<(String, Arc<dropbox::Dropbox>)>>,
+    sessions: clouds::Sessions,
 }
 
-/// Where titles and covers of the books in Dropbox are kept.
+/// Where titles and covers of the books in the clouds are kept.
 const REMOTE: &str = "remote";
 
 /// A file in Dropbox that the parser cannot read is kept as its name alone, so that nobody asks for it again and again. A newer
@@ -464,7 +497,7 @@ fn shown(shelf: &Shelf, id: &str) -> Shown {
             .and_then(|e| e.title.clone())
             .or_else(|| record.map(|p| p.title.clone()))
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| "Книга с другого устройства".into()),
+            .unwrap_or_else(names::elsewhere),
         author: edits.and_then(|e| e.author.clone()).unwrap_or_default(),
         number: number_text(edits.and_then(|e| e.series_index).filter(|_| !series.is_empty())),
         series,
@@ -487,7 +520,7 @@ fn card(shelf: &Shelf, entry: &Entry) -> BookCard {
     BookCard {
         id: entry.id.clone(),
         title: shown.title,
-        author: shown.author,
+        author: names::author(shown.author),
         format: entry.format.clone(),
         series: shown.series,
         series_index: shown.series_index,
@@ -556,7 +589,7 @@ impl OrbitLibrary {
             }),
             words: Mutex::new(HashMap::new()),
             dir: Path::new(&dir).to_path_buf(),
-            dropbox: Mutex::new(None),
+            sessions: clouds::Sessions::default(),
         }))
     }
 
@@ -610,10 +643,10 @@ impl OrbitLibrary {
         let shelf = self.shelf();
         let entry = shelf.book(&id)?;
         let starts = entry.starts();
-        let chapters = Chapters::of(entry);
+        let (chapters, made) = (Chapters::of(entry), Made::of(entry));
         Ok(Outline {
             title: entry.title.clone(),
-            author: entry.author.clone(),
+            author: names::author(entry.author.clone()),
             text_revision: entry.text_revision.clone(),
             chapters: entry
                 .chapters
@@ -621,7 +654,7 @@ impl OrbitLibrary {
                 .zip(&starts)
                 .enumerate()
                 .map(|(file, (chapter, start))| ChapterInfo {
-                    title: chapters.titles[file].to_owned(),
+                    title: made.say(chapters.titles[file]),
                     length: chapter.length as u32,
                     start: *start as u64,
                     goes_on: !chapters.begins(file),
@@ -632,7 +665,7 @@ impl OrbitLibrary {
                 .lines
                 .into_iter()
                 .map(|line| TocItem {
-                    title: line.title.to_owned(),
+                    title: made.say(line.title),
                     chapter: line.file as u32,
                     offset: line.offset as u32,
                     level: line.level,
@@ -675,7 +708,7 @@ impl OrbitLibrary {
                     hidden: run.style.hidden,
                 })
                 .collect(),
-            title: chapter.title,
+            title: if chapter.unnamed { names::title(&chapter.title) } else { chapter.title },
             text: chapter.text,
             images: chapter
                 .images
@@ -777,7 +810,7 @@ impl OrbitLibrary {
         let entry = shelf.book(&id)?;
         let mut marks = shelf.progress(&id).map(|p| p.bookmarks.clone()).unwrap_or_default();
         marks.sort_unstable();
-        let chapters = Chapters::of(entry);
+        let (chapters, made) = (Chapters::of(entry), Made::of(entry));
         let mut text: Option<(usize, String)> = None;
         let mut list = Vec::with_capacity(marks.len());
         for (chapter, offset) in marks {
@@ -789,7 +822,7 @@ impl OrbitLibrary {
             list.push(BookmarkInfo {
                 chapter: chapter as u32,
                 offset: offset as u32,
-                section: chapters.title_at(chapter, offset),
+                section: made.say(&chapters.title_at(chapter, offset)),
                 snippet: snippet(chapter_text, offset, 160),
                 percent: entry.fraction(chapter, offset),
             });
@@ -826,7 +859,12 @@ impl OrbitLibrary {
         catalog::arrange(&shelf.cards(), &view)
             .into_iter()
             .map(|section| ShelfSection {
-                title: section.title,
+                rest: matches!(section.name, catalog::Name::NoSeries | catalog::Name::NoTags | catalog::Name::NoRating),
+                title: match section.name {
+                    catalog::Name::Own(name) => name,
+                    catalog::Name::Favorites => names::favorites(),
+                    catalog::Name::NoSeries | catalog::Name::NoTags | catalog::Name::NoRating => String::new(),
+                },
                 books: section
                     .ids
                     .iter()
@@ -863,7 +901,7 @@ impl OrbitLibrary {
         let series_index = if index.is_empty() {
             None
         } else {
-            Some(catalog::parse_index(index).ok_or_else(|| "Номер в серии — это число, например 2 или 2,5".to_string())?)
+            Some(catalog::parse_index(index).ok_or(OrbitError::NoNumber)?)
         };
         let edits = catalog::Edits {
             title: Some(edit.title),
@@ -899,89 +937,6 @@ impl OrbitLibrary {
     }
 }
 
-/// Where the books are in Dropbox. The refresh token is not part of it: the
-/// app keeps the token in the Android Keystore and passes it with each call.
-#[derive(uniffi::Record)]
-pub struct CloudConfig {
-    pub app_key: String,
-    pub root: String,
-    /// A local stand-in for Dropbox (`http://127.0.0.1:…`), for checks.
-    pub test_server: Option<String>,
-    /// Exchange positions with Moon+ Reader through its .po files.
-    pub moon: bool,
-}
-
-impl CloudConfig {
-    fn core(&self) -> dropbox::Config {
-        dropbox::Config {
-            app_key: self.app_key.trim().to_owned(),
-            root: self.root.trim().to_owned(),
-            enabled: true,
-            test_server: self.test_server.clone().filter(|s| !s.trim().is_empty()),
-            moon: self.moon,
-        }
-    }
-}
-
-#[derive(uniffi::Record)]
-pub struct LoginStart {
-    /// The page where the reader allows access and gets a code.
-    pub url: String,
-    /// Secret of this attempt, for `dropbox_finish_login`.
-    pub verifier: String,
-}
-
-/// A book file in the Dropbox folder.
-#[derive(uniffi::Record)]
-pub struct RemoteBook {
-    pub name: String,
-    pub size: u64,
-    pub rev: String,
-    pub content_hash: Option<String>,
-    pub server_modified: String,
-    /// The book on this shelf made from exactly this file, if any.
-    pub book_id: Option<String>,
-}
-
-impl RemoteBook {
-    fn file(&self) -> dropbox::File {
-        dropbox::File {
-            name: self.name.clone(),
-            path_display: String::new(),
-            size: self.size,
-            rev: self.rev.clone(),
-            server_modified: self.server_modified.clone(),
-            content_hash: self.content_hash.clone(),
-        }
-    }
-}
-
-/// Title, author, series and cover of a book in Dropbox.
-#[derive(uniffi::Record)]
-pub struct RemotePeek {
-    pub title: String,
-    pub author: String,
-    pub series: Option<String>,
-    pub series_index: Option<f32>,
-    pub cover_path: Option<String>,
-    /// It is no book at all: a zip file without one in it, or with several.
-    #[uniffi(default = false)]
-    pub other: bool,
-}
-
-impl From<cloud::Peek> for RemotePeek {
-    fn from(peek: cloud::Peek) -> Self {
-        Self {
-            title: peek.title,
-            author: peek.author,
-            series: peek.series,
-            series_index: peek.series_index,
-            cover_path: peek.cover.map(|p| p.to_string_lossy().into_owned()),
-            other: peek.other,
-        }
-    }
-}
-
 /// Where this device was in a book before another position replaced it.
 #[derive(uniffi::Record)]
 pub struct PlaceLeft {
@@ -991,169 +946,8 @@ pub struct PlaceLeft {
     pub percent: f32,
 }
 
-#[derive(uniffi::Record)]
-pub struct SyncReport {
-    /// Messages for the reader, one line each.
-    pub log: Vec<String>,
-    /// Books whose position was replaced by another device or Moon+ Reader.
-    pub moved: Vec<String>,
-    /// The places this device was at before, for "stay here".
-    pub replaced: Vec<PlaceLeft>,
-    /// Everything that had to reach Dropbox got there.
-    pub complete: bool,
-}
-
-/// Opens the sign-in page of Dropbox (code flow, no redirect needed).
-#[uniffi::export]
-pub fn dropbox_begin_login(config: CloudConfig) -> Outcome<LoginStart> {
-    let login = dropbox::begin_login_with(&config.core())?;
-    Ok(LoginStart {
-        url: login.url,
-        verifier: login.verifier,
-    })
-}
-
-/// What an error or a line of `SyncReport.log` contains when Dropbox no longer
-/// accepts the sign-in of this device: trying again later does not help.
-#[uniffi::export]
-pub fn dropbox_signed_out() -> String {
-    dropbox::SIGNED_OUT.to_owned()
-}
-
-/// The same for a Dropbox that cannot be reached: the next round may get through.
-#[uniffi::export]
-pub fn dropbox_offline() -> String {
-    dropbox::OFFLINE.to_owned()
-}
-
-/// Exchanges the code from the sign-in page for a refresh token.
-#[uniffi::export]
-pub fn dropbox_finish_login(config: CloudConfig, verifier: String, code: String) -> Outcome<String> {
-    Ok(dropbox::finish_login_with(&config.core(), &verifier, &code)?)
-}
-
-impl OrbitLibrary {
-    /// The Dropbox session for the configuration and token, opened once.
-    fn session(&self, config: &CloudConfig, token: &str) -> Outcome<Arc<dropbox::Dropbox>> {
-        let core = config.core();
-        let who = books::digest(
-            format!("{}\n{}\n{:?}\n{token}", core.app_key, core.root, core.test_server).as_bytes(),
-        );
-        let mut slot = self.dropbox.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((key, session)) = slot.as_ref() {
-            if *key == who {
-                return Ok(session.clone());
-            }
-        }
-        if token.trim().is_empty() {
-            return Err("Сначала войдите в Dropbox в настройках".to_string().into());
-        }
-        let session = Arc::new(dropbox::Dropbox::connect(&core, token)?);
-        *slot = Some((who, session.clone()));
-        Ok(session)
-    }
-
-    fn with_session<T>(
-        &self,
-        config: &CloudConfig,
-        token: &str,
-        call: impl FnOnce(&dropbox::Dropbox) -> Result<T, String>,
-    ) -> Outcome<T> {
-        Ok(call(&*self.session(config, token)?)?)
-    }
-
-    fn covers(&self) -> cloud::Covers {
-        cloud::Covers::new(&self.dir.join(REMOTE))
-    }
-}
-
 #[uniffi::export]
 impl OrbitLibrary {
-    /// Book files in the Dropbox folder, with the book each one is on this shelf.
-    pub fn remote_books(&self, config: CloudConfig, token: String) -> Outcome<Vec<RemoteBook>> {
-        let files = self.with_session(&config, &token, cloud::remote_books)?;
-        let mut shelf = self.shelf();
-        cloud::follow_names(&mut shelf, &files)?;
-        let by_hash = shelf.by_dropbox_hash();
-        Ok(files
-            .into_iter()
-            .map(|file| RemoteBook {
-                book_id: file.content_hash.as_ref().and_then(|h| by_hash.get(h).cloned()),
-                name: file.name,
-                size: file.size,
-                rev: file.rev,
-                content_hash: file.content_hash,
-                server_modified: file.server_modified,
-            })
-            .collect())
-    }
-
-    /// What is already known of a book in Dropbox, without the network.
-    pub fn remote_known(&self, book: RemoteBook) -> Option<RemotePeek> {
-        self.covers().known(&book.file()).map(Into::into)
-    }
-
-    /// Title, author, series and cover of a book in Dropbox; reads only the
-    /// parts of the file it needs and keeps the result.
-    pub fn remote_peek(&self, config: CloudConfig, token: String, book: RemoteBook) -> Outcome<RemotePeek> {
-        let covers = self.covers();
-        let file = book.file();
-        Ok(self
-            .with_session(&config, &token, |client| covers.fetch(client, &file))?
-            .into())
-    }
-
-    /// Downloads a book from Dropbox onto the shelf.
-    pub fn download_remote(&self, config: CloudConfig, token: String, book: RemoteBook) -> Outcome<BookCard> {
-        let file = book.file();
-        let entry = self.with_session(&config, &token, |client| cloud::download(&self.shelf, client, &file))?;
-        let shelf = self.shelf();
-        Ok(card(&shelf, &entry))
-    }
-
-    /// Text of a file of the app (such as "orbit-settings-v1.json") in the
-    /// Dropbox folder, or None when it is not there.
-    pub fn read_cloud_file(&self, config: CloudConfig, token: String, name: String) -> Outcome<Option<String>> {
-        let bytes = self.with_session(&config, &token, |client| client.read_app_file(&name))?;
-        match bytes {
-            None => Ok(None),
-            Some(data) => Ok(Some(String::from_utf8(data).map_err(|_| "Файл в Dropbox не в UTF-8".to_string())?)),
-        }
-    }
-
-    /// Saves a file of the app in the Dropbox folder, replacing the old one.
-    pub fn write_cloud_file(&self, config: CloudConfig, token: String, name: String, text: String) -> Outcome<()> {
-        let bytes = text.into_bytes();
-        self.with_session(&config, &token, |client| client.write_app_file(&name, bytes))
-    }
-
-    /// Saves the original file of a book in the Dropbox folder, so Moon+
-    /// Reader and the other devices can open it.
-    pub fn upload_to_dropbox(&self, config: CloudConfig, token: String, id: String) -> Outcome<String> {
-        self.with_session(&config, &token, |client| cloud::upload(&self.shelf, client, &id))
-    }
-
-    /// One exchange with the other devices and Moon+ Reader. `current` is the
-    /// book being read; its position is offered to Moon+ when it moved.
-    pub fn sync(&self, config: CloudConfig, token: String, current: Option<String>) -> Outcome<SyncReport> {
-        let round = self.with_session(&config, &token, |client| {
-            Ok(cloud::sync(&self.shelf, client, current.as_deref(), config.moon))
-        })?;
-        let moved = round.moved;
-        let replaced = own_places(self.shelf().device(), round.replaced);
-        Ok(SyncReport {
-            log: round.log,
-            moved,
-            replaced,
-            complete: round.complete,
-        })
-    }
-
-    /// Whether something read here has not reached Dropbox yet.
-    pub fn sync_pending(&self) -> bool {
-        self.shelf().dirty()
-    }
-
     /// Reading time and words of all books, all devices together: the books on
     /// the shelf, and those taken off it or read only on another device.
     #[uniffi::method(default(sample = false))]
@@ -1654,7 +1448,7 @@ impl OrbitLibrary {
         let shelf = self.shelf();
         if sample {
             let example = Example::new(shelf.device(), Some(today));
-            let book = example.book(&id).ok_or_else(|| "Неизвестная книга".to_string())?;
+            let book = example.book(&id).ok_or_else(|| Trouble::new(Code::UnknownBook))?;
             let left = Left {
                 total: book.words() as u64,
                 words: (book.words() - book.words_read()) as u64,
@@ -1713,7 +1507,7 @@ impl OrbitLibrary {
             }
         }
         let words = self.chapter_words(&shelf, entry);
-        let chapters = Chapters::of(entry);
+        let (chapters, made) = (Chapters::of(entry), Made::of(entry));
         let ranges = chapters.ranges();
         let chapter = ranges.partition_point(|files| files.start <= file).saturating_sub(1);
         // The files of this chapter, and those that lie before the reader.
@@ -1724,7 +1518,7 @@ impl OrbitLibrary {
             chapters: ranges
                 .into_iter()
                 .map(|files| MapChapter {
-                    title: chapters.titles[files.start].to_owned(),
+                    title: made.say(chapters.titles[files.start]),
                     words: words[files.clone()].iter().sum(),
                     number: chapters.numbers[files.start],
                     start: starts[files.start] as u64,
@@ -1760,7 +1554,7 @@ impl OrbitLibrary {
         const LIMIT: usize = 500;
         let shelf = self.shelf();
         let entry = shelf.book(&id)?;
-        let chapters = Chapters::of(entry);
+        let (chapters, made) = (Chapters::of(entry), Made::of(entry));
         let mut hits = Vec::new();
         for index in 0..entry.chapters.len() {
             if hits.len() >= LIMIT {
@@ -1799,7 +1593,7 @@ impl OrbitLibrary {
                 hits.push(SearchHit {
                     chapter: index as u32,
                     offset: offset as u32,
-                    section: chapters.title_at(index, offset),
+                    section: made.say(&chapters.title_at(index, offset)),
                     snippet: format!("{prefix}{line}…"),
                     mark_start: (mark + prefix.chars().count()) as u32,
                     mark_length: length as u32,
@@ -1945,6 +1739,38 @@ mod tests {
         let Some((before, rest)) = json.split_once(&format!("\"{list}\":[")) else { return json.to_owned() };
         let after = &rest[rest.find(']').unwrap() + 1..];
         format!("{}{}", before.trim_end_matches(','), if before.ends_with('{') { after.trim_start_matches(',') } else { after })
+    }
+
+    #[test]
+    fn a_group_knows_whether_its_books_belong_to_none() {
+        let library = OrbitLibrary::open(folder("rest"), "mark".into(), 0).unwrap();
+        let id = library.add_book("sample.epub".into(), sample_book()).unwrap().id;
+        let change = |series: &str, tags: &str, rating: u8| {
+            let edit = BookEdit {
+                title: String::new(),
+                author: String::new(),
+                series: series.into(),
+                series_index: String::new(),
+                tags: tags.into(),
+                favorite: false,
+                category: String::new(),
+                rating,
+            };
+            library.edit_book(id.clone(), edit).unwrap();
+        };
+        let groups = |group: ShelfGroup| -> Vec<(String, bool)> {
+            let view = ShelfView { group, sort: ShelfSort::Title, unread: true, reading: true, finished: true, query: String::new() };
+            library.arrange_shelf(view).into_iter().map(|section| (section.title, section.rest)).collect()
+        };
+        change("", "", 0);
+        for group in [ShelfGroup::Series, ShelfGroup::Tag, ShelfGroup::Rating] {
+            assert_eq!(groups(group), [(String::new(), true)]);
+        }
+        // What somebody has written is a name, whatever it sounds like.
+        change("Без имени", "Без серии", 4);
+        assert_eq!(groups(ShelfGroup::Series), [("Без имени".to_owned(), false)]);
+        assert_eq!(groups(ShelfGroup::Tag), [("Без серии".to_owned(), false)]);
+        assert_eq!(groups(ShelfGroup::Rating), [("★★★★".to_owned(), false)]);
     }
 
     #[test]
@@ -2300,7 +2126,7 @@ mod tests {
         assert!(library.book_report("nobody".into(), TODAY, true).is_err() && library.book_map("nobody".into(), true).is_none());
 
         // Nothing of it is kept or sent.
-        assert!(library.books().is_empty() && !library.sync_pending());
+        assert!(library.books().is_empty());
         assert_eq!((library.reading_summary(false).seconds, library.reading_streak(TODAY, false).best), (0., 0));
         assert!(library.shelf().snapshot().history.is_empty());
     }

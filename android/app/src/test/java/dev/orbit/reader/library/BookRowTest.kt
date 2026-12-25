@@ -1,5 +1,6 @@
 package dev.orbit.reader.library
 
+import dev.orbit.reader.core.ShelfGroup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -11,8 +12,11 @@ class BookRowTest {
     private fun spine(high: Float = 200f) = Spine(SpineFace.Narrow, 60f, high, 70f, 16f, false, 170f, 20f, emptyList(), "", 0f, 190f)
     private val pull = PullOut(150f, 180f, 16f)
     private fun of(groups: List<Group>, open: String? = "b0", pulled: BookKey? = null, room: Float = 900f) =
-        RowOf(groups, { spine() }, open, pulled, pull, room, "Все книги", { it.length * 8f }, { it.length * 6f })
-    private val two = listOf(Group("Море", listOf(book(0), book(1), book(2))), Group("Без серии", listOf(book(3), book(4))))
+        RowOf(groups, { spine() }, open, pulled, pull, room, whole, { it.length * 8f }, { it.length * 6f })
+    private val whole = ShelfName("Все книги", all = true)
+    /** Books that belong to none of the others. */
+    private fun rest(vararg books: Book, by: ShelfGroup = ShelfGroup.SERIES) = Group("", books.toList(), rest = true, by)
+    private val two = listOf(Group("Море", listOf(book(0), book(1), book(2))), rest(book(3), book(4)))
     private fun BookRow.goal(id: Int) = find("b$id")!!.to
 
     @Test
@@ -91,14 +95,26 @@ class BookRowTest {
 
     @Test
     fun whereThereIsNoLineForNamesTheyStandBeforeTheirBooks() {
-        val room = RowOf(two, { spine() }, "b0", null, pull, 300f, "Все книги", { it.length * 8f }, { it.length * 6f }, { if (it == "Все книги") 0f else 20f })
-        val row = rowOf(room)
+        fun aside(groups: List<Group>, open: String?, room: Float, whole: ShelfName = this.whole) = rowOf(RowOf(groups, { spine() }, open, null, pull, room, whole, { it.length * 8f }, { it.length * 6f }, aside = 20f))
+        val row = aside(two, "b0", 300f)
         assertEquals(20f, row.goal(0).x, 0f)
         assertEquals(row.labels[1].to.x + 20f, row.goal(3).x, 0.01f)
         assertTrue(row.labels.all { it.note.isEmpty() && !it.line })
         // The whole shelf needs no name there.
-        val all = rowOf(RowOf(listOf(Group("", listOf(book(1), book(2)))), { spine() }, null, null, pull, 60f, "Все книги", { it.length * 8f }, { it.length * 6f }, { if (it == "Все книги") 0f else 20f }))
+        val all = aside(listOf(Group("", listOf(book(1), book(2)))), null, 60f)
         assertEquals(0f, all.goal(1).x, 0f)
+        assertEquals("Все книги" to true, all.labels.single().let { it.name to it.all })
+        // Neither does it when it is divided and nobody belongs to a group.
+        assertEquals(0f, aside(listOf(rest(book(1), book(2))), null, 60f).goal(1).x, 0f)
+        // What was chosen from it has one, and so has a series with these very words as its name.
+        val chosen = aside(listOf(Group("", listOf(book(1), book(2)))), null, 60f, ShelfName("Прочитанные", all = false))
+        assertEquals(Triple(20f, "Прочитанные", false), chosen.labels.single().let { Triple(chosen.goal(1).x, it.name, it.all) })
+        val series = aside(listOf(Group("Все книги", listOf(book(1), book(2)))), null, 60f)
+        assertEquals(Triple(20f, "Все книги", false), series.labels.single().let { Triple(series.goal(1).x, it.name, it.all) })
+        // The name that goes is still the one of all books, or it would flash up on its way out.
+        val gone = rowOf(RowOf(two, { spine() }, null, null, pull, 60f, whole, { it.length * 8f }, { it.length * 6f }, aside = 20f), all).labels.first { it.to.here == 0f }
+        assertEquals("Все книги" to true, gone.name to gone.all)
+        assertFalse(all.standsAs(series))
     }
 
     @Test
@@ -147,7 +163,7 @@ class BookRowTest {
 
     @Test
     fun theOnlyGroupThatBelongsToNoneHasTheNameOfTheWholeShelf() {
-        assertEquals("Все книги", rowOf(of(listOf(Group("Без серии", listOf(book(1)))))).labels.single().name)
+        assertEquals("Все книги", rowOf(of(listOf(rest(book(1))))).labels.single().name)
         assertEquals("Все книги", rowOf(of(listOf(Group("", listOf(book(1)))))).labels.single().name)
         assertEquals("Море", rowOf(of(listOf(Group("Море", listOf(book(1)))))).labels.single().name)
         assertTrue(rowOf(of(emptyList())).slots.isEmpty())
@@ -155,6 +171,27 @@ class BookRowTest {
         assertEquals(listOf("Без автора", "Море"), rowOf(of(listOf(Group("", listOf(book(1))), Group("Море", listOf(book(2)))))).labels.map { it.name })
         assertEquals(5, starsIn("★★★★★"))
         assertEquals(0, starsIn("Без оценки"))
+    }
+
+    /** The only series of a shelf lost its name when that began with "Без": it was taken for the books that have none. */
+    @Test
+    fun aSeriesCalledWithoutSomethingKeepsItsName() {
+        assertEquals("Без имени", rowOf(of(listOf(Group("Без имени", listOf(book(1)))))).labels.single().name)
+        assertEquals(listOf("Без имени", "Вне серий"), rowOf(of(listOf(Group("Без имени", listOf(book(1))), rest(book(2))))).labels.map { it.name })
+        // In the grid they are called the same.
+        val air = CardAir(arc = 22f, name = 42f) { _, _ -> 78f }
+        assertEquals(listOf("Без имени"), coversOf(listOf(Group("Без имени", listOf(book(1)))), "Все книги", 1208f, 610f, air).runs.map { it.name })
+        assertEquals(listOf("Без имени", "Вне серий"), coversOf(listOf(Group("Без имени", listOf(book(1))), rest(book(2))), "Все книги", 1208f, 610f, air).runs.map { it.name })
+        assertEquals(listOf("Все книги"), coversOf(listOf(rest(book(1))), "Все книги", 1208f, 610f, air).runs.map { it.name })
+    }
+
+    @Test
+    fun howTheShelfIsDividedSaysWhatBooksLack() {
+        fun name(by: ShelfGroup) = rowOf(of(listOf(Group("Море", listOf(book(1)), by = by), rest(book(2), by = by)))).labels.last().name
+        assertEquals(listOf("Вне серий", "Без тегов", "Без оценки"), listOf(ShelfGroup.SERIES, ShelfGroup.TAG, ShelfGroup.RATING).map(::name))
+        assertEquals("Без автора", groupName(Group("", listOf(book(1)), by = ShelfGroup.AUTHOR), 2, "Все книги"))
+        // A tag may have the name that the core gives to books without a series.
+        assertEquals("Без серии", groupName(Group("Без серии", listOf(book(1)), by = ShelfGroup.TAG), 2, "Все книги"))
     }
 
     @Test

@@ -5,17 +5,22 @@
 pub mod books;
 pub mod catalog;
 pub mod cloud;
+pub mod drive;
 pub mod dropbox;
+pub mod edition;
 pub mod history;
 pub mod http;
 pub mod legacy;
 pub mod marks;
 pub mod moon;
+pub mod partner;
 pub mod progress;
 pub mod sample;
 pub mod search;
+pub mod session;
 pub mod shelf;
 pub mod statistics;
+pub mod trouble;
 pub mod updates;
 
 pub use progress::{Progress, Snapshot};

@@ -1,7 +1,7 @@
 //! The file of a book that is here: what it is, and what can be done with it. What cannot be taken back is asked in the same place, and
 //! the question says what goes and what stays. A book of the old program may have come without its file.
 use super::*;
-use crate::{app::Topic, cloud::Account};
+use crate::{cloud::Account, model::Away};
 
 /// Something waits for an answer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,7 +34,7 @@ fn size(bytes: u64) -> SharedString {
 }
 
 impl About {
-    pub(super) fn file(&self, index: usize, book: &Book, c: &Colours, cx: &mut Context<Self>) -> Div {
+    pub(super) fn file(&self, index: usize, book: &Book, c: &Colours, cx: &mut Context<Self>) -> Stateful<Div> {
         let today = clock::now().date;
         let facts = self.kit.model.read(cx).file(index);
         let line = |text: SharedString| say(500., 14., 20., text).text_color(c.quiet);
@@ -64,21 +64,25 @@ impl About {
             None => self.acts(index, missing, c, cx),
         };
         div()
+            .id("book-file")
+            .overflow_y_scroll()
             .absolute()
-            .left(px(FILE.0))
+            .left(px(FILE.0 - 24.))
             .top(px(0.))
-            .w(px(FILE.1))
+            .w(px(FILE.1 + 34.))
+            .pl(px(24.))
+            .pr(px(10.))
             .h_full()
             .pt(px(32.))
             .pb(px(EDGE))
             .flex()
             .flex_col()
-            .child(div().absolute().left(px(-24.)).top(px(EDGE)).bottom(px(EDGE)).w(px(1.)).bg(c.quiet.opacity(0.18)))
+            .child(div().absolute().left(px(0.)).top(px(EDGE)).bottom(px(EDGE)).w(px(1.)).bg(c.quiet.opacity(0.18)))
             .children(days)
             .child(div().flex_1())
             .child(figure(21., 24., t("about.file")).text_color(c.name))
             .children(told)
-            .child(div().mt(px(12.)).child(below))
+            .child(div().flex_none().mt(px(12.)).child(below))
     }
 
     /// Quiet lines, the harmless ones first. Without the file there is nothing to send, to show or to read anew.
@@ -99,22 +103,33 @@ impl About {
                 .child(glyph(sign, 18.))
                 .child(say(600., 15., 20., words).whitespace_nowrap())
         };
-        let cloud = self.kit.cloud.read(cx);
-        let (sending, sent, signed_in) = (cloud.sending(index), self.sent == Some(index), cloud.account() == Account::In);
-        let there = cloud.is_there(index, cx);
-        let send = match () {
-            _ if sending => act("send", CLOUD, t("about.sending"), false),
-            _ if sent => act("send", SYNC, t("about.sent"), false).text_color(c.soft),
-            _ if there => act("send", SYNC, t("about.there"), false),
-            _ => act("send", CLOUD, t("about.send"), true).on_click(cx.listener(move |this, _, window, cx| {
-                let kit = this.kit.clone();
-                if signed_in {
-                    kit.cloud.update(cx, |cloud, cx| cloud.send(index, cx));
-                } else {
-                    this.close(window, cx);
-                    kit.settings(Topic::Dropbox, window, cx);
-                }
-            })),
+        let clouds = self.kit.cloud.read(cx);
+        let updated = self.kit.model.read(cx).shelf().books.get(index).is_some_and(|book| clouds.has_update(&book.id));
+        // A line for each cloud that somebody is signed in to. Whoever is in none is led to where he can choose one.
+        let send = |cloud: Kind| {
+            let (id, words) = (if cloud == Kind::Drive { "send-drive" } else { "send" }, |key: &str| names::fill_of(cloud, key, &[]));
+            match () {
+                _ if clouds.sending(index, cloud) => act(id, CLOUD, words("about.sending"), false),
+                _ if self.sent.contains(&cloud) => act(id, SYNC, words("about.sent"), false).text_color(c.soft),
+                _ if clouds.is_there(index, cloud, cx) => act(id, SYNC, words("about.there"), false),
+                _ => act(id, CLOUD, words("about.send"), true).on_click(cx.listener(move |this, _, window, cx| {
+                    let kit = this.kit.clone();
+                    if kit.cloud.read(cx).account(cloud) == Account::In {
+                        kit.cloud.update(cx, |clouds, cx| clouds.send(index, cloud, cx));
+                    } else {
+                        this.close(window, cx);
+                        kit.clouds(Some(cloud), window, cx);
+                    }
+                })),
+            }
+        };
+        let send: Vec<_> = match (&clouds.connected()[..], &clouds.offered()[..]) {
+            ([], [only]) => vec![send(*only)],
+            ([], _) => vec![act("send", CLOUD, t("about.send.any"), true).on_click(cx.listener(|this, _, window, cx| {
+                this.close(window, cx);
+                this.kit.clone().clouds(None, window, cx);
+            }))],
+            (connected, _) => connected.iter().filter(|cloud| !updated || **cloud != Kind::Dropbox).map(|cloud| send(*cloud)).collect(),
         };
         let path = self.kit.model.read(cx).file(index).map(|facts| facts.path);
         let show = path.map(|path| act("show", FOLDER, t("about.show"), true).on_click(move |_, _, cx| start::reveal(&path, cx)));
@@ -138,22 +153,89 @@ impl About {
         };
         let off = act("off", MINUS, t("about.off"), true).on_click(ask(Question::TakeOff));
         let delete = act("delete", BIN, t("about.delete"), true).on_click(ask(Question::Delete));
-        let with_file = (!missing).then(|| div().child(send).children(show).child(anew));
+        let pick = act("edition", ANEW, t("ui.edition.pick"), true)
+            .on_click(cx.listener(move |this, _, window, cx| this.update_file(index, false, window, cx)));
+        let fetch = clouds.connected().contains(&Kind::Dropbox).then(|| {
+            act("edition-cloud", CLOUD, t(if updated { "ui.edition.available" } else { "ui.edition.fetch" }), true)
+                .when(updated, |line| line.text_color(c.name))
+                .on_click(cx.listener(move |this, _, window, cx| this.update_file(index, true, window, cx)))
+        });
+        let with_file = (!missing).then(|| div().children(send).children(show).child(pick).children(fetch).child(anew));
         div().mb(px(-6.)).children(with_file).child(off).child(delete)
+    }
+
+    pub(crate) fn update_file(&mut self, index: usize, remote: bool, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::model::{aside, lock};
+        use gpui::{PathPromptOptions, PromptLevel};
+        use orbit_core::{books, edition::Replacement, trouble::{Code, Trouble}};
+        let model = self.kit.model.clone();
+        let cloud = self.kit.cloud.clone();
+        let library = model.read(cx).library();
+        let shelf = model.read(cx).shelf();
+        let Some(book) = shelf.books.get(index).filter(|b| b.here()) else { return };
+        let id = book.id.clone();
+        let title = book.title.to_string();
+        let client = cloud.read(cx).edition_client(cx);
+        let paths = (!remote).then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None }));
+        window.spawn(cx, async move |cx| {
+            let path = match paths {
+                Some(paths) => {
+                    let Ok(Ok(Some(mut paths))) = paths.await else { return };
+                    let Some(path) = paths.pop() else { return };
+                    Some(path)
+                }
+                None => None,
+            };
+            let from = library.clone();
+            let task = aside("checking a book update", move || {
+                let device = lock(from.shelf()).device().to_owned();
+                let client = client(&device)?;
+                let bytes = path.as_deref().map(books::source_bytes).transpose()?;
+                let name = path.as_ref().and_then(|p| p.file_name()?.to_str()).unwrap_or("book");
+                let update = Replacement::prepare(from.shelf(), &id, client.as_deref(), bytes.map(|b| (name, b)))?;
+                Ok::<_, Trouble>((update, client))
+            });
+            let error = match task.await.unwrap_or_else(|| Err(Code::Inner.into())) {
+                Err(error) => error,
+                Ok((update, client)) => {
+                    let note = t(if update.text_changed() { "ui.edition.move" } else { "ui.edition.same" });
+                    let details = format!("{} ({})\n\n{note}", update.title(), size(update.size()));
+                    let yes = t(if update.publishes() { "ui.edition.publish" } else { "ui.edition.replace" });
+                    let no = t("ui.edition.cancel");
+                    if cx.prompt(PromptLevel::Warning, &title, Some(&details), &[no.as_ref(), yes.as_ref()]).await != Ok(1) {
+                        return;
+                    }
+                    let Ok(Some(task)) = cx.update(|_, cx| model.update(cx, |model, cx| {
+                        library.is(&model.library()).then(|| model.install_edition(update.id().into(), Some((update, client)), cx))
+                    })) else { return };
+                    match task.await {
+                        Ok(()) => {
+                            let _ = cx.update(|_, cx| cloud.update(cx, |cloud, cx| cloud.look(cx)));
+                            let _ = cx.prompt(PromptLevel::Info, &t("ui.edition.done"), None, &["OK"]).await;
+                            return;
+                        }
+                        Err(error) => error,
+                    }
+                }
+            };
+            let _ = cx.prompt(PromptLevel::Warning, &crate::told::told(&error), None, &["OK"]).await;
+        }).detach();
     }
 
     fn question(&self, index: usize, book: &Book, question: Question, c: &Colours, cx: &mut Context<Self>) -> Div {
         let (marks, cloud) = (book.marks.len(), self.kit.cloud.read(cx));
-        // A book that lies in Dropbox stays on the shelf: as one that can be fetched. So does one of the books folder, which comes first when it
+        // A book that lies in a cloud stays on the shelf: as one that can be fetched. So does one of the books folder, which comes first when it
         // lies in both. Its file goes when the book is deleted, but the same one may lie there once more.
         let goes = self.kit.model.read(cx).file(index).map(|facts| facts.path).filter(|_| question != Question::TakeOff);
-        let (there, in_folder) = (cloud.is_there(index, cx), cloud.is_in_folder(index, goes.as_deref(), cx));
+        let there = Away::of(Kind::ALL.into_iter().filter(|kind| cloud.is_there(index, *kind, cx)));
+        let (elsewhere, in_folder) = (there != Away::default(), cloud.is_in_folder(index, goes.as_deref(), cx));
+        let named = |key: &str| fill(key, &[("in", &names::within(there))]);
         let (what, about, yes) = match question {
             Question::TakeOff if in_folder => (t("about.off.ask"), t("about.off.how.folder"), t("about.off.yes")),
-            Question::TakeOff if there => (t("about.off.ask"), t("about.off.how.there"), t("about.off.yes")),
+            Question::TakeOff if elsewhere => (t("about.off.ask"), named("about.off.how.there"), t("about.off.yes")),
             Question::TakeOff => (t("about.off.ask"), t("about.off.how"), t("about.off.yes")),
             Question::Really if in_folder => (t("about.really.ask"), t("about.really.how.folder"), t("about.really.yes")),
-            Question::Really if there => (t("about.really.ask"), t("about.really.how.there"), t("about.really.yes")),
+            Question::Really if elsewhere => (t("about.really.ask"), named("about.really.how.there"), t("about.really.yes")),
             Question::Delete if marks > 0 => {
                 let marks = plural("ui.bookmarks", marks as u64);
                 (t("about.delete.ask"), fill("about.delete.how.marks", &[("marks", &marks)]), t("about.delete.yes"))

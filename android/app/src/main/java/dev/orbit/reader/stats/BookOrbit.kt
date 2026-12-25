@@ -52,6 +52,7 @@ import dev.orbit.reader.library.Book
 import dev.orbit.reader.look.LocalTints
 import dev.orbit.reader.look.coverFilter
 import dev.orbit.reader.look.figureLetters
+import dev.orbit.reader.say.t
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -80,7 +81,7 @@ internal fun BookOrbit(
     /** Shared with [ChapterMap]: the chosen chapter lies on the orbit too, and a finger on the ring chooses one. */
     cursor: ChapterCursor? = null,
     /** What a tap on the cover does, and how it is called. */
-    onCover: (() -> Unit)? = null, coverLabel: String = "Читать",
+    onCover: (() -> Unit)? = null, coverLabel: String = t("ui.read"),
     /** Whose cover it is: it gives the drawn one its colours, and a light one is turned down, or it would outshine its lamp. */
     book: Book = remember(title) { bareBook(title, title, "", "", "") },
 ) {
@@ -103,14 +104,15 @@ internal fun BookOrbit(
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(4)
     val label = remember(done, share, size, cover, finished, tones, density, measurer) {
-        if (finished || share <= 0f) null else with(density) { percentLabel(measurer, "$done$NBSP%", tones.glow, share, size, ring, cover, unit) }
+        if (finished || share <= 0f) null else with(density) { percentLabel(measurer, t("ui.percent", "n" to done), tones.glow, share, size, ring, cover, unit) }
     }
 
     // The lamp runs along its orbit to the place of the reader when the page opens.
     val grown = remember { Animatable(if (tones.eink) 1f else 0f) }
     LaunchedEffect(Unit) { grown.animateTo(1f, arriving()) }
 
-    val said = "$title, " + if (finished) "прочитана" else if (percent <= 0f) "не начата" else "прочитано $done$NBSP%"
+    val said = if (finished) t("app.charts.book.finished.spoken", "title" to title) else if (percent <= 0f) t("app.charts.book.unread.spoken", "title" to title)
+    else t("app.charts.book.part.spoken", "title" to title, "percent" to t("ui.percent", "n" to done))
     Box(
         modifier
             .size(size)
@@ -287,7 +289,7 @@ private fun OrbitCover(cover: Cover, book: Book, tones: BookTones, modifier: Mod
         .clip(shape)
         .then(
             if (open == null) Modifier
-            else Modifier.clickable(onClickLabel = label, role = Role.Button, onClick = open).semantics { contentDescription = "${book.title}, обложка" }
+            else Modifier.clickable(onClickLabel = label, role = Role.Button, onClick = open).semantics { contentDescription = t("app.charts.book.cover.spoken", "title" to book.title) }
         )
         .background(tones.inks.night.floor)
         // A thin edge of light, or a black cover would sink into the night.

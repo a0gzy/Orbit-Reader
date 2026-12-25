@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.orbit.reader.core.ReportBook
+import dev.orbit.reader.say.t
 
 // What opens in place when a piece of a chart is chosen: a band behind the piece runs down into a panel, and the two are
 // one shape. A day of a week or a month and a month of a year open alike.
@@ -119,7 +120,7 @@ internal fun Unfold(open: Boolean, modifier: Modifier = Modifier, content: @Comp
 internal class PanelTitle(val whole: String, val short: String = whole, val widest: String = short)
 
 /** Hardly any day and any month has a longer line of numbers. */
-private val LONG_AMOUNTS = amounts(24 * 3600.0 + 1200, 555_555)
+private fun longAmounts() = amounts(24 * 3600.0 + 1200, 555_555)
 
 /**
  * The panel itself: what it is, how much was read, the way inside, and the books. It has the same height whatever is
@@ -161,7 +162,7 @@ internal fun OpenPanel(
                 Modifier.fillMaxHeight().clip(RoundedCornerShape(TOUCH_ROUND)).clickable(enabled = open != null, role = Role.Button) { open?.invoke() }
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
-            ) { LinkWords("ещё$NBSP${books.size - 2}") }
+            ) { LinkWords(t("app.stats.books.more.button", "n" to books.size - 2)) }
         }
     }
 }
@@ -188,7 +189,7 @@ private fun PanelHead(title: PanelTitle, detail: String, action: String?, link: 
     fun wide(text: String, style: TextStyle) = measurer.measure(text, style, softWrap = false).size.width
     // Not by the title that stands here now: the height may not change under a running finger.
     val beside = wide(title.widest, heading) <= room.second
-    val lines = if (wide(LONG_AMOUNTS, numbers) <= room.first) 1 else 2
+    val lines = if (wide(longAmounts(), numbers) <= room.first) 1 else 2
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val fits = wide(title.whole, heading) <= if (beside) room.second else room.first
@@ -211,7 +212,7 @@ private fun SmallBook(book: ReportBook, row: List<String>, modifier: Modifier, o
         modifier
             .fillMaxHeight()
             .clip(RoundedCornerShape(TOUCH_ROUND))
-            .clickable(onClickLabel = "О книге", role = Role.Button, onClick = open)
+            .clickable(onClickLabel = t("ui.about"), role = Role.Button, onClick = open)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

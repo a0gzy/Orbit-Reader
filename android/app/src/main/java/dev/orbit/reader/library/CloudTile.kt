@@ -70,6 +70,7 @@ import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.titleLetters
 import dev.orbit.reader.look.turning
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.DrawnCover
 import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.rememberCover
@@ -89,16 +90,16 @@ internal fun stateOf(one: CloudFile, fetches: Fetches): FileState = when {
 
 /** The words for it beside its sign: short, for on a phone there is not much room. */
 internal fun stateWords(state: FileState, size: ULong): String = when (state) {
-    FileState.Coming -> "скачиваем"
-    FileState.Waiting -> "в${NBSP}очереди"
-    FileState.Here -> "на${NBSP}полке"
+    FileState.Coming -> t("app.cloud.file.coming")
+    FileState.Waiting -> t("app.cloud.file.waiting")
+    FileState.Here -> t("app.cloud.file.here")
     else -> megabytes(size)
 }
 
 /** The series, or the author: what tells a book from others of the same name. Its number stands before it, see [volumeOf]. */
 internal fun originOf(book: Book): String = book.series.ifEmpty { book.author }
 
-internal fun volumeOf(book: Book): String = if (book.series.isEmpty() || book.number.isEmpty()) "" else "Книга$NBSP${book.number}"
+internal fun volumeOf(book: Book): String = if (book.series.isEmpty() || book.number.isEmpty()) "" else t("app.cloud.file.volume", "n" to book.number)
 
 /** A book of the folder: a press on it reads it, and one on its sign only brings it. The cover stays clean, everything about it is said below. */
 @Composable
@@ -124,7 +125,7 @@ internal fun FileTile(
     val pressed by silent.collectIsPressedAsState()
     Column(
         // The words belong to the cover: a press on them does the same.
-        modifier.fillMaxWidth().clickable(silent, null, role = Role.Button, onClickLabel = if (here) "Читать" else "Скачать и${NBSP}читать") { press(one) }
+        modifier.fillMaxWidth().clickable(silent, null, role = Role.Button, onClickLabel = if (here) t("app.cloud.file.read.spoken") else t("app.cloud.file.fetch.read.spoken")) { press(one) }
             .semantics(mergeDescendants = true) { contentDescription = listOf(book.name, number, origin, words, trouble.orEmpty()).filter { it.isNotEmpty() }.joinToString(", ") }
     ) {
         FileCover(one, here, pressed, Modifier.fillMaxWidth().height(high))
@@ -140,7 +141,7 @@ internal fun FileTile(
         Column(Modifier.fillMaxWidth().padding(top = if (new) 4.dp else 1.dp).clearAndSetSemantics { }) {
             FileTitle(book.name, wide)
             if (origin.isNotEmpty()) Words(origin, sayLetters(12.5f, FontWeight.Medium), Modifier.padding(top = 1.dp), maxLines = 1) { quiet }
-            else if (looking) Words("Читаем обложку", sayLetters(12.5f, FontWeight.Medium), Modifier.padding(top = 1.dp), maxLines = 1) { quiet }
+            else if (looking) Words(t("app.cloud.file.cover"), sayLetters(12.5f, FontWeight.Medium), Modifier.padding(top = 1.dp), maxLines = 1) { quiet }
             if (trouble != null) Words(trouble, sayLetters(12.5f), Modifier.padding(top = 3.dp), maxLines = 4) { wrong }
         }
     }
@@ -189,11 +190,11 @@ private fun FileCover(one: CloudFile, here: Boolean, pressed: Boolean, modifier:
 private fun FileSign(state: FileState, fetch: () -> Unit, drop: () -> Unit) {
     val look = LocalLook.current
     val label = when (state) {
-        FileState.New -> "Только скачать"
-        FileState.Failed -> "Скачать ещё раз"
-        FileState.Waiting -> "Не скачивать"
-        FileState.Coming -> "Скачивается"
-        FileState.Here -> "На${NBSP}полке"
+        FileState.New -> t("app.cloud.file.fetch.spoken")
+        FileState.Failed -> t("app.cloud.file.again.spoken")
+        FileState.Waiting -> t("app.cloud.file.stop.spoken")
+        FileState.Coming -> t("app.cloud.file.coming.spoken")
+        FileState.Here -> t("app.cloud.file.here.spoken")
     }
     val act = if (state == FileState.Waiting) drop else if (state == FileState.New || state == FileState.Failed) fetch else null
     Box(
@@ -298,9 +299,9 @@ internal fun GroupHead(
 
 /** What the head of the new books tells: how many have come and how many have not while they come, and how much there is to bring before. */
 internal fun fetchWords(asked: Int, came: Int, missed: Int, busy: Boolean, left: Int, size: ULong): String = when {
-    busy || missed > 0 -> "Скачано $came из${NBSP}$asked" + if (missed > 0) ", не${NBSP}вышло $missed" else ""
-    left == 0 -> "Все уже на${NBSP}полке"
-    else -> "Всего ${megabytes(size)}"
+    busy || missed > 0 -> if (missed > 0) t("app.cloud.fetch.came.missed", "n" to came, "all" to asked, "missed" to missed) else t("app.cloud.fetch.came", "n" to came, "all" to asked)
+    left == 0 -> t("app.cloud.fetch.none")
+    else -> t("app.cloud.fetch.size", "size" to megabytes(size))
 }
 
 /** The new books of the folder and the one button of the page: bring all of them. While they come the arc tells how far it is. */
@@ -315,13 +316,13 @@ internal fun NewHead(new: List<CloudFile>, fetches: Fetches, phone: Boolean, abl
     val about = fetchWords(fetches.asked, fetches.came, fetches.missed, busy, missing.size, missing.sumOf { it.file.size.toLong() }.toULong())
     // While something is coming the arc shows it from the first moment on; when nothing is left it is that of the books on the shelf.
     GroupHead(
-        "Новые", new.size, { if (busy) lit.value.coerceAtLeast(0.012f) else if (missing.isEmpty()) 1f else 0f }, dot = busy, about = about, near = !phone
+        t("app.cloud.files.new"), new.size, { if (busy) lit.value.coerceAtLeast(0.012f) else if (missing.isEmpty()) 1f else 0f }, dot = busy, about = about, near = !phone
     ) {
         val left = missing.filter { it.book.id !in fetches.coming && it.book.id !in fetches.waiting }
-        val words = if (left.size == 1) "Скачать" else if (left.size == new.size) "Скачать все" else "Скачать остальные"
+        val words = if (left.size == 1) t("app.cloud.fetch.one") else if (left.size == new.size) t("app.cloud.fetch.all") else t("app.cloud.fetch.rest")
         when {
             !able -> {}
-            fetches.waiting.isNotEmpty() -> SoftButton("Остановить", sign = Signs.STOP, high = 46.dp) { fetches.stop() }
+            fetches.waiting.isNotEmpty() -> SoftButton(t("app.cloud.fetch.stop"), sign = Signs.STOP, high = 46.dp) { fetches.stop() }
             left.isNotEmpty() -> LampButton(words, sign = Signs.FETCH, high = 46.dp, large = false) { for (one in left) fetches.fetch(one.book) }
         }
     }

@@ -80,7 +80,7 @@ class DownloadTest {
         fetch()
         "none"
     } catch (failure: Exception) {
-        troubleTold(failure)
+        failed(failure).why
     }
 
     @Test
@@ -135,7 +135,7 @@ class DownloadTest {
         assertEquals("GitHub ответил ошибкой 503, попробуйте позже", failure())
         server.stop(0)
         assertEquals("Нет связи с GitHub", failure())
-        assertEquals("На устройстве не хватает места", troubleTold(IOException("write failed: ENOSPC (No space left on device)")))
+        assertEquals("На устройстве не хватает места", failed(IOException("write failed: ENOSPC (No space left on device)")).why)
         assertFalse(file.exists())
     }
 

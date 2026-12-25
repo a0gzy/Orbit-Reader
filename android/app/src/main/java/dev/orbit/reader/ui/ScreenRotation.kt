@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.orbit.reader.data.ScreenLock
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.say.t
 import kotlinx.coroutines.delay
 
 /**
@@ -74,13 +75,13 @@ fun toggleScreenLock(settings: Settings, now: Configuration) {
 
 /** What a tap on the button will do. */
 fun lockLabel(lock: ScreenLock): String =
-    if (lock == ScreenLock.Free) "Закрепить ориентацию экрана" else "Разрешить поворот экрана"
+    if (lock == ScreenLock.Free) t("app.charts.screen.lock.button") else t("app.charts.screen.free.button")
 
 /** What a tap on the button has just done, in words. */
 fun screenLockText(lock: ScreenLock): String = when (lock) {
-    ScreenLock.Free -> "Экран снова поворачивается"
-    ScreenLock.Portrait -> "Экран закреплён вертикально"
-    ScreenLock.Landscape -> "Экран закреплён горизонтально"
+    ScreenLock.Free -> t("app.charts.screen.free.done")
+    ScreenLock.Portrait -> t("app.charts.screen.upright.done")
+    ScreenLock.Landscape -> t("app.charts.screen.sideways.done")
 }
 
 /** Lets the turn of the screen come to its end before it is frozen. */

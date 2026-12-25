@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import dev.orbit.reader.core.ReadingReport
 import dev.orbit.reader.core.ReportBar
+import dev.orbit.reader.say.decimal
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 
 /** One year of columns: a place for each month, null where the report says nothing. */
@@ -61,12 +63,10 @@ internal fun yearsOfMonths(bars: List<ReportBar>): List<YearOfMonths> {
     return years.map { year -> YearOfMonths(year, (1..12).map { byMonth[year * 100 + it] }) }
 }
 
-internal val MONTH_WORDS = (1..12).map { monthTitle(200000 + it).substringBefore(NBSP).lowercase() }
-
 private fun ReportBar.amount(byWords: Boolean): Double = if (byWords) words.toDouble() else seconds
 
 /** What the figures over the columns count, as the heading of the part. */
-internal fun monthsHeading(byWords: Boolean): String = if (byWords) "Тысячи слов по${NBSP}месяцам" else "Часы по${NBSP}месяцам"
+internal fun monthsHeading(byWords: Boolean): String = if (byWords) t("app.stats.months.words") else t("app.stats.months.time")
 
 /** The month that is open where there is room for one from the start: the best. Of several years none, it would tear their rows apart. */
 internal fun bestMonth(report: ReadingReport, byWords: Boolean): Set<Int> {
@@ -111,7 +111,7 @@ internal fun MonthColumns(
                 OpenPanel(
                     // September has the longest name.
                     title = PanelTitle(monthTitle(month), widest = monthTitle(row.year * 100 + 9)), detail = amounts(bar.seconds, bar.words.toLong()),
-                    action = "Открыть месяц", open = if (bar.seconds > 0) ({ onOpenMonth(month) }) else null,
+                    action = t("app.stats.month.open.button"), open = if (bar.seconds > 0) ({ onOpenMonth(month) }) else null,
                     books = remember(report, bar) { booksOf(report, bar) }, about = onBook
                 )
             }
@@ -123,7 +123,7 @@ internal fun MonthColumns(
 private fun YearHead(row: YearOfMonths, byWords: Boolean, open: ((Int) -> Unit)?) {
     val inks = LocalInks.current
     val touch = if (open == null) Modifier
-    else Modifier.clickable(role = Role.Button, onClickLabel = "Открыть год") { open(row.year) }
+    else Modifier.clickable(role = Role.Button, onClickLabel = t("app.stats.year.open.spoken")) { open(row.year) }
     Row(
         Modifier.clip(RoundedCornerShape(TOUCH_ROUND)).then(touch).heightIn(min = 48.dp).padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -142,8 +142,7 @@ internal fun monthFigure(seconds: Double, words: Long, byWords: Boolean): String
     val value = if (byWords) words / 1000.0 else seconds / 3600
     return when {
         value <= 0 -> ""
-        value < 0.05 -> "0,1"
-        value < 9.95 -> short(Math.round(value * 10) / 10.0)
+        value < 9.95 -> decimal(value.coerceAtLeast(0.1))
         else -> grouped(Math.round(value))
     }
 }
@@ -218,8 +217,8 @@ private fun MonthRow(
     fun key(place: Int) = row.year * 100 + place + 1
     val read = remember(row) { row.bars.indices.filter { (row.bars[it]?.seconds ?: 0.0) > 0 } }
     val said = remember(row) {
-        "Чтение по${NBSP}месяцам ${row.year}${NBSP}года: " +
-            read.joinToString { "${MONTH_WORDS[it]} ${duration(row.bars[it]?.seconds ?: 0.0)}" }
+        val months = read.map { t("app.stats.months.spoken.one", "month" to monthName(it + 1), "time" to duration(row.bars[it]?.seconds ?: 0.0)) }
+        t("app.stats.months.spoken", "year" to row.year, "months" to months.listed())
     }
     val chosen = if (picked == null) -1 else picked % 100 - 1
     // The column that speaks: the chosen one, or the best while none is chosen in any year.
@@ -234,7 +233,7 @@ private fun MonthRow(
                 .ownsEdge(with(density) { high.toPx() })
                 .semantics {
                     contentDescription = said
-                    customActions = read.map { CustomAccessibilityAction("Выбрать ${MONTH_WORDS[it]}") { pick(key(it), false); true } }
+                    customActions = read.map { CustomAccessibilityAction(t("app.stats.month.choose.spoken", "month" to monthName(it + 1))) { pick(key(it), false); true } }
                 }
                 .scrubPieces(chosen, at = { point -> read.minByOrNull { abs((it + 0.5f) * slot - point.x) } ?: -1 }) { place, tapped ->
                     pick(key(place), tapped)

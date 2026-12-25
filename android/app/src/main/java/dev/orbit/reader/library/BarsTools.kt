@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.ShelfGroup
 import dev.orbit.reader.core.ShelfSort
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.data.inClouds
 import dev.orbit.reader.look.Choice
 import dev.orbit.reader.look.Drawer
 import dev.orbit.reader.look.Line
@@ -73,17 +74,19 @@ import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
+import dev.orbit.reader.say.sentence
+import dev.orbit.reader.say.t
 
 // The line of tools at the foot: by what the books stand together, which of them are shown, in what order, as spines or as covers.
 
 internal fun groupWords(group: ShelfGroup): String = when (group) {
-    ShelfGroup.ALL -> "Все книги"
-    ShelfGroup.FAVORITES -> "Избранное"
-    ShelfGroup.SERIES -> "Серии"
-    ShelfGroup.AUTHOR -> "Авторы"
-    ShelfGroup.TAG -> "Теги"
-    ShelfGroup.RATING -> "Оценки"
-    ShelfGroup.FORMAT -> "Формат"
+    ShelfGroup.ALL -> t("ui.books.all")
+    ShelfGroup.FAVORITES -> t("ui.group.favorites")
+    ShelfGroup.SERIES -> t("ui.group.series")
+    ShelfGroup.AUTHOR -> t("ui.group.authors")
+    ShelfGroup.TAG -> t("ui.group.tags")
+    ShelfGroup.RATING -> t("app.library.tools.ratings")
+    ShelfGroup.FORMAT -> t("app.library.tools.format")
 }
 
 /** In the order in which they are used. */
@@ -92,15 +95,21 @@ private val GROUPS = listOf(ShelfGroup.ALL, ShelfGroup.SERIES, ShelfGroup.AUTHOR
 private val RARE = setOf(ShelfGroup.RATING, ShelfGroup.FORMAT)
 
 internal fun sortWords(sort: ShelfSort): String = when (sort) {
-    ShelfSort.RECENT -> "Сначала недавние"
-    ShelfSort.TITLE -> "По названию"
-    ShelfSort.AUTHOR -> "По автору"
-    ShelfSort.ADDED -> "По дате добавления"
-    ShelfSort.PROGRESS -> "По прочитанному"
+    ShelfSort.RECENT -> t("ui.sort.recent")
+    ShelfSort.TITLE -> t("ui.sort.title")
+    ShelfSort.AUTHOR -> t("ui.sort.author")
+    ShelfSort.ADDED -> t("ui.sort.added")
+    ShelfSort.PROGRESS -> t("ui.sort.progress")
 }
 
 internal val KINDS = listOf(Settings.UNREAD, Settings.READING, Settings.FINISHED)
-internal val KIND_WORDS = listOf("Неначатые", "Читаю", "Прочитанные")
+
+/** What the books of one of these [KINDS] are called. `inside`: after other words, "Избранное, не начатые". */
+internal fun kindWords(kind: Int, inside: Boolean = false): String = when (kind) {
+    0 -> if (inside) t("app.library.shelf.unread.in") else t("ui.states.unread")
+    1 -> if (inside) t("app.library.shelf.reading.in") else t("ui.states.reading")
+    else -> if (inside) t("app.library.shelf.finished.in") else t("ui.states.finished")
+}
 
 /** The filters: from all states the first press leaves one; further ones are added and taken away; without any there are all again. */
 internal fun onlyThese(shown: List<Boolean>, which: Int): List<Boolean> {
@@ -176,7 +185,7 @@ internal fun lineGap(words: List<Float>, first: Float, room: Float): Float {
     return 0f
 }
 
-/** The tools of the shelf at the foot of the screen. `onlyCloud`: just the books that wait in Dropbox are shown. */
+/** The tools of the shelf at the foot of the screen. `onlyCloud`: just the books that wait in the clouds are shown. */
 @Composable
 fun ToolsBar(
     frame: Frame, shelf: Shelf, settings: Settings, state: ShelfState, modifier: Modifier = Modifier, onlyCloud: Boolean = false, showCloud: (Boolean) -> Unit = {},
@@ -190,10 +199,10 @@ fun ToolsBar(
         fun choice(words: String, count: Int? = null, sign: Boolean = false): Float =
             width(words) + 28f + (if (sign) 25f else 0f) + if (count != null) 7f + "$count".length * 9.5f * letters else 0f
         fun all(of: Collection<ShelfGroup>) = of.map { choice(groupWords(it)) }.sum()
-        fun states(words: Boolean) = KINDS.indices.map { choice(if (words) KIND_WORDS[it] else "", numberOf(it, counts), true) + if (words) 4f else 0f }.sum()
+        fun states(words: Boolean) = KINDS.indices.map { choice(if (words) kindWords(it) else "", numberOf(it, counts), true) + if (words) 4f else 0f }.sum()
         toolsPlan(
             frame.tools.width, phone, groups = all(GROUPS), rare = all(RARE), more = 62f,
-            cloud = if (counts.cloud > 0) choice("В Dropbox", counts.cloud, true) + 10f else 0f,
+            cloud = if (counts.cloud > 0) choice(sentence(inClouds(counts.where)), counts.cloud, true) + 10f else 0f,
             states = states(words = true), signs = states(words = false), order = choice(sortWords(settings.shelfSort)) + 16f,
         )
     }
@@ -234,7 +243,7 @@ fun ToolsBar(
                 Choice(groupWords(one), on, (if (first < 0f) Modifier.offset(first.dp) else Modifier).padding(end = gap.dp).then(spot), high = 38.dp) { group(one) }
             }
             if (few) RareGroups(settings.shelfGroup, Modifier.offset(first.dp), ::group)
-            if (counts.cloud > 0 || onlyCloud) WaitingChoice(onlyCloud, counts.cloud, 38.dp, Modifier.padding(start = 6.dp), showCloud)
+            if (counts.cloud > 0 || onlyCloud) WaitingChoice(onlyCloud, counts, 38.dp, Modifier.padding(start = 6.dp), showCloud)
             if (line) {
                 Spacer(Modifier.width(8.dp))
                 States(settings, counts, state, words = true)
@@ -246,7 +255,7 @@ fun ToolsBar(
         else OrderButton(settings, state, words = plan != ToolsPlan.Least)
         val grid = settings.shelfGrid
         val edge = if (line) Modifier.padding(end = 4.dp) else Modifier.offset(12.dp)
-        RoundButton(if (grid) Signs.SHELF else Signs.GRID, if (grid) "Корешки" else "Обложки", edge, signSize = 22.dp) { settings.shelfGrid = !grid }
+        RoundButton(if (grid) Signs.SHELF else Signs.GRID, if (grid) t("app.library.tools.spines") else t("app.library.tools.covers"), edge, signSize = 22.dp) { settings.shelfGrid = !grid }
     }
     if (opened) ToolsDrawer(shelf, settings, state, onlyCloud, showCloud) { opened = false }
 }
@@ -267,7 +276,7 @@ internal fun DrawerButton(hides: Boolean, modifier: Modifier = Modifier, size: D
         drawContent()
         if (hides) drawCircle(look.now.lamp, 3.6f.dp.toPx(), Offset(center.x + 10.dp.toPx(), center.y - 9.dp.toPx()))
     }
-    RoundButton(DRAWER_SIGN, if (hides) "Полка, часть книг скрыта" else "Полка", modifier.then(lamp), size = size, signSize = 22.dp, action = action)
+    RoundButton(DRAWER_SIGN, if (hides) t("app.library.shelf.hides.spoken") else t("app.library.shelf"), modifier.then(lamp), size = size, signSize = 22.dp, action = action)
 }
 
 /** What scrolls sideways fades where it goes on. */
@@ -291,12 +300,12 @@ private fun Modifier.fadesAtEnds(at: () -> Float, most: () -> Float): Modifier =
 private fun States(settings: Settings, counts: Counts, state: ShelfState, words: Boolean) = Row(verticalAlignment = Alignment.CenterVertically) {
     for (index in KINDS.indices) {
         val on = settings.shows(KINDS[index])
-        val modifier = Modifier.padding(start = 4.dp).then(if (words) Modifier else Modifier.semantics { contentDescription = KIND_WORDS[index] })
+        val modifier = Modifier.padding(start = 4.dp).then(if (words) Modifier else Modifier.semantics { contentDescription = kindWords(index) })
         val action = {
             press(settings, index)
             state.toStart()
         }
-        if (words) Choice(KIND_WORDS[index], on, modifier, numberOf(index, counts), 38.dp, Role.Checkbox, { StateSign(index, on) }, action)
+        if (words) Choice(kindWords(index), on, modifier, numberOf(index, counts), 38.dp, Role.Checkbox, { StateSign(index, on) }, action)
         else SignChoice(on, modifier, numberOf(index, counts), { StateSign(index, on) }, action)
     }
 }
@@ -320,10 +329,10 @@ private fun SignChoice(on: Boolean, modifier: Modifier, count: Int, sign: @Compo
     }
 }
 
-/** Books that wait in Dropbox, and only they. */
+/** Books that wait in a cloud, and only they. */
 @Composable
-private fun WaitingChoice(on: Boolean, count: Int, high: Dp, modifier: Modifier, choose: (Boolean) -> Unit) =
-    Choice("В Dropbox", on, modifier, count, high, Role.Checkbox, { Sign(Signs.CLOUD, size = 19.dp) { if (on) text else quiet } }) { choose(!on) }
+private fun WaitingChoice(on: Boolean, counts: Counts, high: Dp, modifier: Modifier, choose: (Boolean) -> Unit) =
+    Choice(sentence(inClouds(counts.where)), on, modifier, counts.cloud, high, Role.Checkbox, { Sign(Signs.CLOUD, size = 19.dp) { if (on) text else quiet } }) { choose(!on) }
 
 @Composable
 private fun StateSign(kind: Int, on: Boolean) {
@@ -340,14 +349,14 @@ private fun RareGroups(now: ShelfGroup, modifier: Modifier, choose: (ShelfGroup)
     var at by remember { mutableStateOf<Rect?>(null) }
     var place by remember { mutableStateOf(Rect.Zero) }
     Stacked(modifier.onGloballyPositioned { place = it.boundsInWindow() }) {
-        Choice(if (now in RARE) groupWords(now) else "Ещё", now in RARE, high = 38.dp) { at = place }
+        Choice(if (now in RARE) groupWords(now) else t("app.library.tools.more"), now in RARE, high = 38.dp) { at = place }
     }
     at?.let { spot -> Menu(spot, { at = null }, RARE.map { group -> Line(groupWords(group), on = now == group) { choose(group) } }) }
 }
 
 private fun orderLines(settings: Settings, state: ShelfState): List<Line> = ShelfSort.entries.map { sort ->
     val on = settings.shelfSort == sort
-    Line(sortWords(sort), on = on, hint = if (on && settings.shelfGroup == ShelfGroup.SERIES) "В серии всё равно по номеру" else null) {
+    Line(sortWords(sort), on = on, hint = if (on && settings.shelfGroup == ShelfGroup.SERIES) t("app.library.tools.order.series.hint") else null) {
         settings.shelfSort = sort
         state.toStart()
     }
@@ -367,12 +376,12 @@ private fun OrderButton(settings: Settings, state: ShelfState, words: Boolean) {
                 .clip(RoundedCornerShape(19.dp))
                 .clickable(role = Role.Button) { at = place }
                 .padding(start = 14.dp, end = 8.dp)
-                .semantics { contentDescription = "Порядок: ${sortWords(settings.shelfSort)}" },
+                .semantics { contentDescription = t("app.library.tools.order.spoken", "order" to sortWords(settings.shelfSort)) },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Words(sortWords(settings.shelfSort), sayLetters(15f), maxLines = 1, softWrap = false) { quiet }
             Sign(Signs.DOWN, Modifier.padding(start = 2.dp), size = 18.dp)
-        } else RoundButton(ORDER_SIGN, "Порядок: ${sortWords(settings.shelfSort)}", size = 44.dp, signSize = 21.dp) { at = place }
+        } else RoundButton(ORDER_SIGN, t("app.library.tools.order.spoken", "order" to sortWords(settings.shelfSort)), size = 44.dp, signSize = 21.dp) { at = place }
     }
     at?.let { spot -> Menu(spot, { at = null }, orderLines(settings, state)) }
 }
@@ -380,10 +389,10 @@ private fun OrderButton(settings: Settings, state: ShelfState, words: Boolean) {
 /** All tools at once: on a phone, whose line shows only the first of them, or which has none. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ToolsDrawer(shelf: Shelf, settings: Settings, state: ShelfState, onlyCloud: Boolean, showCloud: (Boolean) -> Unit, close: () -> Unit) = Drawer("Полка", close) {
+internal fun ToolsDrawer(shelf: Shelf, settings: Settings, state: ShelfState, onlyCloud: Boolean, showCloud: (Boolean) -> Unit, close: () -> Unit) = Drawer(t("app.library.shelf"), close) {
     val counts = shelf.counts
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 18.dp)) {
-        Head("Группы")
+        Head(t("app.library.tools.groups"))
         FlowRow(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (one in GROUPS) Choice(groupWords(one), settings.shelfGroup == one, high = 42.dp) {
                 settings.shelfGroup = one
@@ -391,19 +400,19 @@ internal fun ToolsDrawer(shelf: Shelf, settings: Settings, state: ShelfState, on
                 state.toStart()
             }
         }
-        Head("Показать")
+        Head(t("app.library.tools.show"))
         FlowRow(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (index in KINDS.indices) {
                 val on = settings.shows(KINDS[index])
-                Choice(KIND_WORDS[index], on, Modifier.padding(end = 4.dp), numberOf(index, counts), 42.dp, Role.Checkbox, { StateSign(index, on) }) { press(settings, index) }
+                Choice(kindWords(index), on, Modifier.padding(end = 4.dp), numberOf(index, counts), 42.dp, Role.Checkbox, { StateSign(index, on) }) { press(settings, index) }
             }
-            if (counts.cloud > 0 || onlyCloud) WaitingChoice(onlyCloud, counts.cloud, 42.dp, Modifier, showCloud)
+            if (counts.cloud > 0 || onlyCloud) WaitingChoice(onlyCloud, counts, 42.dp, Modifier, showCloud)
         }
-        if (hidesBooks(settings, onlyCloud)) SoftButton("Показать все", Modifier.padding(start = 14.dp, top = 10.dp), high = 40.dp) {
+        if (hidesBooks(settings, onlyCloud)) SoftButton(t("app.library.tools.show.all"), Modifier.padding(start = 14.dp, top = 10.dp), high = 40.dp) {
             showCloud(false)
             KINDS.forEach { settings.setShows(it, true) }
         }
-        Head("Порядок")
+        Head(t("app.library.tools.order"))
         for (line in orderLines(settings, state)) Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.RadioButton) { line.action() }.heightIn(min = 44.dp).padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -411,9 +420,9 @@ internal fun ToolsDrawer(shelf: Shelf, settings: Settings, state: ShelfState, on
             Words(line.words, sayLetters(16f), Modifier.weight(1f)) { if (line.on) text else quiet }
             if (line.on) Sign(Signs.CHECK, size = 19.dp, line = 2.6f) { lamp }
         }
-        Head("Вид")
+        Head(t("app.library.tools.view"))
         Row {
-            for ((words, sign, grid) in listOf(Triple("Корешки", Signs.SHELF, false), Triple("Обложки", Signs.GRID, true))) {
+            for ((words, sign, grid) in listOf(Triple(t("app.library.tools.spines"), Signs.SHELF, false), Triple(t("app.library.tools.covers"), Signs.GRID, true))) {
                 val on = settings.shelfGrid == grid
                 Choice(words, on, high = 42.dp, sign = { Sign(sign, size = 19.dp) { if (on) text else quiet } }) { settings.shelfGrid = grid }
             }

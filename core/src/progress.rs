@@ -4,9 +4,15 @@ use crate::{
     history::{self, History},
     marks::{self, Marks},
     statistics::{ByBook, Counters},
+    trouble::{Code, Trouble},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Progress {
@@ -50,8 +56,12 @@ impl Progress {
     /// late are told apart by what is the same everywhere, so that all devices agree on
     /// one of them, in whatever order they meet: the one further on in the book.
     fn beats(&self, other: &Progress) -> bool {
+        self.rank(other).is_gt()
+    }
+
+    fn rank(&self, other: &Progress) -> Ordering {
         (self.read_at(), self.timed, self.chapter, self.offset, &self.device)
-            > (other.read_at(), other.timed, other.chapter, other.offset, &other.device)
+            .cmp(&(other.read_at(), other.timed, other.chapter, other.offset, &other.device))
     }
 }
 
@@ -75,10 +85,40 @@ pub struct Snapshot {
     pub marks: Marks,
 }
 
+impl Snapshot {
+    /// What two files say, as one: the same in whatever order and grouping they come, and however often. A page that waits for the others
+    /// gives way to the latest of them (`Shelf::give_way`), so what is heard in one round has to be joined before it is taken over.
+    pub fn join(mut self, other: Snapshot) -> Snapshot {
+        // Lists of older versions, also those in places that lose here.
+        for place in self.progress.iter().chain(&other.progress) {
+            marks::learn(&mut self.marks, &place.book_id, place.text(), &place.bookmarks);
+        }
+        // Two records may differ in nothing that decides.
+        let said = |place: &Progress| serde_json::to_string(place).unwrap_or_default();
+        let order = |one: &Progress, two: &Progress| two.rank(one).then_with(|| said(two).cmp(&said(one)));
+        self.progress.extend(other.progress);
+        // The latest one first, and of each text of a book only that: a place in the text that is read here must not vanish behind a later one
+        // that nobody here can go to.
+        self.progress.sort_by(order);
+        let mut known = BTreeSet::new();
+        self.progress.retain(|place| known.insert((place.book_id.clone(), place.text().to_owned())));
+        for (book, devices) in other.statistics {
+            let known = self.statistics.entry(book).or_default();
+            for (device, counters) in devices {
+                known.entry(device).or_default().merge(counters);
+            }
+        }
+        history::merge(&mut self.history, other.history);
+        marks::merge(&mut self.marks, other.marks);
+        crate::catalog::merge_edits(&mut self.edits, &other.edits);
+        self
+    }
+}
+
 /// Positions replaced by a newer one are kept, at most this many.
 pub const ARCHIVE_LIMIT: usize = 50;
 
-fn validate(v: Snapshot) -> Result<Snapshot, String> {
+fn validate(v: Snapshot) -> Result<Snapshot, Trouble> {
     if v.version != 1
         || v.progress
             .iter()
@@ -87,25 +127,25 @@ fn validate(v: Snapshot) -> Result<Snapshot, String> {
             .any(|s| !s.seconds.is_finite() || s.seconds < 0.0)
         || !history::valid(&v.history)
     {
-        return Err("Неподдерживаемый формат прогресса".into());
+        return Err(Code::ProgressUnknown.into());
     }
     Ok(v)
 }
 
-pub fn read_snapshot(path: &Path) -> Result<Snapshot, String> {
+pub fn read_snapshot(path: &Path) -> Result<Snapshot, Trouble> {
     let b = fs::read(path).map_err(|e| e.to_string())?;
     decode_snapshot(&b)
 }
 
-pub fn decode_snapshot(b: &[u8]) -> Result<Snapshot, String> {
+pub fn decode_snapshot(b: &[u8]) -> Result<Snapshot, Trouble> {
     if b.len() > 8_000_000 {
-        return Err("Файл прогресса слишком большой".into());
+        return Err(Code::ProgressTooLarge.into());
     }
-    validate(serde_json::from_slice(b).map_err(|e| e.to_string())?)
+    validate(serde_json::from_slice(b).map_err(|e| Trouble::new(Code::ProgressUnknown).because(e))?)
 }
 
 /// Validates a snapshot that was decoded by other means (an HTTP JSON body).
-pub fn checked_snapshot(v: Snapshot) -> Result<Snapshot, String> {
+pub fn checked_snapshot(v: Snapshot) -> Result<Snapshot, Trouble> {
     validate(v)
 }
 
@@ -116,6 +156,14 @@ pub fn archive(archive: &mut Vec<Progress>, old: Progress) {
         archive.push(old);
         let extra = archive.len().saturating_sub(ARCHIVE_LIMIT);
         archive.drain(..extra);
+    }
+}
+
+/// Remembers a position in another text of its book. Nobody here can go to it, so it takes no room from those that were really left, and
+/// is the first to go.
+fn set_aside(archive: &mut Vec<Progress>, foreign: Progress) {
+    if archive.len() < ARCHIVE_LIMIT && !archive.contains(&foreign) {
+        archive.insert(0, foreign);
     }
 }
 
@@ -234,9 +282,7 @@ impl Local<'_> {
             }
             if let Some(expected) = revisions.get(&remote.book_id) {
                 if remote.text_revision.as_ref() != Some(expected) {
-                    if !self.archive.contains(&remote) {
-                        self.archive.push(remote);
-                    }
+                    set_aside(self.archive, remote);
                     continue;
                 }
             }
@@ -264,33 +310,38 @@ impl Local<'_> {
     }
 }
 
-pub fn parse_po(s: &str) -> Result<(String, String), String> {
+/// A `.po` file that is written in another way than Moon+ Reader does it.
+fn no_position(why: &str) -> Trouble {
+    Trouble::new(Code::MoonUnreadable).because(why)
+}
+
+pub fn parse_po(s: &str) -> Result<(String, String), Trouble> {
     let (device, rest) = s
         .trim()
         .split_once('*')
-        .ok_or("Ожидается device*position|extra")?;
+        .ok_or_else(|| no_position("no device*position|extra"))?;
     let pos = rest;
     if device.is_empty() || pos.is_empty() {
-        return Err("Пустая позиция".into());
+        return Err(no_position("empty"));
     }
     legacy_coordinates(pos)?;
     Ok((device.into(), pos.into()))
 }
 
-pub fn legacy_coordinates(raw: &str) -> Result<(i64, i64, i64, i64), String> {
+pub fn legacy_coordinates(raw: &str) -> Result<(i64, i64, i64, i64), Trouble> {
     let (position, extra) = match raw.split_once('|') {
         Some((a, b)) => (
             a,
             Some(
                 b.parse::<i64>()
-                    .map_err(|_| "Некорректное дополнительное значение .po")?,
+                    .map_err(|_| no_position("the extra value is no number"))?,
             ),
         ),
         None => (raw, None),
     };
     let number = |s: &str| {
         s.parse::<i64>()
-            .map_err(|_| "Некорректная числовая позиция .po".to_string())
+            .map_err(|_| no_position("a place is no number"))
     };
     let (chapter, split, rest) = if let Some((prefix, rest)) = position.split_once('#') {
         let (chapter, split) = prefix.split_once('@').unwrap_or((prefix, "0"));
@@ -428,6 +479,67 @@ mod tests {
         state.archive.clear();
         state.local().merge(&revisions(), snapshot(vec![at("book", 4, 4, 70, "pc")]));
         assert!(state.archive.is_empty());
+    }
+
+    #[test]
+    fn files_say_the_same_joined_in_whatever_order_and_however_often() {
+        use rand::{rngs::StdRng, Rng, SeedableRng};
+        for seed in 0..300 {
+            let mut dice = StdRng::seed_from_u64(seed);
+            // Few times, places and devices, so that many of them meet.
+            let files: Vec<Snapshot> = (0..4).map(|_| {
+                let mut said = snapshot(vec![]);
+                for (book, text) in [("sea", "rev"), ("sea", "other"), ("lake", "rev")] {
+                    let device = ["pc", "phone", "tablet"][dice.gen_range(0..3)];
+                    let mut place = at(book, dice.gen_range(0..2), dice.gen_range(0..2), dice.gen_range(0..4), device);
+                    (place.timed, place.text_revision, place.percent) = (dice.gen(), Some(text.into()), dice.gen_range(0..3) as f32 / 4.);
+                    place.bookmarks = (0..3).map(|offset| (1, offset)).filter(|_| dice.gen()).collect();
+                    marks::set(&mut said.marks, book, text, (1, dice.gen_range(0..3)), dice.gen(), dice.gen_range(0..3));
+                    if dice.gen() {
+                        said.progress.push(place);
+                    }
+                    let counters = Counters { seconds: dice.gen_range(0..90) as f64 / 7., words: dice.gen_range(0..90) };
+                    said.statistics.entry(book.into()).or_default().insert(device.into(), counters);
+                    history::add(&mut said.history, book, device, 2026122200 + dice.gen_range(0..3), 6., dice.gen_range(0..9));
+                    let edits = crate::catalog::Edits { rating: dice.gen_range(0..5), updated_at: dice.gen_range(1..3), ..Default::default() };
+                    said.edits.insert(book.into(), edits);
+                }
+                said
+            }).collect();
+            let said = |joined: Snapshot| serde_json::to_string(&joined).unwrap();
+            let join = |order: &[usize]| order.iter().map(|n| files[*n].clone()).reduce(Snapshot::join).unwrap();
+            let all = said(join(&[0, 1, 2, 3]));
+            for order in [&[3, 2, 1, 0][..], &[1, 3, 0, 2], &[2, 2, 0, 3, 1, 0], &[0, 1, 2, 3, 3]] {
+                assert_eq!(said(join(order)), all, "{seed} {order:?}");
+            }
+            assert_eq!(said(join(&[0, 1]).join(join(&[2, 3]))), all, "{seed}");
+            // One for each text of a book, the latest first: whoever does not have the book takes that one.
+            let joined = join(&[0, 1, 2, 3]);
+            let texts: BTreeSet<_> = joined.progress.iter().map(|place| (place.book_id.as_str(), place.text())).collect();
+            assert_eq!(texts.len(), joined.progress.len());
+            assert!(joined.progress.windows(2).all(|two| !two[1].beats(&two[0])));
+        }
+    }
+
+    #[test]
+    fn places_in_another_text_take_no_room_from_those_that_were_left() {
+        let mut state = State::default();
+        for step in 0..10 {
+            state.local().merge(&revisions(), snapshot(vec![at("book", 1, step + 1, step as u64 + 1, "pc")]));
+        }
+        assert_eq!(state.archive.len(), 9);
+        let foreign = (0..60).map(|step| Progress { text_revision: Some("other".into()), ..at("book", 2, step + 1, 100, "phone") });
+        for place in foreign.collect::<Vec<_>>() {
+            for _ in 0..2 {
+                state.local().merge(&revisions(), snapshot(vec![place.clone()]));
+            }
+        }
+        assert_eq!(state.archive.len(), ARCHIVE_LIMIT);
+        assert_eq!(state.archive.iter().filter(|place| place.device == "pc").count(), 9);
+        for step in 10..60 {
+            state.local().merge(&revisions(), snapshot(vec![at("book", 1, step + 1, step as u64 + 1, "pc")]));
+        }
+        assert!(state.archive.len() == ARCHIVE_LIMIT && state.archive.iter().all(|place| place.device == "pc"));
     }
 
     #[test]

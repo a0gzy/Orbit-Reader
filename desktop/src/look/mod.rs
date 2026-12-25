@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `library`, `reader`, `stats`, `settings` | the screens, each with a folder of its own |
 //! | `about` | the page about a book, over the library and over the statistics |
-//! | `sync` | Dropbox: the sign in the bar with its layer, signing in |
+//! | `sync` | the clouds: the sign in the bar with its layer, signing in |
 //! | `palette`, `night`, `day` | colours of a cover, the night and the day that are made of them; the theme |
 //! | `measures` | looking at the covers, once and beside the window |
 //! | `eye` | what the eye sees: lightness, strength and hue of a colour, contrast |
@@ -39,8 +39,9 @@ mod sync;
 use crate::{
     app::{Kit, Screen},
     book::Unit,
+    cloud::names,
     keys,
-    model::{Away, Book, State},
+    model::{Book, State},
     ui::prelude::*,
 };
 pub use about::again;
@@ -86,7 +87,7 @@ pub const FETCH: &str = "M12 3V15M6.5 10L12 15.5L17.5 10M5 20.5H19";
 pub const SLIDERS: &str =
     "M4 7H13M19 7H20M4 17H5M11 17H20M13.2 7A2.8 2.8 0 1 1 18.8 7A2.8 2.8 0 1 1 13.2 7ZM5.2 17A2.8 2.8 0 1 1 10.8 17A2.8 2.8 0 1 1 5.2 17Z";
 pub const CLOUD: &str = "M7 18.5H17.5A4 4 0 0 0 18 10.6A6 6 0 0 0 6.6 9.8A4.4 4.4 0 0 0 7 18.5Z";
-/// A cloud with a tick: everything is the same here and in Dropbox.
+/// A cloud with a tick: everything is the same here and there.
 pub const SYNC: &str = "M7 18.5H17.5A4 4 0 0 0 18 10.6A6 6 0 0 0 6.6 9.8A4.4 4.4 0 0 0 7 18.5ZM9.2 13.6L11.4 15.6L15 11.6";
 /// A folder of this computer.
 pub const FOLDER: &str =
@@ -501,7 +502,7 @@ pub fn top_bar(passage: &Passage, c: &Night, extra: Vec<AnyElement>, seen: f32, 
     };
     let own = at(0., 0.).w_full().h(px(BAR)).opacity(seen).child(mark(MARGIN, 12., c));
     let own = own.child(places).child(lamp).child(settings).child(buttons);
-    // What the screen adds comes and goes with it. The last of it, the sign of Dropbox, stands on most screens at the same place.
+    // What the screen adds comes and goes with it. The last of it, the sign of the clouds, stands on most screens at the same place.
     let (count, comes) = (extra.len(), passage.comes());
     let extra = extra.into_iter().enumerate().map(|(n, one)| {
         let stays = n + 1 == count && passage.keeps_sign();
@@ -578,7 +579,7 @@ pub fn after(author: &str, words: SharedString) -> SharedString {
     match (author.is_empty(), words.is_empty()) {
         (true, _) => words,
         (false, true) => author.to_owned().into(),
-        _ => format!("{author}. {words}").into(),
+        _ => fill("look.after", &[("author", author), ("what", &words)]),
     }
 }
 
@@ -643,14 +644,19 @@ pub fn is_volume(book: &Book) -> bool {
     book.unit == Unit::Volume && part(book).is_some()
 }
 
+/// Whether a book lies in the books folder: nothing has to be downloaded.
+pub fn in_folder(book: &Book) -> bool {
+    book.away.is_some_and(|away| away.folder)
+}
+
 /// How far a book is read, or where it lies; `sentence` when it stands alone.
 pub fn state_words(book: &Book) -> SharedString {
     let volume = is_volume(book);
     match book.state {
         State::Unread => t(if volume { "ui.state.unread.volume" } else { "ui.state.unread" }),
         State::Finished => t(if volume { "ui.state.finished.volume" } else { "ui.state.finished" }),
-        State::Cloud if book.away == Some(Away::Folder) => t("ui.state.folder"),
-        State::Cloud => t("ui.state.cloud"),
+        State::Cloud if in_folder(book) => t("ui.state.folder"),
+        State::Cloud => names::within(book.away.unwrap_or_default()),
         State::Gone => t("ui.state.gone"),
         State::Reading => numbers::percent(book.percent),
     }

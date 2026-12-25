@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.orbit.reader.data.cloudsName
 import dev.orbit.reader.look.LampButton
 import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.PlainButton
@@ -42,7 +43,7 @@ import dev.orbit.reader.look.Words
 import dev.orbit.reader.look.answering
 import dev.orbit.reader.look.ground
 import dev.orbit.reader.look.sayLetters
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -76,7 +77,7 @@ internal fun SkySteps(path: OrbitPath, away: Boolean, frame: Frame, letters: Sky
         val leads by remember(path, side) { derivedStateOf { path.step(state.spot, side) != null } }
         val seen = if (leads) 1f else if (look.goal.eink) 0f else NOWHERE
         RoundButton(
-            if (side < 0) Signs.BEFORE else Signs.AFTER, if (side < 0) "Глава назад" else "Глава вперёд",
+            if (side < 0) Signs.BEFORE else Signs.AFTER, if (side < 0) t("app.library.sky.chapter.before.spoken") else t("app.library.sky.chapter.next.spoken"),
             Modifier
                 .absoluteOffset(x.dp, (y - STEP / 2).dp)
                 .graphicsLayer { alpha = (if (look.still) 1f else shown.value) * seen * state.sunk * state.round.light }
@@ -88,7 +89,7 @@ internal fun SkySteps(path: OrbitPath, away: Boolean, frame: Frame, letters: Sky
 
 /**
  * The one lamp of the page, and beside it a quiet way: to the page about the book, or back to the place of the reader. Without a `book` the lamp takes
- * in the first one, and the way leads to Dropbox. All of that is one pair of buttons that change their words and never their place.
+ * in the first one, and the way leads to the clouds. All of that is one pair of buttons that change their words and never their place.
  */
 @Composable
 internal fun SkyButtons(book: Book?, percent: Int, away: Boolean, frame: Frame, letters: SkyLetters, state: SkyState, acts: SkyActs) {
@@ -110,10 +111,10 @@ internal fun SkyButtons(book: Book?, percent: Int, away: Boolean, frame: Frame, 
             when {
                 // While it works the lamp is out: a quiet word, which nobody has to press.
                 busy -> Box(Modifier.height(letters.button.dp).padding(horizontal = letters.button.dp / 2).semantics { liveRegion = LiveRegionMode.Polite }, Alignment.Center) {
-                    val words = if (book == null) "Добавляем книгу…" else actOf(book, away, coming = true)
+                    val words = if (book == null) t("app.library.adding") else actOf(book, away, coming = true)
                     Words(words, sayLetters(if (large) 18f else 15.5f, FontWeight.Bold), maxLines = 1, softWrap = false)
                 }
-                book == null -> LampButton("Добавить книгу", sign = Signs.PLUS, high = letters.button.dp, large = large, action = acts.add)
+                book == null -> LampButton(t("ui.add"), sign = Signs.PLUS, high = letters.button.dp, large = large, action = acts.add)
                 else -> {
                     val sign = if (letters.narrow) null else if (book.here) Signs.ARROW else Signs.FETCH
                     LampButton(actOf(book, away, letters.narrow), sign = sign, high = letters.button.dp, large = large, action = acts.read)
@@ -122,16 +123,16 @@ internal fun SkyButtons(book: Book?, percent: Int, away: Boolean, frame: Frame, 
         }
         Spacer(Modifier.width(BESIDE.dp))
         // Nothing is known here about a book that is not here, but where it lies there are more of them.
-        val words = if (book == null || !book.here) "Dropbox" else if (away) backOf(book, percent) else "О${NBSP}книге"
-        val cloudInWords = if (book == null) letters.dropboxFits else letters.aboutFits
+        val words = if (book == null || !book.here) cloudsName(acts.clouds) else if (away) backOf(book, percent) else t("ui.about")
+        val cloudInWords = if (book == null) letters.cloudsFit else letters.aboutFits
         Aside(words, still) {
             when {
                 // On the smallest phones that lie there is only the way in the bar.
                 book == null && !letters.cloudFits -> {}
-                book == null || !book.here -> if (cloudInWords) PlainButton(words, sign = Signs.CLOUD, action = acts.dropbox) else RoundButton(Signs.CLOUD, words, action = acts.dropbox)
+                book == null || !book.here -> if (cloudInWords) PlainButton(words, sign = Signs.CLOUD, action = acts.toClouds) else RoundButton(Signs.CLOUD, words, action = acts.toClouds)
                 !away -> if (letters.aboutFits) PlainButton(words, action = acts.about) else RoundButton(Signs.ABOUT, words, action = acts.about)
                 letters.homeFits -> PlainButton(words, action = acts.home)
-                letters.percentFits -> PlainButton("$percent$NBSP%", Modifier.semantics { contentDescription = words }, Signs.RETURN, action = acts.home)
+                letters.percentFits -> PlainButton(t("ui.percent", "n" to percent), Modifier.semantics { contentDescription = words }, Signs.RETURN, action = acts.home)
                 else -> RoundButton(Signs.RETURN, words, action = acts.home)
             }
         }

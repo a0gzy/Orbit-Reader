@@ -11,7 +11,6 @@ use super::{
     *,
 };
 use crate::{
-    app::Topic,
     cloud::{Cloud, CloudEvent},
     look::{
         about::again,
@@ -72,20 +71,20 @@ fn columns(days: &[Day], undated: f64) -> Vec<Column> {
 /// What stands on the ground: figures and what they count, only those that are known. The time only when most of the book was read where
 /// somebody counted: otherwise "15 minutes" would be no truth about it.
 fn sums(days: &[Day], undated: f64, book: &Book) -> Vec<(SharedString, SharedString)> {
-    let split = |words: SharedString| match words.rsplit_once(char::is_whitespace) {
-        Some((number, rest)) => (number.to_owned().into(), rest.to_owned().into()),
-        None => (words, SharedString::default()),
+    let counted = |key: &str, n: usize| {
+        let [_, number, words] = counted(key, n as u64);
+        (number, words)
     };
-    let (counted, count) = (book.is_timed(), days.iter().filter(|day| is_read(day)).count());
+    let (timed, count) = (book.is_timed(), days.iter().filter(|day| is_read(day)).count());
     let mut sums = Vec::new();
-    if counted {
+    if timed {
         sums.push((numbers::span(book.spent), t("reader.end.read")));
     }
-    if counted && count > 0 && undated < 60. {
-        sums.push(split(plural("ui.days", count as u64)));
+    if timed && count > 0 && undated < 60. {
+        sums.push(counted("ui.days", count));
     }
     if sums.len() < 2 {
-        sums.push(split(plural("ui.chapters", book.chapter_count() as u64)));
+        sums.push(counted("ui.chapters", book.chapter_count()));
     }
     if book.words > 0 {
         sums.push((numbers::amount_short(book.words as u64), t("reader.end.words")));
@@ -294,8 +293,8 @@ impl Reading {
             if cloud.fetching(book).is_some() {
                 self.end.wish = None;
                 kit.cloud.update(cx, |cloud, cx| cloud.stop(book, cx));
-            } else if cloud.asks_who(book, cx) {
-                kit.settings(Topic::Dropbox, window, cx);
+            } else if let Some(wanted) = cloud.asks_who(book, cx) {
+                kit.clouds(Some(wanted), window, cx);
             } else {
                 self.end.wish = Some(book);
                 kit.fetch(book, cx);
@@ -520,7 +519,7 @@ impl Reading {
             Some((index, book)) => {
                 let comes = self.kit.cloud.read(cx).fetching(index);
                 let part = super::part(book);
-                let words = match (&part, book.here() || book.away == Some(Away::Folder)) {
+                let words = match (&part, book.here() || in_folder(book)) {
                     (Some(part), true) => fill("reader.end.go", &[("part", part)]),
                     (None, true) => t("reader.end.go.next"),
                     (Some(part), false) => fill("reader.end.fetch", &[("part", part)]),
@@ -690,7 +689,7 @@ impl Reading {
             let date = if column.from == column.to { day(column.from) } else { numbers::range(column.from, column.to, today) };
             let time = if column.seconds > 0. { numbers::span_of_seconds(column.seconds) } else { t("ui.not.read") };
             let (x, y) = line.at(middle(i), 0.);
-            let words = tag(c).child(say(600., 15., 20., format!("{date}, {time}")).whitespace_nowrap());
+            let words = tag(c).child(say(600., 15., 20., listed(&date, &time)).whitespace_nowrap());
             at((x - 160.).clamp(24., room().w - 344.), y - tall(i) - 46.).w(px(320.)).flex().justify_center().child(words)
         });
         let view = cx.entity();

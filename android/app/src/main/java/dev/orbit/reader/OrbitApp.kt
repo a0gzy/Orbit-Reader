@@ -4,18 +4,23 @@ import android.app.Application
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.data.Speech
 import dev.orbit.reader.library.CloudBooks
 import dev.orbit.reader.library.LibraryState
 import dev.orbit.reader.library.Renewal
 import dev.orbit.reader.look.Tints
 import dev.orbit.reader.reader.Fonts
+import dev.orbit.reader.say.Language
 import java.io.File
 import kotlinx.coroutines.MainScope
 
 class OrbitApp : Application() {
     /** The library of this device; a failure to open it is shown, not hidden. */
     val library: Result<OrbitLibrary> by lazy {
-        runCatching { OrbitLibrary.open(File(filesDir, "library").absolutePath, installation(), installedAt().toULong()) }
+        runCatching {
+            Speech.names()
+            OrbitLibrary.open(File(filesDir, LIBRARY).absolutePath, installation(), installedAt().toULong())
+        }
     }
 
     /**
@@ -49,6 +54,13 @@ class OrbitApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Whoever had the app before it could speak other languages goes on in Russian until he chooses; everybody else is spoken to as the system speaks.
+        if (!settings.languageKnown) settings.language = if (File(filesDir, LIBRARY).exists()) Language.Ru.code else ""
+        Speech.begin(settings)
         Fonts.prepare(this)
+    }
+
+    private companion object {
+        const val LIBRARY = "library"
     }
 }

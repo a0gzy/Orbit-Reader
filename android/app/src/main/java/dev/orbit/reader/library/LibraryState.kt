@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.orbit.reader.core.BookCard
 import dev.orbit.reader.core.BookMap
+import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.core.OrbitLibrary
 import dev.orbit.reader.core.ReportQuery
 import dev.orbit.reader.core.ReportSpan
@@ -14,12 +15,14 @@ import dev.orbit.reader.core.ShelfView
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Saver
 import dev.orbit.reader.data.Settings
+import dev.orbit.reader.data.inClouds
 import dev.orbit.reader.data.localDay
+import dev.orbit.reader.data.named
+import dev.orbit.reader.data.told
 import dev.orbit.reader.look.Tints
+import dev.orbit.reader.say.many
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.DONE
-import dev.orbit.reader.stats.NBSP
-import dev.orbit.reader.stats.counted
-import dev.orbit.reader.stats.plural
 import dev.orbit.reader.stats.readingMinutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -73,11 +76,11 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
         val colours = own.launch { tints.learn(told.values.map { it.face }) }
         withTimeoutOrNull(PATIENCE) { colours.join() }
         val ghosts = if (settings.shows(Settings.UNREAD) || onlyCloud) waiting.mapNotNull { told[it.id] }.filter { it.matches(query) } else emptyList()
-        val groups = withGhosts(sections.map { section -> Group(section.title, section.books.mapNotNull { told[it.id] }) }.filter { it.books.isNotEmpty() }, ghosts, settings.shelfGroup)
+        val groups = withGhosts(groupsOf(sections, view.group, told::get), ghosts, view.group)
         val finished = all.count { it.percent >= DONE }
         val reading = all.count { it.percent < DONE && it.started }
         books = told
-        shelf = Shelf(groups, Counts(all.size - finished - reading, reading, finished, waiting.size), known = true)
+        shelf = Shelf(groups, Counts(all.size - finished - reading, reading, finished, waiting.size, waiting.flatMapTo(LinkedHashSet()) { it.file!!.clouds }.ifEmpty { cloud.connected.mapTo(LinkedHashSet()) { it.kind } }), known = true)
         hang(chosen(all, last))
         today = readToday()
         // Last: at the first time the core reads the whole book for it and counts its words. The sky does not wait for that.
@@ -162,9 +165,9 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                problems[name] = failure.message ?: failure.toString()
+                problems[name] = told(failure)
             } catch (_: OutOfMemoryError) {
-                problems[name] = "для этого устройства файл слишком большой"
+                problems[name] = t("app.library.note.add.too.large.in")
             }
             refresh()
         } finally {
@@ -172,9 +175,9 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
         }
         return Added(
             came.map { it.id }, problems.keys, when {
-                problems.isNotEmpty() -> "Не удалось добавить: ${problems.entries.joinToString("; ") { (name, why) -> "$name: $why" }}"
-                came.size == 1 -> damageOf(came[0])?.let { "Книга добавлена, но $it" } ?: "Книга добавлена"
-                else -> "Добавлено книг: ${came.size}"
+                problems.isNotEmpty() -> t("app.library.note.add.failed", "files" to joined(problems.map { (name, why) -> t("app.library.note.add.failed.file", "name" to name, "why" to why) }))
+                came.size == 1 -> damageOf(came[0])?.let { t("app.library.note.added.damaged", "damage" to it) } ?: t("app.library.note.added")
+                else -> t("app.library.note.added.many", "n" to came.size)
             }
         )
     }
@@ -184,11 +187,11 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
         val words = try {
             withContext(Dispatchers.IO) { if (delete) library.removeBook(book.id) else library.hideBook(book.id) }
             files.left(book.id, hidden = !delete)
-            if (delete) "Книга удалена с устройства" else "Книга убрана с полки"
+            if (delete) t("app.library.note.removed.device") else t("app.library.note.removed")
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            "Не удалось убрать книгу: ${failure.message ?: failure}"
+            t("app.library.note.remove.failed", "why" to told(failure))
         }
         refresh()
         return words
@@ -196,31 +199,31 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
 
     /** Takes a book that waits in Dropbox off the shelf. */
     suspend fun putAway(book: Book): String {
-        book.file?.let { files.putAway(it.name) }
+        book.file?.let { files.putAway(it.key) }
         if (settings.skyBook == book.id) settings.skyBook = ""
         refresh()
-        return "«${book.name}» убрана с полки, файл остался в Dropbox"
+        return t("app.library.note.removed.cloud", "title" to book.name, "in" to inClouds(book.file?.clouds.orEmpty()))
     }
 
     suspend fun like(book: Book): String? = try {
         withContext(Dispatchers.IO) { library.editBook(book.id, library.bookInfo(book.id).card.asEdit().apply { favorite = !book.liked }) }
         refresh()
-        if (book.liked) "«${book.name}» больше не в избранном" else "«${book.name}» теперь в избранном"
+        if (book.liked) t("app.library.note.liked.off", "title" to book.name) else t("app.library.note.liked", "title" to book.name)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        failure.message ?: failure.toString()
+        told(failure)
     }
 
-    suspend fun upload(book: Book): String = withContext(Dispatchers.IO) { runCatching { library.uploadToDropbox(cloud.config(), cloud.token(), book.id) } }
-        .fold({ "«$it» сохранена в Dropbox" }, { "Не удалось сохранить в Dropbox: ${it.message ?: it}" })
+    suspend fun upload(book: Book, kind: CloudKind): String = withContext(Dispatchers.IO) { runCatching { library.uploadBook(cloud.door(kind), book.id, null) } }
+        .fold({ t("cloud.journal.sent", "title" to book.name, *named(kind)) }, { t("app.cloud.send.failed", "reason" to told(it), *named(kind)) })
 
-    /** Brings a book out of Dropbox; its id on this device, or the reason why not. Asked for by [Fetches], which knows what is under way. */
+    /** Fetches the book from the first available cloud. */
     suspend fun fetch(book: Book): Result<String> {
-        val file = book.file ?: return Result.failure(IllegalStateException("Файла нет в Dropbox"))
-        val card = withContext(Dispatchers.IO) { runCatching { library.downloadRemote(cloud.config(), cloud.token(), file) } }
+        val file = book.file ?: return Result.failure(IllegalStateException(t("app.cloud.no.file")))
+        val card = withContext(Dispatchers.IO) { runCatching { library.downloadRemote(cloud.doors(), file, null) } }
         card.getOrNull()?.let {
-            files.became(file.name, it.id)
+            files.became(file.key, it.id)
             if (settings.skyBook == book.id) settings.skyBook = it.id
             refresh()
         }
@@ -236,17 +239,23 @@ class LibraryState(val library: OrbitLibrary, val settings: Settings, val cloud:
     }
 }
 
-/** "2 главы из 31": so much of a damaged file cannot be read. Where long chapters are cut into many files it speaks of those. */
+/** The files of a book that can be read. */
+private val BookCard.sound: Long get() = maxOf(files, chapters).toLong()
+/** Its long chapters are cut into many files: what is damaged is told by those. */
+private val BookCard.cut: Boolean get() = sound * 2 > chapters.toLong() * 3
+
+/** "2 главы из 31": so much of a damaged file cannot be read. */
 internal fun lostOf(card: BookCard): String {
     val lost = card.missing.toLong()
-    val files = maxOf(card.files, card.chapters).toLong()
-    val cut = files * 2 > card.chapters.toLong() * 3
-    return "${if (cut) counted(lost, "часть", "части", "частей") else counted(lost, "глава", "главы", "глав")} из$NBSP${files + lost}"
+    return if (card.cut) many("app.library.info.damaged.parts", lost, "all" to card.sound + lost) else many("app.library.info.damaged.chapters", lost, "all" to card.sound + lost)
 }
 
-/** "2 главы из 31 не читаются": the file is damaged, and the rest of it is worth reading. Null for a sound one. */
-internal fun damageOf(card: BookCard): String? =
-    if (card.missing == 0u) null else "${lostOf(card)} не${NBSP}${plural(card.missing.toLong(), "читается", "читаются", "читаются")}"
+/** "2 главы из 31 не читаются": the file is damaged, and the rest of it is worth reading. It stands inside a sentence. Null for a sound file. */
+internal fun damageOf(card: BookCard): String? {
+    val lost = card.missing.toLong()
+    if (lost == 0L) return null
+    return if (card.cut) many("app.library.note.damage.parts.in", lost, "all" to card.sound + lost) else many("app.library.note.damage.chapters.in", lost, "all" to card.sound + lost)
+}
 
 /** So long, in milliseconds, the shelf waits for the colours of its books. */
 private const val PATIENCE = 1_200L

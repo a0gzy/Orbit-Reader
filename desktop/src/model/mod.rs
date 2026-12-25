@@ -60,19 +60,23 @@ pub use orbit_core::{
 pub use period::{Period, span_name};
 pub use pictures::{Paper, Pictures};
 pub use shelf::{Book, FINISHED, Shelf, State};
-pub use store::{CloudBook, Loaded, shelf_folder};
+pub use store::{CloudBook, Loaded, There, shelf_folder};
 pub use texts::Texts;
 
 use crate::{
     book::Place,
     disk, start,
+    told::{alone, reason, told},
     ui::{fill as fill_in, t},
 };
 use desk::Desk;
 use fresh::Fresh;
 use gpui::{AppContext as _, Context, EventEmitter, SharedString, Subscription, Task, WeakEntity};
 use keeper::Flusher;
-use orbit_core::{books, progress, shelf as core};
+use orbit_core::{
+    progress, shelf as core,
+    trouble::{Code, Trouble},
+};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -195,25 +199,20 @@ pub fn is_written<T: DeserializeOwned>(data: &Path, key: &str, is: impl FnOnce(T
     value.is_some_and(is)
 }
 
-/// Why something with a file did not work, as the end of a sentence: what Windows says, without what is said around it for the log.
-fn reason(error: &str) -> String {
-    let last = error.rsplit(": ").next().unwrap_or(error);
-    let last = last.split(" (os error").next().unwrap_or(last).trim().trim_end_matches('.');
-    let mut letters = last.chars();
-    letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
-}
-
 /// The sentence about a file that did not become a book. Only those that are broken are called so.
-fn refused(error: &str, file: &str) -> SharedString {
-    let whys =
-        [(books::LOCKED, "model.refused.locked"), (books::NO_TEXT, "model.refused.empty"), (books::TOO_LARGE, "model.refused.large")];
-    let why = whys.into_iter().find(|(says, _)| error.contains(says)).map_or("model.refused", |(_, key)| key);
+fn refused(error: &Trouble, file: &str) -> SharedString {
+    let why = match error.code {
+        Code::Locked => "model.refused.locked",
+        Code::NoText => "model.refused.empty",
+        Code::TooLarge => "model.refused.large",
+        _ => "model.refused",
+    };
     fill_in(why, &[("file", file)])
 }
 
-/// The sentence about a shelf that cannot be read. What the parser found is for the log.
-fn not_opened(error: &str) -> SharedString {
-    fill_in("model.trouble.open", &[("error", error.split(": ").next().unwrap_or(error))])
+/// The sentence about a shelf that cannot be read. What Windows or the parser found is for the log.
+fn not_opened(error: &Trouble) -> SharedString {
+    fill_in("model.trouble.open", &[("error", alone(error).trim_end_matches('.'))])
 }
 
 impl Model {
@@ -271,7 +270,7 @@ impl Model {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let taken = taken.await.unwrap_or_else(|| Err(t("model.moving.broken").to_string()));
+            let taken = taken.await.unwrap_or_else(|| Err(Code::Inner.into()));
             // A library that did not come leaves an empty one, and the next start tries again as long as nobody has used that.
             let loaded = cx.background_spawn(async move { Loaded::open(&folder) }).await;
             let _ = this.update(cx, |this, cx| {
@@ -282,7 +281,8 @@ impl Model {
                     Ok(false) => {}
                     Err(error) => {
                         eprintln!("the old library: {error}");
-                        this.trouble = Some(fill_in("model.trouble.moving", &[("error", &reason(&error))]));
+                        let why = if error.code == Code::Inner { t("model.moving.broken") } else { reason(&error).into() };
+                        this.trouble = Some(fill_in("model.trouble.moving", &[("error", &why)]));
                     }
                 }
                 match loaded {
@@ -706,7 +706,7 @@ impl Model {
                 from.flush();
                 desk::import(from.shelf(), from.folder(), &path)
             });
-            let import = import.await.unwrap_or_else(|| Err(BROKEN.to_owned()));
+            let import = import.await.unwrap_or_else(|| Err(BROKEN.into()));
             drop(pass);
             this.update(cx, |this, cx| {
                 this.adding -= 1;
@@ -781,29 +781,46 @@ impl Model {
         self.desk.hash(book)
     }
 
+    pub fn digest(&self, book: usize) -> Option<&str> {
+        self.desk.digest(book)
+    }
+
     /// Reads the file once more, for a book that came out wrong: its place and its bookmarks follow their words. A second in the background.
     pub fn read_anew(&mut self, book: usize, cx: &mut Context<Self>) {
         let Some(id) = self.shelf().books.get(book).filter(|book| book.here()).map(|book| book.id.clone()) else { return };
         let renewed = self.renew(id, cx);
         cx.spawn(async move |this, cx| {
             if let Err(error) = renewed.await {
-                let _ = this.update(cx, |_, cx| cx.emit(Event::Refused(error.into())));
+                let why = if error.code == Code::Inner { t("model.trouble.anew") } else { told(&error) };
+                let _ = this.update(cx, |_, cx| cx.emit(Event::Refused(why)));
             }
         })
         .detach();
     }
 
-    fn renew(&mut self, id: String, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    fn renew(&mut self, id: String, cx: &mut Context<Self>) -> Task<Result<(), Trouble>> {
+        self.install_edition(id, None, cx)
+    }
+
+    pub fn install_edition(
+        &mut self, id: String,
+        replacement: Option<(orbit_core::edition::Replacement, Option<Arc<orbit_core::dropbox::Dropbox>>)>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Trouble>> {
         let library = self.library();
         cx.spawn(async move |this, cx| {
             let from = library.clone();
             let import = aside("reading a book anew", move || {
                 // The place that was read last is on the disk before the text changes under it.
                 from.flush();
-                keeper::with(from.shelf(), |shelf| shelf.read_anew(&id))?;
+                if let Some((replacement, client)) = replacement {
+                    replacement.confirm(from.shelf(), client.as_deref())?;
+                } else {
+                    keeper::with(from.shelf(), |shelf| shelf.read_anew(&id))?;
+                }
                 desk::arrived(from.shelf(), from.folder(), &id)
             });
-            let import = import.await.unwrap_or_else(|| Err(t("model.trouble.anew").into()))?;
+            let import = import.await.unwrap_or_else(|| Err(BROKEN.into()))?;
             let _ = this.update(cx, |this, cx| {
                 if library.is(&this.library())
                     && let Some(book) = this.desk.renew(import)
@@ -835,7 +852,7 @@ impl Model {
                 keeper::with(from.shelf(), |shelf| shelf.unhide(&id).map(drop))?;
                 desk::arrived(from.shelf(), from.folder(), &id)
             });
-            let import = import.await.unwrap_or_else(|| Err(BROKEN.to_owned()));
+            let import = import.await.unwrap_or_else(|| Err(BROKEN.into()));
             let there = this.update(cx, |this, cx| match import {
                 _ if !library.is(&this.library()) => false,
                 Ok(import) => {
@@ -883,7 +900,7 @@ impl Model {
                         // The only file there is lies in the library, under a name that says nothing to anybody.
                         let name = facts.name.unwrap_or_else(|| format!("book.{}", facts.format.to_lowercase()));
                         let named = copy.with_file_name(name.replace(|c: char| c.is_control() || "<>:\"/\\|?*".contains(c), "_"));
-                        std::fs::copy(&copy, &named).map_err(|error| error.to_string())?;
+                        std::fs::copy(&copy, &named).map_err(|error| Trouble::new(Code::Save).because(error))?;
                         return Ok(Some(named));
                     }
                     if with_file { shelf.deletable(&id) } else { Ok(None) }
@@ -895,7 +912,7 @@ impl Model {
                 }
                 keeper::with(from.shelf(), |shelf| shelf.remove(&id))
             });
-            let deleted = deleted.await.unwrap_or_else(|| Err(t("model.trouble.broken").into()));
+            let deleted = deleted.await.unwrap_or_else(|| Err(BROKEN.into()));
             let _ = this.update(cx, |this, cx| match deleted {
                 _ if !library.is(&this.library()) => {}
                 Ok(()) => {
@@ -903,7 +920,10 @@ impl Model {
                     this.desk.forget_cover(book);
                     this.went(book, changed, cx);
                 }
-                Err(error) => cx.emit(Event::Refused(fill_in("model.trouble.delete", &[("error", &error)]))),
+                Err(error) => {
+                    eprintln!("not deleted: {error}");
+                    cx.emit(Event::Refused(fill_in("model.trouble.delete", &[("error", &format!("{}.", reason(&error)))])));
+                }
             });
         })
         .detach();
@@ -911,7 +931,7 @@ impl Model {
 
     /// Writes everything that was read, on all devices, into one file: places, bookmarks, hours, names that were changed. It is the file of
     /// the exchange, `orbit-progress-v1.json`.
-    pub fn save_progress(&mut self, file: PathBuf, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+    pub fn save_progress(&mut self, file: PathBuf, cx: &mut Context<Self>) -> Task<Result<(), Trouble>> {
         let library = self.library();
         cx.background_spawn(async move {
             let snapshot = library.flusher.read(|shelf, _| shelf.snapshot_to_keep());
@@ -921,7 +941,7 @@ impl Model {
 
     /// Takes over what is newer in such a file, like a round of the exchange. Tells for how many books that was so, also when it was only
     /// hours, bookmarks or names, and for books that are not on this shelf (yet): on another computer that is all of it.
-    pub fn load_progress(&mut self, file: PathBuf, cx: &mut Context<Self>) -> Task<Result<usize, String>> {
+    pub fn load_progress(&mut self, file: PathBuf, cx: &mut Context<Self>) -> Task<Result<usize, Trouble>> {
         let library = self.library();
         cx.spawn(async move |this, cx| {
             let from = library.clone();
@@ -946,8 +966,8 @@ impl Model {
         self.desk.away(book).cloned()
     }
 
-    /// What lies in the books folder and in Dropbox, see `Desk::lie`.
-    pub fn lie(&mut self, found: Vec<CloudBook>, asked: &[Away], cx: &mut Context<Self>) {
+    /// What lies in the books folder and in the clouds, see `Desk::lie`.
+    pub fn lie(&mut self, found: Vec<CloudBook>, asked: Away, cx: &mut Context<Self>) {
         let changed = self.desk.lie(found, asked);
         if changed {
             cx.emit(Stir::Covers);

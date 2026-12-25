@@ -2,9 +2,9 @@ package dev.orbit.reader.library
 
 import androidx.compose.runtime.Immutable
 import dev.orbit.reader.core.BookMap
+import dev.orbit.reader.say.t
 import dev.orbit.reader.stats.ChapterName
 import dev.orbit.reader.stats.ChapterScale
-import dev.orbit.reader.stats.NBSP
 import dev.orbit.reader.stats.names
 import dev.orbit.reader.stats.place
 import dev.orbit.reader.stats.progress
@@ -108,12 +108,15 @@ internal class OrbitPath(val map: BookMap, percent: Float, way: Way) {
         return readingMinutes(words, map.wordsPerMinute) to readingMinutes(words + ahead[at + 1], map.wordsPerMinute)
     }
 
-    /** "Глава 12. Сто двенадцать ступеней"; a prologue has only a name, some chapters only a number. */
-    fun title(chapter: Int): String = names[chapter.coerceIn(names.indices)].let { (number, name) ->
+    /** The number and the name of a chapter, apart; a prologue has only a name, some chapters only a number. */
+    fun name(chapter: Int): ChapterName = names[chapter.coerceIn(names.indices)]
+
+    /** Both in one line: "Глава 12. Сто двенадцать ступеней". */
+    fun title(chapter: Int): String = name(chapter).let { (number, name) ->
         when {
             number.isEmpty() -> name
-            name.isEmpty() -> "Глава$NBSP$number"
-            else -> "Глава$NBSP$number. $name"
+            name.isEmpty() -> t("app.library.sky.chapter", "n" to number)
+            else -> t("app.library.sky.chapter.named", "n" to number, "name" to name)
         }
     }
 }

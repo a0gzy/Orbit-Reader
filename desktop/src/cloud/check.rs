@@ -1,6 +1,6 @@
 //! `--moon-check <report.txt> [--cloud] [chapter@split#offset:percent ...]`: how places of Moon+ Reader fall onto the books of this library.
 //! Nothing is written, neither into the library nor into Dropbox. The report holds titles and pieces of text: it is for the owner of the books.
-use super::{config, door::Door};
+use super::{Kind, door::Door, with};
 use crate::prefs::Prefs;
 use orbit_core::{
     moon::{BookVersion, Position, encode, locate},
@@ -61,7 +61,8 @@ fn report(folder: &Path, prefs: &Prefs, cloud: bool, samples: &[String]) -> Resu
     };
     say(&mut report).map_err(|error| error.to_string())?;
     if cloud {
-        let client = Door::default().with(config(&prefs.cloud)).open()?;
+        let client = Door::new(with(Kind::Dropbox, &prefs.cloud)).open(shelf.device())?;
+        let Some(client) = client.dropbox() else { return Ok(report) };
         let say = |report: &mut String| -> Result<(), String> {
             let failed = |error: std::fmt::Error| error.to_string();
             writeln!(report, "CLOUD").map_err(failed)?;

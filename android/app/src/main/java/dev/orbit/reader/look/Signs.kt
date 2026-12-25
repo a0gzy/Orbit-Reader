@@ -73,6 +73,8 @@ object Signs {
     /** A finger on the page. */
     const val TOUCH = "M9 12.5V6.8A1.8 1.8 0 0 1 12.6 6.8V11.5L17 12.4A2.4 2.4 0 0 1 18.8 15.2L17.8 20.2H10.6L6 14.6A1.7 1.7 0 0 1 8.4 12.2L9 12.8"
     const val COLOURS = "M12 3.8A8.2 8.2 0 1 0 12 20.2C13.8 20.2 14 18.7 13.3 17.6C12.5 16.3 13.4 15 14.8 15H16.8A3.5 3.5 0 0 0 20.2 11.4C19.9 7.1 16.4 3.8 12 3.8M8 12.3V12.31M9.6 8.2V8.21M14.2 7.7V7.71"
+    /** The languages: the earth with its equator and one meridian. */
+    const val GLOBE = "M12 20.5A8.5 8.5 0 1 0 12 3.5A8.5 8.5 0 0 0 12 20.5M3.5 12H20.5M12 3.5A3.9 8.5 0 0 1 12 20.5A3.9 8.5 0 0 1 12 3.5"
     const val COPY = "M9 9H19.5V19.5H9ZM15 9V4.5H4.5V15H9"
 }
 

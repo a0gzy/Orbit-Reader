@@ -53,6 +53,7 @@ import dev.orbit.reader.look.LocalTints
 import dev.orbit.reader.look.between
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.pulling
+import dev.orbit.reader.say.t
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -70,7 +71,7 @@ private const val FLOW_MILLIS = 300
 @Composable
 fun CoverGrid(
     frame: Frame, shelf: Shelf, open: String?, hands: Hands, state: ShelfState, shown: Boolean, modifier: Modifier = Modifier,
-    coming: Set<String> = emptySet(), why: Unseen = Unseen.Filters, name: String = wholeName(shelf), showAll: () -> Unit = {},
+    coming: Set<String> = emptySet(), why: Unseen = Unseen.Filters, name: ShelfName = wholeName(shelf), showAll: () -> Unit = {},
 ) {
     // Without any book there is nothing to lay out: then the sky says how books come here.
     val wanted = shown && !shelf.bare
@@ -86,7 +87,7 @@ fun CoverGrid(
 
 @Composable
 private fun Covers(
-    frame: Frame, shelf: Shelf, open: String?, coming: Set<String>, hands: Hands, state: ShelfState, modifier: Modifier, why: Unseen, name: String, showAll: () -> Unit,
+    frame: Frame, shelf: Shelf, open: String?, coming: Set<String>, hands: Hands, state: ShelfState, modifier: Modifier, why: Unseen, name: ShelfName, showAll: () -> Unit,
 ) {
     val look = LocalLook.current
     val density = LocalDensity.current
@@ -98,7 +99,7 @@ private fun Covers(
     val top = frame.bar.bottom
     val bottom = if (frame.tools.height > 0f) frame.tools.top else frame.height - frame.edges.bottom
     val air = remember(letters, pens) { cardAir(letters, pens.letters.getValue(SpineFace.Serif).width) }
-    val plan = remember(frame, shelf, air, name) { coversOf(shelf.groups, name, right - left, bottom - top, air) }
+    val plan = remember(frame, shelf, air, name) { coversOf(shelf.groups, name.words, right - left, bottom - top, air) }
     val grid = remember { GridState(state.gridFrom) }
     val scope = rememberCoroutineScope()
     val ime = WindowInsets.ime
@@ -140,7 +141,7 @@ private fun Covers(
                 .scrollable(scroll, Orientation.Vertical, over, enabled = rests)
                 .overscroll(over)
                 .semantics {
-                    contentDescription = "Обложки"
+                    contentDescription = t("app.library.tools.covers")
                     verticalScrollAxisRange = ScrollAxisRange({ grid.at }, { grid.most })
                     scrollBy { _, y ->
                         grid.go(grid.at + y / density.density, scope, look.still)

@@ -27,7 +27,7 @@ import dev.orbit.reader.look.LocalLook
 import dev.orbit.reader.look.LocalTints
 import dev.orbit.reader.look.Night
 import dev.orbit.reader.look.mix
-import dev.orbit.reader.stats.NBSP
+import dev.orbit.reader.say.t
 
 // The edge of the ground. It is today: the hours from midnight to midnight, what was read as pieces of light in the colours of the books, a
 // lamp for now. The ground under it carries the shelf, and rises over the sky when all books are shown.
@@ -181,7 +181,7 @@ internal fun HorizonSaid(frame: Frame, today: Today, hour: () -> Float, open: St
         Modifier.absoluteOffset(bow.left.dp, (bow.top - 6f).dp).size((bow.right - bow.left).dp, (bow.rise + 30f).dp).semantics {
             contentDescription = dayInWords(today, hour()) { find(it)?.name }
             val books = today.pieces.map { it.book }.distinct().filter { it != open }.mapNotNull(find)
-            customActions = books.map { book -> CustomAccessibilityAction("Показать в${NBSP}небе: ${book.name}") { lift(book); true } }
+            customActions = books.map { book -> CustomAccessibilityAction(t("app.library.sky.show.book.spoken", "title" to book.name)) { lift(book); true } }
         }
     )
 }

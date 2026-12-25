@@ -1,6 +1,6 @@
 //! orbit-desktop [<book files>] [--data <folder>] [--shelf mine|example] [--screen library|reader|stats|settings]
 //!               [--size 1440x900] [--at x,y] [--background] [--play "<steps>"] [--out <folder>]
-//!               [--now 20261222,20:14] [--plain-fonts] [--fonts] [--server http://127.0.0.1:8791]
+//!               [--now 20261222,20:14] [--plain-fonts] [--fonts] [--server http://127.0.0.1:8791] [--language en]
 //! What is not said is as it was when the program was closed, see `session`; where the library lies tells `start`.
 //! orbit-desktop --fill <folder>
 //! orbit-desktop --moon-check <report.txt> [--cloud] [<place of Moon+ Reader> ...] [--data <folder>]
@@ -22,6 +22,7 @@ mod record;
 mod samples;
 mod session;
 mod start;
+mod told;
 mod ui;
 mod updates;
 
@@ -57,7 +58,7 @@ fn numbers(name: &str, between: char) -> Option<(f32, f32)> {
 fn fill() -> Option<Result<String, String>> {
     let args: Vec<String> = std::env::args().collect();
     let at = args.iter().position(|arg| arg == "--fill")?;
-    Some(args.get(at + 1).ok_or_else(|| "--fill <folder>".to_owned()).and_then(|folder| model::fill::fill(folder.as_ref())))
+    Some(args.get(at + 1).ok_or_else(|| "--fill <folder>".to_owned()).and_then(|folder| Ok(model::fill::fill(folder.as_ref())?)))
 }
 
 /// The library of this person, or the folder of `--data`. Plays and windows in the background are tests: they never touch a library.
@@ -98,6 +99,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let data = data_folder();
     let set = prefs::recall(&data);
+    // Before the first word is said, and before anything is made in the folder.
+    let tongue = start::tongue(&set, &model::shelf_folder(&data, false), &data);
+    prefs::speak(tongue.or(set.language));
     if let Some(checked) = cloud::check::asked(&args, &model::shelf_folder(&data, false), &set) {
         match checked {
             Ok(text) => println!("{text}"),
@@ -141,7 +145,7 @@ fn main() {
             return;
         }
         keys::bind(cx);
-        open(screen, data, claim, example, last, files, cx);
+        open(screen, data, claim, example, last, files, tongue, cx);
     });
 }
 
@@ -196,7 +200,17 @@ fn begin(last: Session) -> Start {
     Start { stand: Stand { x, y, w, h }, maximised: last.maximised && asked.is_none() && place.is_none() }
 }
 
-fn open(screen: Screen, data: PathBuf, claim: Claim, example: bool, last: Session, files: Vec<PathBuf>, cx: &mut App) {
+#[allow(clippy::too_many_arguments)]
+fn open(
+    screen: Screen,
+    data: PathBuf,
+    claim: Claim,
+    example: bool,
+    last: Session,
+    files: Vec<PathBuf>,
+    tongue: Option<prefs::Tongue>,
+    cx: &mut App,
+) {
     let background = has("--background");
     let Start { stand, maximised } = begin(last);
     // A maximised window has the size of its screen already before it is shown: its first picture is the right one.
@@ -221,7 +235,7 @@ fn open(screen: Screen, data: PathBuf, claim: Claim, example: bool, last: Sessio
     let folder = data.clone();
     let opening = cx.open_window(options, move |window, cx| {
         let model = cx.new(|cx| model::Model::new(data, example, cx));
-        Orbit::open(model, screen, window, cx)
+        Orbit::open(model, screen, tongue, window, cx)
     });
     cx.spawn(async move |cx| {
         let window = match opening.await {

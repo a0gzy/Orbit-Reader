@@ -564,14 +564,17 @@ impl OrbitLibrary {
         Ok(Arc::new(BookUpdate { pending: Mutex::new(Some(update)), client, device: self.device() }))
     }
 
-    pub fn apply_update(&self, update: Arc<BookUpdate>) -> Outcome<()> {
+    pub fn apply_update(&self, update: Arc<BookUpdate>) -> Outcome<String> {
         if self.device() != update.device {
             return Err(Trouble::new(Code::ChangedSince).into());
         }
         let pending = update.pending.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or_else(|| Trouble::new(Code::ChangedSince))?;
+        let previous = pending.id().to_owned();
         let entry = pending.confirm(&self.shelf, update.client.as_deref())?;
-        self.words.lock().unwrap_or_else(|e| e.into_inner()).remove(&entry.id);
-        Ok(())
+        let mut words = self.words.lock().unwrap_or_else(|e| e.into_inner());
+        words.remove(&previous);
+        words.remove(&entry.id);
+        Ok(entry.id)
     }
 
     /// Fetches a book onto the shelf from the first place that gives it.

@@ -32,7 +32,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
-        Mutex,
+        Mutex, OnceLock,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -166,7 +166,7 @@ pub struct StoredChapter {
 }
 
 /// `reading.json`.
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct Reading {
     pub device: String,
@@ -179,6 +179,10 @@ pub(crate) struct Reading {
     /// Hours of reading of every device, this one included.
     #[serde(deserialize_with = "history::lenient")]
     pub history: History,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    stat_links: BTreeMap<String, String>,
+    #[serde(skip)]
+    grouped_history: OnceLock<History>,
     /// Bookmarks of every device, with the time each was set or taken away.
     #[serde(deserialize_with = "marks::lenient")]
     pub marks: Marks,
@@ -485,7 +489,8 @@ impl Shelf {
             marks::learn(&mut reading.marks, &record.book_id, record.text(), &record.bookmarks);
         }
         files::tidy(&root);
-        let books = entries(&root)?;
+        let mut books = entries(&root)?;
+        files::finish_adoption(dir, &reading, &mut books)?;
         let mut shelf = Self {
             dir: dir.to_path_buf(),
             books,
@@ -741,6 +746,7 @@ impl Shelf {
             return Err(Trouble::new(Code::SaveBook).because(error));
         }
         self.books.insert(id, entry.clone());
+        self.reading.grouped_history.take();
         if self.reading.hear_anew() {
             // The book is there also when this cannot be written now.
             let _ = self.save();
@@ -815,6 +821,7 @@ impl Shelf {
         let folder = self.book_dir(id);
         files::remove_patiently(&folder.join("book.json")).map_err(|e| Trouble::new(Code::DeleteBook).because(e))?;
         self.books.remove(id);
+        self.reading.grouped_history.take();
         // A picture or a chapter that somebody just looks into (a virus scanner) is no reason to
         // keep the book: what cannot be deleted now is cleared up at the next start, see `tidy`.
         let aside = self.beside(id, "old");
@@ -1116,6 +1123,7 @@ impl Shelf {
         // The totals take the same rounded time as the hours, so that the two
         // do not drift apart.
         let seconds = history::tenths(seconds);
+        self.reading.grouped_history.take();
         history::add(&mut self.reading.history, id, &self.reading.device, hour, seconds, words);
         *self.reading.seconds.entry(id.to_owned()).or_default() += seconds;
         let total = self.reading.words.entry(id.to_owned()).or_default();
@@ -1126,6 +1134,9 @@ impl Shelf {
 
     /// Counters of a book on this device and on every other one.
     pub fn statistics(&self, id: &str) -> BTreeMap<String, Counters> {
+        if self.reading.stat_links.contains_key(id) || self.reading.stat_links.values().any(|to| to == id) {
+            return self.all_statistics().remove(id).unwrap_or_default();
+        }
         let mut devices = self.reading.peers.get(id).cloned().unwrap_or_default();
         let own = Counters {
             seconds: self.reading.seconds.get(id).copied().unwrap_or_default(),
@@ -1140,17 +1151,46 @@ impl Shelf {
     /// Counters of every book on every device, also of books that are not on
     /// this shelf.
     pub fn all_statistics(&self) -> ByBook {
-        progress::all_statistics(
+        let mut totals = progress::all_statistics(
             &self.reading.device,
             &self.reading.seconds,
             &self.reading.words,
             &self.reading.peers,
-        )
+        );
+        for (from, to) in self.stat_links() {
+            for (device, read) in totals.remove(from).unwrap_or_default() {
+                totals.entry(to.clone()).or_default().entry(device).or_default().add(read);
+            }
+        }
+        totals
+    }
+
+    // Never let a report from elsewhere combine two cards on this device.
+    fn stat_links(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.reading.stat_links.iter().filter(|(from, to)| {
+            !self.books.contains_key(*from) && !self.reading.stat_links.contains_key(*to)
+        })
     }
 
     /// Hours of reading of every book on every device.
     pub fn history(&self) -> &History {
-        &self.reading.history
+        if self.reading.stat_links.is_empty() {
+            return &self.reading.history;
+        }
+        self.reading.grouped_history.get_or_init(|| {
+            let mut hours = self.reading.history.clone();
+            for (from, to) in self.stat_links() {
+                for (device, slots) in hours.remove(from).unwrap_or_default() {
+                    let dest = hours.entry(to.clone()).or_default().entry(device).or_default();
+                    for (hour, slot) in slots {
+                        let at = dest.entry(hour).or_default();
+                        at.0 = history::tenths(at.0 + slot.0);
+                        at.1 = at.1.saturating_add(slot.1);
+                    }
+                }
+            }
+            hours
+        })
     }
 
     /// Something was read or changed here that not everybody has got yet. `owes` tells it for one cloud.
@@ -1298,6 +1338,7 @@ impl Shelf {
             &self.reading.marks,
         );
         snapshot.edits = self.reading.foreign_edits.clone();
+        snapshot.stat_links = self.reading.stat_links.clone();
         for entry in self.books.values().filter(|e| e.edits.updated_at > 0) {
             snapshot.edits.insert(entry.id.clone(), entry.edits.clone());
         }
@@ -1333,6 +1374,8 @@ impl Shelf {
         let waited = self.reading.unsure.clone();
         let mut snapshot = snapshot;
         let edits = std::mem::take(&mut snapshot.edits);
+        self.reading.grouped_history.take();
+        progress::merge_stat_links(&mut self.reading.stat_links, std::mem::take(&mut snapshot.stat_links));
         let replaced = self.local().merge(&revisions, snapshot);
         replaced.iter().for_each(|id| self.reading.waits_no_more(id));
         self.merge_edits(&edits)?;
@@ -2187,7 +2230,7 @@ mod tests {
             "desktop-1".into(),
             Counters { seconds: 600., words: 2200 },
         );
-        let snapshot = Snapshot { version: 1, progress: vec![remote.clone()], statistics, edits: Default::default(), history: Default::default(), marks: Default::default() };
+        let snapshot = Snapshot { version: 1, progress: vec![remote.clone()], statistics, edits: Default::default(), history: Default::default(), marks: Default::default(), stat_links: Default::default() };
         let replaced = shelf.merge(snapshot.clone()).unwrap();
         assert_eq!(replaced.len(), 1);
         assert_eq!((replaced[0].chapter, replaced[0].offset), (1, 3));
@@ -2199,7 +2242,7 @@ mod tests {
         remote.text_revision = Some("another".into());
         remote.updated_at += 60;
         (remote.chapter, remote.offset) = (4, 0);
-        let foreign = Snapshot { version: 1, progress: vec![remote], statistics: ByBook::new(), edits: Default::default(), history: Default::default(), marks: Default::default() };
+        let foreign = Snapshot { version: 1, progress: vec![remote], statistics: ByBook::new(), edits: Default::default(), history: Default::default(), marks: Default::default(), stat_links: Default::default() };
         assert!(shelf.merge(foreign).unwrap().is_empty());
         assert_eq!(shelf.progress(&id).unwrap().chapter, 3);
         // Removing the book keeps its position for the next time.

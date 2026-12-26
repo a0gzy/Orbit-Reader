@@ -32,6 +32,7 @@
   "book.several": "压缩包中有好几本书。解压后逐本添加即可。",
   "book.no_name": "这本书没有文件名。",
   "book.unknown": "这里没有这本书。",
+  "book.edition_conflict": "无法确认这两个版本属于同一本书。原书和阅读进度均未更改。",
   "book.no_chapter": "书中没有这一章。",
   "book.chapter_unreadable": "这一章无法读取。",
   "book.no_file": "这里没有这本书的文件。重新添加即可：阅读位置、书签和阅读时长都会保留。",

@@ -810,20 +810,22 @@ impl Model {
         let library = self.library();
         cx.spawn(async move |this, cx| {
             let from = library.clone();
+            let previous = id.clone();
             let import = aside("reading a book anew", move || {
                 // The place that was read last is on the disk before the text changes under it.
                 from.flush();
-                if let Some((replacement, client)) = replacement {
-                    replacement.confirm(from.shelf(), client.as_deref())?;
+                let installed = if let Some((replacement, client)) = replacement {
+                    replacement.confirm(from.shelf(), client.as_deref())?.id
                 } else {
                     keeper::with(from.shelf(), |shelf| shelf.read_anew(&id))?;
-                }
-                desk::arrived(from.shelf(), from.folder(), &id)
+                    id
+                };
+                desk::arrived(from.shelf(), from.folder(), &installed)
             });
             let import = import.await.unwrap_or_else(|| Err(BROKEN.into()))?;
             let _ = this.update(cx, |this, cx| {
                 if library.is(&this.library())
-                    && let Some(book) = this.desk.renew(import)
+                    && let Some(book) = this.desk.renew_from(&previous, import)
                 {
                     this.start_work(cx);
                     cx.emit(Stir::Renewed(book));

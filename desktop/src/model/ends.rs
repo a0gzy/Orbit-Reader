@@ -57,6 +57,12 @@ impl End {
 pub struct Ends(BTreeMap<String, End>);
 
 impl Ends {
+    pub fn rename(&mut self, old: &str, id: &str) {
+        if let Some(end) = self.0.remove(old) {
+            self.0.entry(id.to_owned()).or_insert(end);
+        }
+    }
+
     /// The last page is before the eyes. True when there is something to write down.
     pub fn reached(&mut self, id: &str, day: Option<u32>, read: Read) -> bool {
         match self.0.get_mut(id) {

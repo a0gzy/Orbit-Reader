@@ -480,7 +480,7 @@ impl Dropbox {
         Ok(())
     }
 
-    fn editions(&self) -> Result<(BTreeMap<String, String>, Option<String>), Trouble> {
+    pub(crate) fn editions(&self) -> Result<(BTreeMap<String, String>, Option<String>), Trouble> {
         let Some((bytes, file)) = self.download(&self.app_file_path(EDITIONS)?, APP_FILE_LIMIT)? else {
             return Ok((BTreeMap::new(), None));
         };

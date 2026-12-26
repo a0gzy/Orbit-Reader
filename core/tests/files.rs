@@ -159,6 +159,214 @@ fn conditional_dropbox_update_is_shared_and_never_overwrites_a_rival() {
 }
 
 #[test]
+fn dropbox_update_adopts_a_different_local_edition_only_after_confirmation() {
+    use orbit_core::{catalog::Edits, edition::Replacement};
+    let (client, _, there, _) = dropbox("other-edition");
+    let name = listed(&client).name;
+    let story = "The road along the river was empty. There were no boats on the water.\n".repeat(12);
+    let original = format!("First edition\n{story}");
+    let local = format!("Local edition\n{story}");
+    let current = format!("Updated edition\n{story}");
+    fs::write(there.join(&name), &original).unwrap();
+    let pc = Mutex::new(Shelf::open(&folder("first-edition"), "pc").unwrap());
+    let owner = cloud::download(&pc, &client, &listed(&client)).unwrap().id;
+    Replacement::prepare(&pc, &owner, Some(&client), Some((&name, current.as_bytes().to_vec()))).unwrap()
+        .confirm(&pc, Some(&client)).unwrap();
+    let catalogue = there.join("orbit-editions-v1.json");
+    let links = fs::read(&catalogue).unwrap();
+    let dir = folder("alternate-edition");
+    let mut phone = Shelf::open(&dir, "phone").unwrap();
+    let id = phone.add(&name, local.as_bytes()).unwrap().id;
+    let offset = phone.chapter(&id, 0).unwrap().text.find("along").unwrap();
+    phone.opened(&id).unwrap();
+    phone.set_position(&id, 0, offset).unwrap();
+    phone.toggle_bookmark(&id, 0, offset).unwrap();
+    phone.set_edits(&id, Edits { rating: 4, ..Default::default() }).unwrap();
+    phone.add_reading(&id, 60., 170, 2026122609).unwrap();
+    let stale = phone.snapshot();
+    pc.lock().unwrap().merge(stale.clone()).unwrap();
+    pc.lock().unwrap().add_reading(&owner, 80., 200, 2026122609).unwrap();
+    pc.lock().unwrap().toggle_bookmark(&owner, 0, 3).unwrap();
+    phone.merge(pc.lock().unwrap().snapshot()).unwrap();
+    let phone = Mutex::new(phone);
+    assert!(cloud::sync(&phone, &client, Some(&id), false).complete);
+    let preview = || Replacement::prepare(&phone, &id, Some(&client), None).unwrap();
+    drop(preview());
+    assert_eq!(phone.lock().unwrap().book(&id).unwrap().file_id(), id);
+    let pending = preview();
+    fs::write(there.join(&name), "Changed during preview").unwrap();
+    assert_eq!(pending.confirm(&phone, Some(&client)).unwrap_err().code, Code::Changed);
+    fs::write(there.join(&name), &current).unwrap();
+    // The card has been unpacked, but committing the new reading state fails.
+    let reading = dir.join("reading.json");
+    let saved = dir.join("saved.json");
+    fs::rename(&reading, &saved).unwrap();
+    fs::create_dir(&reading).unwrap();
+    assert_eq!(preview().confirm(&phone, Some(&client)).unwrap_err().code, Code::Save);
+    fs::remove_dir(&reading).unwrap();
+    fs::rename(saved, &reading).unwrap();
+    assert!(!dir.join("edition-move.json").exists());
+    assert!(!dir.join("books").join(&owner).exists());
+    assert_eq!(phone.lock().unwrap().progress(&id).unwrap().offset, offset);
+    assert_eq!(Shelf::open(&dir, "phone").unwrap().books()[0].id, id);
+    let installed = preview().confirm(&phone, Some(&client)).unwrap();
+    assert_eq!(installed.id, owner);
+    assert_eq!(fs::read(catalogue).unwrap(), links);
+    assert_eq!(fs::read(there.join(&name)).unwrap(), current.as_bytes());
+    drop(phone);
+    let mut phone = Shelf::open(&dir, "phone").unwrap();
+    assert_eq!(phone.last_book(), Some(owner.as_str()));
+    assert_eq!(phone.add(&name, local.as_bytes()).unwrap().id, owner);
+    assert_eq!(phone.add(&name, original.as_bytes()).unwrap().id, owner);
+    assert_eq!(phone.add(&name, current.as_bytes()).unwrap().id, owner);
+    assert!(phone.edition_offers(&[listed(&client)]).is_empty());
+    let mut pc = pc.into_inner().unwrap();
+    for _ in 0..2 {
+        phone.merge(stale.clone()).unwrap();
+        pc.merge(phone.snapshot()).unwrap();
+        phone.merge(pc.snapshot()).unwrap();
+    }
+    for shelf in [&phone, &pc] {
+        assert_eq!(shelf.books().len(), 1);
+        assert_eq!(shelf.book(&owner).unwrap().edits.rating, 4);
+        let moved = shelf.chapter(&owner, 0).unwrap().text.find("along").unwrap();
+        let p = shelf.progress(&owner).unwrap();
+        assert_eq!(p.offset, moved);
+        assert_eq!(p.bookmarks, [(0, 3), (0, moved)]);
+        assert_eq!(shelf.statistics(&owner).values().map(|c| c.words).sum::<usize>(), 370);
+        assert_eq!(shelf.all_statistics().len(), 1);
+        assert_eq!(shelf.history()[&owner].values().map(|h| h[&2026122609].0).sum::<f64>(), 140.);
+    }
+    // Another page on the same device, during the same hour, after the rename.
+    phone.add_reading(&owner, 12., 43, 2026122609).unwrap();
+    pc.merge(phone.snapshot()).unwrap();
+    for shelf in [&mut phone, &mut pc] {
+        shelf.merge(stale.clone()).unwrap();
+        assert_eq!(shelf.statistics(&owner).values().map(|c| c.words).sum::<usize>(), 413);
+        assert_eq!(shelf.history()[&owner].values().map(|h| h[&2026122609].0).sum::<f64>(), 152.);
+    }
+    let (phone, pc) = (Mutex::new(phone), Mutex::new(pc));
+    let tablet = Mutex::new(Shelf::open(&folder("fresh-edition"), "tablet").unwrap());
+    cloud::download(&tablet, &client, &listed(&client)).unwrap();
+    for device in [&phone, &tablet, &pc, &tablet, &phone] {
+        let round = cloud::sync(device, &client, Some(&owner), false);
+        assert!(round.complete, "{:?}", round.log);
+        let shelf = device.lock().unwrap();
+        assert_eq!(shelf.books().len(), 1);
+        assert_eq!(shelf.progress(&owner).unwrap().bookmarks.len(), 2);
+        assert_eq!(shelf.statistics(&owner).values().map(|c| c.words).sum::<usize>(), 413);
+        assert_eq!(shelf.all_statistics().len(), 1);
+    }
+    // A later regular update is still addressed to the same card.
+    let another = format!("Another illustration\n{story}");
+    Replacement::prepare(&pc, &owner, Some(&client), Some((&name, another.as_bytes().to_vec()))).unwrap()
+        .confirm(&pc, Some(&client)).unwrap();
+    let pending = Replacement::prepare(&phone, &owner, Some(&client), None).unwrap();
+    assert_eq!(pending.confirm(&phone, Some(&client)).unwrap().id, owner);
+    let mut shelf = phone.into_inner().unwrap();
+    assert_eq!(shelf.add(&name, local.as_bytes()).unwrap().file_id(), books::digest(another.as_bytes()));
+    assert_eq!(shelf.progress(&owner).unwrap().bookmarks.len(), 2);
+    assert_eq!(shelf.books().len(), 1);
+}
+
+#[test]
+fn shared_edition_rejects_unrelated_text_existing_cards_and_foreign_uploads() {
+    use orbit_core::edition::Replacement;
+    let (client, _, there, _) = dropbox("unrelated-edition");
+    let name = listed(&client).name;
+    let original = "The original copy of the novel.";
+    let current = "An entirely different book with the same name.";
+    let owner = books::digest(original.as_bytes());
+    let hash = books::digest(current.as_bytes());
+    fs::write(there.join(&name), current).unwrap();
+    let links = std::collections::BTreeMap::from([(&owner, &owner), (&hash, &owner)]);
+    fs::write(there.join("orbit-editions-v1.json"), serde_json::to_vec(&links).unwrap()).unwrap();
+    for hidden in [None, Some(false), Some(true)] {
+        let mut local = Shelf::open(&folder("unrelated-local"), "phone").unwrap();
+        let text = if let Some(hide) = hidden {
+            local.add("original.txt", original.as_bytes()).unwrap();
+            if hide { local.hide(&owner).unwrap(); }
+            wide_text(current)
+        } else {
+            b"Not the same book at all.".to_vec()
+        };
+        let id = local.add(&name, &text).unwrap().id;
+        local.set_position(&id, 0, 7).unwrap();
+        let local = Mutex::new(local);
+        let pending = Replacement::prepare(&local, &id, Some(&client), None).unwrap();
+        assert_eq!(pending.confirm(&local, Some(&client)).unwrap_err().code, Code::EditionConflict);
+        let shelf = local.lock().unwrap();
+        assert_eq!(shelf.progress(&id).unwrap().offset, 7);
+        assert_eq!(fs::read(shelf.source_path(&id)).unwrap(), text);
+        assert_eq!(shelf.book(&owner).ok().map(|e| e.hidden), hidden);
+    }
+    let local = Mutex::new(Shelf::open(&folder("foreign-upload"), "phone").unwrap());
+    let id = local.lock().unwrap().add(&name, b"Another source.").unwrap().id;
+    fs::write(there.join(&name), "Another source.").unwrap();
+    let pending = Replacement::prepare(&local, &id, Some(&client), Some((&name, current.as_bytes().to_vec()))).unwrap();
+    assert!(pending.publishes());
+    assert_eq!(pending.confirm(&local, Some(&client)).unwrap_err().code, Code::EditionConflict);
+    assert_eq!(fs::read_to_string(there.join(&name)).unwrap(), "Another source.");
+}
+
+fn wide_text(text: &str) -> Vec<u8> {
+    std::iter::once(0xfeff).chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+}
+
+#[test]
+fn adoption_resumes_after_interruption_and_respects_newer_shared_progress() {
+    use orbit_core::edition::Replacement;
+    let (client, _, there, _) = dropbox("adoption-recovery");
+    let name = listed(&client).name;
+    let story = "The same story on different devices.";
+    let other = wide_text(story);
+    let owner = books::digest(b"First copy");
+    let digest = books::digest(story.as_bytes());
+    fs::write(there.join(&name), story).unwrap();
+    let links = std::collections::BTreeMap::from([(&owner, &owner), (&digest, &owner)]);
+    fs::write(there.join("orbit-editions-v1.json"), serde_json::to_vec(&links).unwrap()).unwrap();
+    let pc = Mutex::new(Shelf::open(&folder("recovery-pc"), "pc").unwrap());
+    cloud::download(&pc, &client, &listed(&client)).unwrap();
+    pc.lock().unwrap().set_position(&owner, 0, 16).unwrap();
+    let mut snapshot = pc.lock().unwrap().snapshot();
+    snapshot.progress[0].updated_at += 3600;
+    for committed in [false, true] {
+        let dir = folder("recovery-phone");
+        let mut phone = Shelf::open(&dir, "phone").unwrap();
+        let id = phone.add(&name, &other).unwrap().id;
+        assert_eq!(phone.book(&id).unwrap().text_revision, pc.lock().unwrap().book(&owner).unwrap().text_revision);
+        phone.set_position(&id, 0, 9).unwrap();
+        phone.toggle_bookmark(&id, 0, 4).unwrap();
+        phone.merge(snapshot.clone()).unwrap();
+        let reading = dir.join("reading.json");
+        let before = fs::read(&reading).unwrap();
+        let old = dir.join("books").join(&id);
+        let backup = dir.join("backup");
+        fs::create_dir(&backup).unwrap();
+        for file in ["book.json", "source", "c0.json"] {
+            fs::copy(old.join(file), backup.join(file)).unwrap();
+        }
+        let phone = Mutex::new(phone);
+        let pending = Replacement::prepare(&phone, &id, Some(&client), None).unwrap();
+        pending.confirm(&phone, Some(&client)).unwrap();
+        drop(phone);
+        // Both folders are present immediately before and after the atomic commit.
+        fs::rename(backup, &old).unwrap();
+        fs::write(dir.join("edition-move.json"), serde_json::to_vec(&(&id, &owner)).unwrap()).unwrap();
+        if !committed { fs::write(&reading, before).unwrap(); }
+        for _ in 0..2 {
+            let shelf = Shelf::open(&dir, "phone").unwrap();
+            let (expected, offset) = if committed { (&owner, 16) } else { (&id, 9) };
+            assert_eq!(shelf.books().len(), 1);
+            assert_eq!(&shelf.books()[0].id, expected);
+            let p = shelf.progress(expected).unwrap();
+            assert_eq!((p.offset, p.bookmarks.as_slice()), (offset, [(0, 4)].as_slice()));
+            assert!(!dir.join("edition-move.json").exists());
+        }
+    }
+}
+
+#[test]
 fn a_different_text_moves_the_bookmark_and_a_hidden_book_is_never_claimed() {
     use orbit_core::edition::Replacement;
     let dir = folder("new-text");

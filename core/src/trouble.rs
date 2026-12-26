@@ -88,6 +88,7 @@ codes! {
     Several => "book.several",
     NoName => "book.no_name",
     UnknownBook => "book.unknown",
+    EditionConflict => "book.edition_conflict",
     NoChapter => "book.no_chapter",
     ChapterUnreadable => "book.chapter_unreadable",
     /// The original is not on this device.

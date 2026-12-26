@@ -74,7 +74,7 @@ fn finish(folder: &Path, filled: Filled) -> Result<String, Trouble> {
     for (id, name) in names {
         shelf.set_dropbox_name(&id, &name)?;
     }
-    let sent = Snapshot { version: 1, progress: places, statistics: ByBook::new(), edits, history: History::new(), marks: Marks::new() };
+    let sent = Snapshot { version: 1, progress: places, statistics: ByBook::new(), edits, history: History::new(), marks: Marks::new(), stat_links: BTreeMap::new() };
     shelf.merge(sent)?;
 
     let mut index: Index = disk::read(&folder.join("index.json")).unwrap_or_default();

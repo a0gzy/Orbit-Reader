@@ -55,7 +55,7 @@ impl Progress {
     /// Which of two positions of a book holds: the one read later. Two that are equally
     /// late are told apart by what is the same everywhere, so that all devices agree on
     /// one of them, in whatever order they meet: the one further on in the book.
-    fn beats(&self, other: &Progress) -> bool {
+    pub(crate) fn beats(&self, other: &Progress) -> bool {
         self.rank(other).is_gt()
     }
 
@@ -83,6 +83,21 @@ pub struct Snapshot {
     /// like the hours.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "marks::lenient")]
     pub marks: Marks,
+    /// Old local book id -> shared edition id. Only for grouping statistics:
+    /// raw per-device counters must keep their keys across offline exchanges.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stat_links: BTreeMap<String, String>,
+}
+
+pub(crate) fn merge_stat_links(known: &mut BTreeMap<String, String>, incoming: BTreeMap<String, String>) {
+    for (from, to) in incoming {
+        if from != to && [&from, &to].iter().all(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            let value = known.entry(from).or_insert_with(|| to.clone());
+            if to < *value {
+                *value = to;
+            }
+        }
+    }
 }
 
 impl Snapshot {
@@ -110,6 +125,7 @@ impl Snapshot {
         }
         history::merge(&mut self.history, other.history);
         marks::merge(&mut self.marks, other.marks);
+        merge_stat_links(&mut self.stat_links, other.stat_links);
         crate::catalog::merge_edits(&mut self.edits, &other.edits);
         self
     }
@@ -213,6 +229,7 @@ pub fn snapshot(
         edits: BTreeMap::new(),
         history: history.clone(),
         marks: marks.clone(),
+        stat_links: BTreeMap::new(),
     }
 }
 
@@ -407,6 +424,7 @@ mod tests {
             edits: Default::default(),
             history: Default::default(),
             marks: Default::default(),
+            stat_links: Default::default(),
         }
     }
 

@@ -32,6 +32,7 @@
   "book.several": "En el ZIP hay varios libros. Descomprímelo y añádelos de uno en uno.",
   "book.no_name": "El libro no tiene nombre de archivo.",
   "book.unknown": "Ese libro no está aquí.",
+  "book.edition_conflict": "No se pudieron vincular estas ediciones con certeza. El libro y el progreso de lectura siguen intactos.",
   "book.no_chapter": "El libro no tiene ese capítulo.",
   "book.chapter_unreadable": "El capítulo no se puede leer.",
   "book.no_file": "El archivo de este libro no está aquí. Añádelo otra vez: tu posición, tus marcadores y tus horas de lectura se conservan.",

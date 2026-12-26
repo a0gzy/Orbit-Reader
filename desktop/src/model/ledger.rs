@@ -180,7 +180,10 @@ impl Live {
             Some((last, _, to)) if last == book && from <= *to + PAUSE => *to = now.seconds.max(*to),
             _ => self.stretches.push((book.to_owned(), from, now.seconds)),
         }
-        let hour = now.seconds / 3600;
+        self.add_hour(book, now.seconds / 3600, seconds);
+    }
+
+    fn add_hour(&mut self, book: &str, hour: u32, seconds: f64) {
         match self.counted.iter_mut().find(|(b, h, _)| b == book && *h == hour) {
             Some((_, _, sum)) => *sum = history::tenths(*sum + seconds),
             None => self.counted.push((book.to_owned(), hour, seconds)),
@@ -336,9 +339,26 @@ impl Ledger {
 
     /// The same book under another id: it was in Dropbox and is here now.
     pub fn rename(&mut self, book: usize, id: &str) {
+        if self.ids[book] == id {
+            return;
+        }
         self.index.remove(&self.ids[book]);
-        self.index.insert(id.to_owned(), book);
         let old = std::mem::replace(&mut self.ids[book], id.to_owned());
+        if let Some(other) = self.index.insert(id.to_owned(), book) {
+            self.ids[other].clone_from(&old);
+        }
+        for (key, _, _) in &mut self.live.stretches {
+            if *key == old {
+                id.clone_into(key);
+            }
+        }
+        let moved: Vec<_> = self.live.counted.extract_if(.., |(key, _, _)| *key == old).collect();
+        for (_, hour, seconds) in moved {
+            self.live.add_hour(id, hour, seconds);
+        }
+        if let Some(rest) = self.rest.remove(&old) {
+            *self.rest.entry(id.to_owned()).or_default() += rest;
+        }
         // What was told with it before goes with it.
         self.copies.values_mut().filter(|known| **known == old).for_each(|known| id.clone_into(known));
         let (mut history, mut totals) = (std::mem::take(&mut self.history), std::mem::take(&mut self.totals));

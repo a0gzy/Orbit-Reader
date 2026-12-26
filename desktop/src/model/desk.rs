@@ -864,10 +864,33 @@ impl Desk {
     /// A book that was read anew: another text perhaps, with its place and its bookmarks at the same words. The file says its names anew. With
     /// the same text the window knows more than the disk: a page may have been turned while the file was read, or a star set.
     pub fn renew(&mut self, import: Import) -> Option<usize> {
+        let previous = import.entry.id.clone();
+        self.renew_from(&previous, import)
+    }
+
+    pub fn renew_from(&mut self, previous: &str, import: Import) -> Option<usize> {
         let Import { entry, card, place, counted } = import;
-        let index = self.ledger.index(&entry.id).filter(|&index| self.shelf.books[index].here())?;
+        let index = self.ledger.index(previous).filter(|&index| self.shelf.books[index].here())?;
+        let adopted = previous != entry.id;
+        if adopted {
+            // A history-only row or cloud preview can already use the shared
+            // id. Keep the open book's index and retire that placeholder.
+            if let Some(other) = self.ledger.index(&entry.id) {
+                self.gone(other);
+                self.change().books[other].id = previous.to_owned();
+                self.called.remove(&other);
+            }
+            self.ledger.part(&entry.id);
+            self.ledger.rename(index, &entry.id);
+            self.save("today.json", self.ledger.live());
+            self.ends.rename(previous, &entry.id);
+            self.save_ends();
+            self.index.remove(previous);
+            self.tocs.remove(previous);
+        }
         let old = &self.shelf.books[index];
-        let mut book = Book { read_at: old.read_at, ..book_here(&self.folder, &entry, &card, place.as_ref(), Some(&counted)) };
+        let mut book = book_here(&self.folder, &entry, &card, place.as_ref(), Some(&counted));
+        book.read_at = old.read_at.max(book.read_at);
         book.words_per_minute = old.words_per_minute;
         // The page this computer was on is no place of the disk, so nobody has looked for it in the new text. Its share of the book tells
         // where it is, to a page or so.
@@ -876,7 +899,7 @@ impl Desk {
         let pages = self.places.since(index);
         let way = way.map(|(_, way, jumped)| (if same { way } else { book.measure.place(old.measure.share(way)) }, jumped));
         let mut facts = Facts::of(&self.folder, &entry);
-        let known = self.facts.get(&index).filter(|known| known.revision == facts.revision);
+        let known = self.facts.get(&index).filter(|known| !adopted && known.revision == facts.revision);
         let card = match known {
             Some(known) => {
                 facts.edits = known.edits.clone();
@@ -1434,6 +1457,43 @@ mod tests {
         // The first book becomes the current one by itself.
         assert_eq!(add(&mut desk, "golden.epub", &golden::epub()), 0);
         assert_eq!(desk.shelf().open_book().unwrap().title, "Golden EPUB");
+    }
+
+    #[test]
+    fn a_download_with_a_shared_id_keeps_the_index_and_uses_the_installed_places() {
+        let folder = Folder::new("adopt");
+        let mut desk = folder.open();
+        let index = add(&mut desk, "local.txt", b"The text of this book, here and elsewhere.");
+        let previous = desk.shelf().books[index].id.clone();
+        desk.go(index, (0, 7).into());
+        desk.count(index, 120., 400, EVENING);
+        desk.flush();
+        let shelf = desk.keeper().shelf();
+        let installed = keeper::with(&shelf, |s| {
+            let wide: Vec<u8> = "\u{feff}The text of this book, here and elsewhere.".encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let id = s.add("shared.txt", &wide).unwrap().id;
+            assert_eq!(s.book(&id).unwrap().text_revision, s.book(&previous).unwrap().text_revision);
+            s.set_position(&id, 0, 12).unwrap();
+            s.toggle_bookmark(&id, 0, 6).unwrap();
+            id
+        });
+        let import = arrived(&shelf, desk.folder(), &installed).unwrap();
+        let placeholder = desk.ledger.learn(&installed);
+        desk.change().books.push(Book { state: State::Gone, id: installed.clone(), ..Book::default() });
+        desk.given.push(Given::default());
+        assert_eq!(desk.renew_from(&previous, import), Some(index));
+        assert_eq!(desk.ledger.index(&previous), None);
+        assert_eq!(desk.ledger.index(&installed), Some(index));
+        let current = desk.shelf();
+        assert_eq!(current.books.iter().filter(|b| b.here()).count(), 1);
+        assert_eq!(current.books.iter().filter(|b| b.id == installed).count(), 1);
+        assert_eq!(current.books[placeholder].spent, 0);
+        let book = &current.books[index];
+        assert_eq!(book.id, installed);
+        assert_eq!((book.place, book.marks.len(), book.spent), ((0, 12).into(), 1, 2));
+        assert!(desk.go(index, (0, 18).into()));
+        desk.flush();
+        assert_eq!(keeper::with(&shelf, |s| s.progress(&installed).unwrap().offset), 18);
     }
 
     #[test]

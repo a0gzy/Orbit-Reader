@@ -32,6 +32,7 @@
   "book.several": "Im Archiv sind mehrere Bücher. Entpack es und füg sie einzeln hinzu.",
   "book.no_name": "Das Buch hat keinen Dateinamen.",
   "book.unknown": "Dieses Buch gibt es hier nicht.",
+  "book.edition_conflict": "Die Ausgaben lassen sich nicht eindeutig zuordnen. Buch und Lesefortschritt bleiben unverändert.",
   "book.no_chapter": "So ein Kapitel gibt es in dem Buch nicht.",
   "book.chapter_unreadable": "Das Kapitel ist nicht lesbar.",
   "book.no_file": "Die Datei dieses Buchs ist nicht hier. Füg sie noch einmal hinzu: Position, Lesezeichen und Lesestunden bleiben.",

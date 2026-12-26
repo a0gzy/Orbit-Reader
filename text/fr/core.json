@@ -32,6 +32,7 @@
   "book.several": "L’archive contient plusieurs livres. Décompressez-la et ajoutez-les un par un.",
   "book.no_name": "Le livre n’a pas de nom de fichier.",
   "book.unknown": "Ce livre est inconnu ici.",
+  "book.edition_conflict": "Impossible de relier ces éditions avec certitude. Le livre et la progression de lecture sont inchangés.",
   "book.no_chapter": "Ce chapitre n’existe pas dans le livre.",
   "book.chapter_unreadable": "Le chapitre est illisible.",
   "book.no_file": "Le fichier de ce livre n’est pas ici. Ajoutez-le de nouveau~: votre position, vos signets et vos heures de lecture sont conservés.",

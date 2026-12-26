@@ -78,11 +78,21 @@ impl Replacement {
     pub fn confirm(self, shelf: &Mutex<Shelf>, client: Option<&Dropbox>) -> Result<Entry, Trouble> {
         let Self { id, expected, remote, bytes, book, publish, .. } = self;
         lock(shelf).check_edition(&id, &expected, &book)?;
+        let mut adopt = None;
         if let Some(file) = &remote {
             let client = client.ok_or_else(conflict)?;
-            if client.edition_id(&book.id)?.is_some_and(|owner| owner != id)
-                || client.edition_id(&id)?.is_some_and(|owner| owner != id) {
-                return Err(conflict());
+            // Both identities must come from the same catalogue revision.
+            let (links, _) = client.editions()?;
+            let local = links.get(&id);
+            if let Some(owner) = links.get(&book.id).filter(|owner| *owner != &id) {
+                // A download can follow an existing link. Never take that link
+                // away from another book or publish over its file.
+                if publish || local.is_some_and(|known| known != owner) || links.get(owner) != Some(owner) {
+                    return Err(Code::EditionConflict.into());
+                }
+                adopt = Some(owner.clone());
+            } else if local.is_some_and(|owner| owner != &id) {
+                return Err(Code::EditionConflict.into());
             }
             if publish {
                 client.replace_book(file, bytes.clone())?;
@@ -91,13 +101,16 @@ impl Replacement {
             if current.contents.dropbox != book.dropbox_hash || (!publish && current.version != file.version) {
                 return Err(conflict());
             }
-            if book.id != expected {
+            if adopt.is_none() && book.id != expected {
                 client.link_edition(&id, &book.id)?;
             }
         }
         let mut shelf = lock(shelf);
         shelf.check_edition(&id, &expected, &book)?;
         let old = shelf.book(&id)?.clone();
+        if let Some(owner) = adopt {
+            return shelf.adopt_edition(&old, &owner, &book, &bytes);
+        }
         if book.id != expected {
             shelf.install(&old, &book, &bytes)?;
         }

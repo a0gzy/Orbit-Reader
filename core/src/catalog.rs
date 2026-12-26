@@ -67,7 +67,7 @@ impl Edits {
 impl Edits {
     /// Whether these are the ones that hold: the later ones. Of two that were saved in the same second every device has to choose the same,
     /// in whatever order they come: the one whose text is the greater.
-    fn beats(&self, other: &Edits) -> bool {
+    pub(crate) fn beats(&self, other: &Edits) -> bool {
         let text = |edits: &Edits| serde_json::to_string(edits).unwrap_or_default();
         match self.updated_at.cmp(&other.updated_at) {
             Ordering::Equal => self.updated_at > 0 && text(self) > text(other),

@@ -17,6 +17,9 @@ use std::{
     time::Duration,
 };
 
+mod adoption;
+pub(super) use adoption::finish_adoption;
+
 /// What there is to say about the file of a book.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileFacts {
@@ -190,6 +193,9 @@ impl Moved {
                 return (0, 0);
             }
             let same = (self.old.len() == self.new.len()).then(|| (&self.old[chapter], &self.new[chapter]));
+            if let Some((old, _)) = same.filter(|(old, new)| old == new) {
+                return (chapter, offset.min(old.chars().count()));
+            }
             let here = |loosely| {
                 let found = same.and_then(|(old, new)| books::find_again(old, offset, new, loosely))?;
                 // The beginning of a chapter stays one when there is only a heading above it now.
@@ -352,8 +358,11 @@ impl Shelf {
 
     pub(crate) fn check_edition(&self, id: &str, expected: &str, book: &Book) -> Result<(), Trouble> {
         let old = self.book(id)?;
-        if old.file_id() != expected || self.identity(&book.id).is_some_and(|owner| owner != id) {
+        if old.file_id() != expected {
             return Err(Code::ChangedSince.into());
+        }
+        if self.identity(&book.id).is_some_and(|owner| owner != id) {
+            return Err(Code::EditionConflict.into());
         }
         if book.missing != 0 || book.chapters.is_empty() || book.format != old.format {
             return Err(Code::Unreadable.into());
@@ -442,24 +451,30 @@ impl Shelf {
         let texts: Result<Vec<String>, Trouble> =
             (0..old.chapters.len()).map(|n| self.chapter(id, n).map(|chapter: StoredChapter| chapter.text)).collect();
         let moved = Moved { old: texts?, new: book.chapters.iter().map(|chapter| chapter.text.clone()).collect() };
+        Self::transfer_places(&mut self.reading, new, &moved, &known, record);
+        self.save()
+    }
+
+    fn transfer_places(reading: &mut Reading, new: &Entry, moved: &Moved, known: &[Mark], record: Option<Progress>) {
+        let id = &new.id;
         // Those that were taken away go along: an older device must not bring them back.
         let there = moved.places(&known.iter().map(|mark| (mark.0, mark.1)).collect::<Vec<_>>());
         let list = known.iter().zip(there).map(|(mark, (chapter, offset))| Mark(chapter, offset, mark.2, mark.3)).collect();
-        marks::merge(&mut self.reading.marks, Marks::from([(id.clone(), BTreeMap::from([(new.text_revision.clone(), list)]))]));
+        marks::merge(&mut reading.marks, Marks::from([(id.clone(), BTreeMap::from([(new.text_revision.clone(), list)]))]));
         if let Some(record) = record {
             let (chapter, offset) = moved.places(&[(record.chapter, record.offset)])[0];
             let place = Progress {
+                book_id: id.clone(),
                 chapter,
                 offset,
                 percent: new.fraction(chapter, offset),
-                bookmarks: marks::list(&self.reading.marks, id, &new.text_revision),
+                bookmarks: marks::list(&reading.marks, id, &new.text_revision),
                 text_revision: Some(new.text_revision.clone()),
                 moon_raw: None,
                 ..record
             };
-            self.reading.moving.insert(id.clone(), place);
+            reading.moving.insert(id.clone(), place);
         }
-        self.save()
     }
 }
 

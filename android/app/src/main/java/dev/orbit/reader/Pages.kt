@@ -48,6 +48,7 @@ import dev.orbit.reader.data.named
 import dev.orbit.reader.library.clouds
 import dev.orbit.reader.data.Cloud
 import dev.orbit.reader.data.Fetched
+import dev.orbit.reader.data.Saver
 import dev.orbit.reader.data.Settings
 import dev.orbit.reader.data.Updates
 import dev.orbit.reader.data.LARGEST
@@ -487,11 +488,13 @@ private fun updateBookAction(state: LibraryState, cloud: Cloud, free: Boolean, s
                     busy = true
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) { state.library.applyUpdate(pending) }
+                            Saver.flush()
+                            val installed = withContext(Dispatchers.IO) { state.library.applyUpdate(pending) }
+                            if (state.settings.skyBook == target?.id) state.settings.skyBook = installed
                             state.refresh()
                             if (cloud.signedIn) {
                                 state.files.askAlong()
-                                cloud.syncNow(target?.id)
+                                cloud.syncNow(installed)
                             }
                             say(t("ui.edition.done"))
                         } catch (e: Exception) {

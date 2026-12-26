@@ -32,6 +32,7 @@
   "book.several": "There are several books in the archive. Unpack it and add them one by one.",
   "book.no_name": "The book has no file name.",
   "book.unknown": "This book is unknown here.",
+  "book.edition_conflict": "Orbit could not safely match these editions. The book and your reading progress have been kept.",
   "book.no_chapter": "There is no such chapter in the book.",
   "book.chapter_unreadable": "The chapter cannot be read.",
   "book.no_file": "The file of this book is not here. Add it again: your place, bookmarks and reading time are kept.",

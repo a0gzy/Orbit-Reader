@@ -70,7 +70,7 @@ fn book(size: usize) -> Vec<u8> {
 fn snapshot(seconds: f64) -> Snapshot {
     let devices = BTreeMap::from([("phone".to_owned(), Counters { seconds, words: 10 })]);
     let statistics = BTreeMap::from([("book".to_owned(), devices)]);
-    Snapshot { version: 1, progress: vec![], statistics, edits: BTreeMap::new(), history: BTreeMap::new(), marks: BTreeMap::new() }
+    Snapshot { version: 1, progress: vec![], statistics, edits: BTreeMap::new(), history: BTreeMap::new(), marks: BTreeMap::new(), stat_links: BTreeMap::new() }
 }
 
 fn seconds(snapshot: &Snapshot) -> f64 {

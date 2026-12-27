@@ -33,6 +33,28 @@ class ReaderWordsOnScreenTest {
     )
 
     @Test
+    fun hoursStayBetweenTheToolbarAndTheArc() {
+        val covered = Covered(top = 24f, bottom = 16f)
+        for ((w, h) in listOf(320f to 640f, 390f to 844f, 844f to 390f, 960f to 1280f)) {
+            for (scale in listOf(1f, 1.5f, 2f)) {
+                val frame = stripFrame(w, h, covered, StripWants(840f, 376f, 110f, scale))
+                val stride = frame.hourStride(scale)
+                if (scale == 1f) assertEquals(3, stride)
+                assertTrue(frame.line.width * stride / 24 >= 24f * scale)
+                for (speed in listOf(false, true)) {
+                    val upper = upperFrame(frame, covered, scale, speed)
+                    for (hour in 0..24 step stride) {
+                        val x = frame.line.left + frame.line.width * hour / 24
+                        val y = frame.hourY(upper, x)
+                        assertTrue(y - 5f - 17f * scale >= covered.top + upper.row + upper.extra)
+                        assertTrue(y + 9f < upper.height)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun theContentsCountThePlacesInTheBook() {
         val entries = contentsOf(outline)
         assertEquals(listOf("1", "2", "12"), entries.map { it.name.number })

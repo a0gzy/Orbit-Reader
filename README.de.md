@@ -47,7 +47,7 @@ können in jeder Sprache sein.
   <tr>
     <td width="33%" valign="top">
       <h3>📚 Bücher</h3>
-      EPUB, FB2, TXT und Markdown, auch in einer ZIP-Datei. Cover, Reihen,
+      EPUB, FB2, PDF, CBZ, HTML, TXT und Markdown, auch in einer ZIP-Datei. Cover, Reihen,
       Autoren, Tags, Bewertungen und Filter. „Öffnen mit“ aus jedem Dateimanager.
     </td>
     <td width="33%" valign="top">
@@ -201,11 +201,18 @@ und den Lizenzen.
   lässt sich auch ziehen. Kursivschrift, Fußnoten direkt beim Wort, Bilder,
   Silbentrennung, Lesezeichen, Suche, Kopieren. Entlang des Horizonts liegt das ganze
   Buch, Kapitel für Kapitel, dazu die Zeit bis zum Ende des Kapitels und des Buchs.
-- **Automatisches Lesen:** Ein Licht wandert in deinem eigenen Tempo (in Wörtern pro
-  Minute) über die Zeilen und blättert selbst um.
-- **Nur die Seite:** Klicke in die Mitte, und es bleibt nur noch der Text.
+- **Automatisches Lesen:** Wörter werden in deinem Tempo hervorgehoben, die Seiten
+  blättern automatisch um. In den Leseeinstellungen kannst du ganze Zeilen auswählen.
+- **Nur die Seite:** Klicke in die Mitte, um das Menü und beide Bögen auszublenden. Unten siehst du
+  die Seitenzahlen im Kapitel, die Restzeit für Kapitel und Buch sowie den Lesefortschritt.
+  Der Balken hebt das Kapitel hervor, der Punkt zeigt deine Position. Balken und Restzeit lassen
+  sich getrennt ausblenden. Bei PDF und CBZ siehst du die Originalseitenzahlen ohne Zeitangabe.
+- **Inhalt → Bilder:** Öffne ein Vorschaubild und blättere mit den Pfeiltasten. Esc führt zurück
+  zur Übersicht, „Zur Stelle im Buch“ öffnet die Seite mit dem Bild.
+- **Vollbild:** Beim Maximieren des Fensters oder mit F11 wird die ganze Ansicht skaliert.
+  Zeilenumbrüche und Seitenzahlen bleiben gleich.
 - **Eine Seite nach deinem Geschmack:** mitgelieferte Schriften und die aus deinem
-  Windows, Schriftgröße, Zeilenabstand, Absätze, Textbreite, Silbentrennung,
+  Windows, Schriftgröße, Zeilenabstand, Absätze, Seitenränder, Spaltenabstand, Silbentrennung,
   Umblättern, fünf Sorten Papier. Neben den Einstellungen steht eine Seite deines Buchs
   als Live-Vorschau.
 - **Das Ende eines Buchs:** Der Ring schließt sich, am Horizont steigt jeder Abend auf,

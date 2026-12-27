@@ -3,7 +3,7 @@
 use gpui::Pixels;
 use std::cell::Cell;
 
-/// Size of the window in design units: always at least 1440 wide and 900 high, one of them exactly.
+/// Size of the window in design units: always at least 1440 wide and 900 high.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Room {
     pub w: f32,
@@ -45,12 +45,13 @@ impl Room {
 struct Now {
     scale: f32,
     room: Room,
+    book: Room,
     pictures: f32,
 }
 
 thread_local! {
     /// The program has one window. Tests run in threads of their own and start with the size of the sketch.
-    static NOW: Cell<Now> = const { Cell::new(Now { scale: 1., room: SKETCH, pictures: 1. }) };
+    static NOW: Cell<Now> = const { Cell::new(Now { scale: 1., room: SKETCH, book: SKETCH, pictures: 1. }) };
 }
 
 /// Scale and room of a window of this size in pixels.
@@ -78,6 +79,11 @@ pub fn room() -> Room {
     NOW.get().room
 }
 
+/// The book is typeset for the last ordinary window, even while the screen is filled.
+pub fn book_room() -> Room {
+    NOW.get().book
+}
+
 /// The scale that pictures are cut for: that of the last moment when the window kept its size. While somebody drags
 /// its edge, pictures are stretched; a moment after the last movement everybody is asked to draw again.
 pub fn picture_scale() -> f32 {
@@ -90,16 +96,21 @@ const STEP: f32 = 1. / 32.;
 
 /// Called by the root of the window before anything is laid out. `dragged`: the size changes again and again. True when
 /// the size is new.
-pub fn follow(w: f32, h: f32, dragged: bool) -> bool {
+pub fn follow(w: f32, h: f32, dragged: bool, expanded: bool, reading: bool) -> bool {
+    let now = NOW.get();
     let (mut scale, mut room) = fit(w, h);
-    if dragged {
+    if expanded && reading {
+        // Fit the complete spread with its margins. Extra space stays outside the book.
+        scale = (w / now.book.w).min(h / now.book.h).max(0.05);
+        room = Room { w: (w / scale).max(now.book.w), h: (h / scale).max(now.book.h) };
+    } else if dragged {
         // Downwards, so there is still never less room than in the sketch.
         scale = (scale / STEP).floor().max(1.) * STEP;
         room = Room { w: w / scale, h: h / scale };
     }
-    let now = NOW.get();
-    NOW.set(Now { scale, room, ..now });
-    (now.scale, now.room) != (scale, room)
+    let book = if expanded { now.book } else { room };
+    NOW.set(Now { scale, room, book, ..now });
+    (now.scale, now.room, now.book) != (scale, room, book)
 }
 
 /// The window keeps its size: pictures may be made for it.
@@ -129,7 +140,7 @@ mod tests {
     fn few_sizes_while_the_window_is_dragged() {
         let mut scales = Vec::new();
         for w in (1080..1920).step_by(7) {
-            follow(w as f32, w as f32 * 0.5375 + 95., true);
+            follow(w as f32, w as f32 * 0.5375 + 95., true, false, true);
             let room = room();
             assert!(room.w >= 1439.99 && room.h >= 899.99, "{room:?}");
             assert!((room.w * scale() - w as f32).abs() < 0.01);
@@ -142,8 +153,8 @@ mod tests {
     #[test]
     fn there_and_back() {
         assert_eq!(px(10.), gpui::px(10.));
-        assert!(follow(1920., 1032., false));
-        assert!(!follow(1920., 1032., false));
+        assert!(follow(1920., 1032., false, false, true));
+        assert!(!follow(1920., 1032., false, false, true));
         assert!((design(px(123.4)) - 123.4).abs() < 1e-3);
         assert_eq!(picture_scale(), 1.);
         settle();

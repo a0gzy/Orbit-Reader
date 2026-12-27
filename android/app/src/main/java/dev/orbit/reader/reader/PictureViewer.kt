@@ -91,6 +91,7 @@ private fun ZoomableImage(image: BookImage) {
     // First whether it has been tried: a file that cannot be read must not look as if it were still on its way.
     val (tried, bitmap) = produceState<Pair<Boolean, Bitmap?>>(false to null, image.path) {
         value = true to withContext(Dispatchers.IO) {
+            if (Pictures.isPdf(image.path)) return@withContext Pictures.load(image.path, 2048, 2048)
             // Full resolution, within reason for the memory of a phone.
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(image.path, bounds)

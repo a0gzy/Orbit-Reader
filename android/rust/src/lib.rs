@@ -153,6 +153,8 @@ pub struct Outline {
     pub toc: Vec<TocItem>,
     /// Characters in the whole book.
     pub length: u64,
+    #[uniffi(default = false)]
+    pub fixed_pages: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -423,6 +425,9 @@ impl OrbitLibrary {
 
     /// Words of every chapter of a book, counted once for each text of it.
     fn chapter_words(&self, shelf: &Shelf, entry: &Entry) -> Vec<u32> {
+        if matches!(entry.format.as_str(), "PDF" | "CBZ") {
+            return vec![0; entry.chapters.len()];
+        }
         let mut cache = self.words.lock().unwrap_or_else(|p| p.into_inner());
         if let Some((revision, counts)) = cache.get(&entry.id) {
             if *revision == entry.text_revision {
@@ -609,7 +614,7 @@ impl OrbitLibrary {
         self.shelf().last_book().map(str::to_owned)
     }
 
-    /// Parses a book file (EPUB, FB2, TXT, Markdown, also in a zip file) and adds it to the library. That may take seconds, and
+    /// Parses a book file, optionally in a zip file, and adds it to the library. That may take seconds, and
     /// nobody has to wait for the shelf meanwhile.
     pub fn add_book(&self, filename: String, bytes: Vec<u8>) -> Outcome<BookCard> {
         let entry = Shelf::add_beside(&self.shelf, &filename, &bytes)?;
@@ -645,6 +650,7 @@ impl OrbitLibrary {
         let starts = entry.starts();
         let (chapters, made) = (Chapters::of(entry), Made::of(entry));
         Ok(Outline {
+            fixed_pages: matches!(entry.format.as_str(), "PDF" | "CBZ"),
             title: entry.title.clone(),
             author: names::author(entry.author.clone()),
             text_revision: entry.text_revision.clone(),
@@ -1602,6 +1608,21 @@ impl OrbitLibrary {
             }
         }
         Ok(hits)
+    }
+}
+
+#[derive(uniffi::Object, Default)]
+pub struct PdfPages(books::pages::PdfPages);
+
+#[uniffi::export]
+impl PdfPages {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn picture(&self, path: String, edge: u32) -> Outcome<Vec<u8>> {
+        Ok(self.0.picture(Path::new(&path), edge)?)
     }
 }
 

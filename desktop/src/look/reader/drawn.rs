@@ -226,7 +226,7 @@ impl Reading {
             What::Here => t("reader.here"),
             What::Back => t("reader.was.here"),
             What::There => self.news.there().map(|there| on_device(there.from)).unwrap_or_default(),
-            What::Chapter(_) => row.filter(|row| row.words > 0).map(|row| numbers::span(row.minutes)).unwrap_or_default(),
+            What::Chapter(_) if prefs(cx).reading.time_left => row.filter(|row| row.words > 0).map(|row| numbers::span(row.minutes)).unwrap_or_default(),
             _ => SharedString::default(),
         };
         let place = listed(&fill("ui.page", &[("n", &numbers::grouped(peek.page as u64))]), &numbers::percent(peek.share * 100.));

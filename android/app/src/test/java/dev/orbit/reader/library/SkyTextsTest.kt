@@ -25,6 +25,21 @@ class SkyTextsTest {
     }
 
     @Test
+    fun fixedPagesShowTheCurrentAndTotalPagesWithoutAnEstimate() {
+        val pages = BookMap((1..4).map { MapChapter(it.toString(), 0u, 0u) }, 1u, 0f, 200)
+        for (format in listOf("PDF", "CBZ")) {
+            val book = bookOf(card(0.25f).copy(format = format))
+            val path = OrbitPath(pages, book.percent, book.way)
+            val length = dev.orbit.reader.say.many("ui.page.count", 4)
+            assertEquals(length, lengthOf(book, 0))
+            for (spot in listOf(null, Spot(3))) {
+                val page = dev.orbit.reader.say.t("ui.page", "n" to if (spot == null) 2 else 4)
+                assertEquals(listOf(dev.orbit.reader.say.sentence(page), length.replace('\u00A0', ' ')), plain(toldOf(book, path, spot)))
+            }
+        }
+    }
+
+    @Test
     fun aBookInDropboxAndOneThatIsStillBeingRead() {
         val far = bookOf(remote("Город под отливом.epub", size = 2_400_000uL), null)
         assertEquals(listOf("Лежит в Dropbox", "2,4 МБ EPUB"), plain(toldOf(far, null, null)))

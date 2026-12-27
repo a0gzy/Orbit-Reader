@@ -22,7 +22,8 @@ impl Sky {
         let x = room.middle(774.);
         // With three neighbours one of them stands at the far right of its orbit: the words beside it need their room too.
         let outer = if slots(room) > 2 { (376. * k).min(room.right(1146.) - x) } else { 376. * k };
-        Self { x, y: 272. + room.high() * 0.3, r: 212. * k, outer, cover: (212. * k, 318. * k) }
+        // Leave room above the lamp for the search field and below it for the horizon.
+        Self { x, y: 272. + room.high() * 0.3, r: 207. * k, outer, cover: (212. * k, 318. * k) }
     }
 
     /// The outside of the ring in units of the sketch: here the ticks stand.
@@ -275,6 +276,7 @@ pub struct Label {
 /// Between the dot and its percent, and between that and the orbit, the bar, the horizon.
 const BESIDE: f32 = 22.;
 const AIR: f32 = 6.;
+const UNDER_BAR: f32 = BAR + AIR + 5.;
 
 impl Label {
     /// Beside a dot, for words of this size. `horizon`: how high the ground lies there.
@@ -294,8 +296,8 @@ impl Label {
             let far = near + side * w;
             let ground = [near, far].map(&horizon).into_iter().fold(f32::MAX, f32::min) - AIR - h;
             let (low, high) = match above {
-                true => (BAR + AIR, if bow > 0. { sky.y - bow - h } else { ground }),
-                false => (if bow > 0. { sky.y + bow } else { BAR + AIR }, ground),
+                true => (UNDER_BAR, if bow > 0. { sky.y - bow - h } else { ground }),
+                false => (if bow > 0. { sky.y + bow } else { UNDER_BAR }, ground),
             };
             let middle = dy - h / 2. + (dy - sky.y) / sky.r * 8.;
             (found.x, found.y) = (if left { near - w } else { near }, middle.max(low).min(high));
@@ -389,7 +391,7 @@ mod tests {
                 let near = polar(sky.x, sky.y, inside.0, inside.1).0;
                 assert!(near >= sky.r + AIR - 0.6, "{room:?} {step}: {near} at the orbit {label:?}");
                 let ground = horizon.y(x).min(horizon.y(x + w));
-                assert!(y >= BAR + AIR - 0.1 && y + h <= ground - AIR + 0.6, "{room:?} {step}: {label:?}, the ground at {ground}");
+                assert!(y >= UNDER_BAR - 0.1 && y + h <= ground - AIR + 0.6, "{room:?} {step}: {label:?}, the ground at {ground}");
                 assert!(x >= MARGIN + Library::width_of_words(room), "{room:?} {step}: {label:?} on the words");
                 let (dx, dy) = sky.on_ring(dot, 0.);
                 let way = (dx - dx.clamp(x, x + w)).hypot(dy - dy.clamp(y, y + h));

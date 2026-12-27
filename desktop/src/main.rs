@@ -220,7 +220,10 @@ fn open(
     let part = |v: i32| gpui::px(v as f32 / device);
     let bounds = Bounds::new(point(part(first.x), part(first.y)), size(part(first.w), part(first.h)));
     // The first layout is already made for this size, though the window gets it a little later.
-    scale::follow(bounds.size.width.into(), bounds.size.height.into(), false);
+    scale::follow(part(stand.w).into(), part(stand.h).into(), false, false, false);
+    if area.is_some() {
+        scale::follow(bounds.size.width.into(), bounds.size.height.into(), false, true, screen == Screen::Reader);
+    }
     scale::settle();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),

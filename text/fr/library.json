@@ -67,7 +67,7 @@
   "library.unknown.folder": "pas encore rangé",
   "library.came": "«~{title}~» est maintenant ici",
   "library.first": "Ajoutez votre premier livre",
-  "library.first.how": "Appuyez sur le plus, ou déposez un fichier dans la fenêtre. EPUB, FB2, TXT et MD conviennent, même dans une archive ZIP.",
+  "library.first.how": "Appuyez sur le plus ou déposez un fichier dans la fenêtre. EPUB, FB2, PDF, CBZ, HTML, TXT et MD conviennent, même dans une archive ZIP.",
   "library.first.comes": "Le livre est en route",
   "library.first.comes.how": "Un gros livre met quelques secondes à s’ouvrir.",
   "library.begin.dropbox.how": "Les mêmes livres et les mêmes pages que sur votre téléphone",

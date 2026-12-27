@@ -17,6 +17,7 @@ import dev.orbit.reader.core.ReadingPace
 import dev.orbit.reader.data.Saver
 import dev.orbit.reader.data.localHour
 import dev.orbit.reader.data.told
+import dev.orbit.reader.say.t
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -134,7 +135,10 @@ class ReaderController(
      */
     private var travelling = false
 
-    private val laidOut = HashMap<Int, ChapterPages>()
+    private val laidOut = object : LinkedHashMap<Int, ChapterPages>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ChapterPages>?) =
+            outline?.fixedPages == true && size > 4
+    }
     private var generation = 0
     private var job: Job? = null
 
@@ -343,6 +347,7 @@ class ReaderController(
      * the given one (words per minute), or null while unknown.
      */
     fun minutesLeft(screen: Screen, at: Int? = null): Pair<Int, Int>? {
+        if (outline?.fixedPages == true) return null
         val pace = pace ?: return null
         val speed = at ?: pace.wordsPerMinute
         if (speed <= 0) return null
@@ -495,6 +500,7 @@ class ReaderController(
     /** Title of the section being read: the nearest contents entry before it. */
     fun sectionTitle(): String {
         val outline = outline ?: return ""
+        if (outline.fixedPages) return t("ui.page", "n" to chapter + 1)
         val entry = outline.toc.lastOrNull {
             it.chapter.toInt() < chapter || (it.chapter.toInt() == chapter && it.offset.toInt() <= offset)
         }

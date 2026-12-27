@@ -1,4 +1,9 @@
 {
+  "ui.today.speed": "今天 · 每分钟~{n}~词",
+  "ui.show.speed": "今天的阅读速度",
+  "ui.show.remaining": "本章和全书剩余阅读时间",
+  "ui.show.clock": "在页面上显示时间",
+  "ui.show.battery": "在页面上显示电量",
   "ui.edition.available": "Dropbox 有更新",
   "ui.title": "Orbit Reader",
   "ui.list": "{a}，{b}",
@@ -15,6 +20,7 @@
   "ui.days": "{n}~天",
   "ui.words": "{n}~词",
   "ui.chapters": "{n}~章",
+  "ui.page.count": "{n}~页",
   "ui.bookmarks": "{n}~个书签",
   "ui.speed": "每分钟~{n}~词",
   "ui.spoken": [

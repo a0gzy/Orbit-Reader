@@ -343,7 +343,7 @@ fn a_book_that_is_there_is_not_sent_again_and_no_other_one_is_written_over() {
     let other = device.put_book("sea.EPUB", b"the lake".to_vec()).unwrap_err();
     assert_eq!((other.code, other.with[1].1.as_str()), (Code::OtherFile, "sea.EPUB"));
     device.put_book("Part 1/2: up.epub", b"up".to_vec()).unwrap();
-    for odd in ["Sea.pdf", "Sea", "", "a\nb.epub"] {
+    for odd in ["Sea.rtf", "Sea", "", "a\nb.epub"] {
         assert_eq!(code(device.put_book(odd, b"b".to_vec())), Code::BadName);
     }
     // Two with one name lie there: either of them is there, and no third one comes to them.

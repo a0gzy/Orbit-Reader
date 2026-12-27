@@ -197,6 +197,25 @@ pub struct Left {
     pub section: usize,
 }
 
+/// Page numbers local to the current table-of-contents entry. Shares refer to the whole book.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Footer {
+    pub first: usize,
+    pub last: usize,
+    pub total: usize,
+    pub from: f32,
+    pub to: f32,
+    pub share: f32,
+    pub chapter_minutes: u32,
+    pub book_minutes: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Illustration {
+    pub file: SharedString,
+    pub place: Place,
+}
+
 /// A place in the book, for a finger that goes along it, a bookmark, a found word.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Peek {

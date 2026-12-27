@@ -90,13 +90,6 @@ impl Page {
         Some(Area { x: row.left, y: row.at * line, w: row.right - row.left, h: row.tall as f32 * line })
     }
 
-    /// The line that holds a character of the chapter.
-    pub fn line_of(&self, offset: usize) -> Option<usize> {
-        let rows = self.rows();
-        let n = rows.partition_point(|r| r.chars.end as usize <= offset);
-        (n < rows.len() && rows[n].chars.start as usize <= offset).then_some(n)
-    }
-
     fn inks(&self, row: &Row) -> impl Iterator<Item = (&super::set::Run, &super::set::Ink)> {
         self.set.runs[row.runs.start as usize..row.runs.end as usize]
             .iter()

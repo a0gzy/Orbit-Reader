@@ -46,7 +46,7 @@ Brasil e chinês simplificado. Os livros podem estar em qualquer idioma.
   <tr>
     <td width="33%" valign="top">
       <h3>📚 Livros</h3>
-      EPUB, FB2, TXT e Markdown, também em um ZIP. Capas, séries, autores,
+      EPUB, FB2, PDF, CBZ, HTML, TXT e Markdown, também em um ZIP. Capas, séries, autores,
       tags, avaliações e filtros. “Abrir com” em qualquer gerenciador de
       arquivos.
     </td>
@@ -198,11 +198,18 @@ pequeno guia e as licenças.
   hifenização, marcadores, busca, cópia de texto. O livro inteiro se estende ao longo do
   horizonte, capítulo por capítulo, com o tempo que falta até o fim do capítulo e do
   livro.
-- **Leitura automática:** uma luz percorre as linhas na sua velocidade de leitura, em
-  palavras por minuto, e vira as páginas sozinha.
-- **Só a página:** clique no meio, e na tela fica apenas o texto.
+- **Leitura automática:** as palavras são destacadas no seu ritmo e as páginas viram
+  sozinhas. Nas configurações de leitura, você pode voltar a destacar linhas inteiras.
+- **Só a página:** clique no meio para ocultar o menu e os dois arcos. O rodapé mostra as páginas do capítulo,
+  o tempo que falta para terminar o capítulo e o livro e o progresso total. A barra destaca o capítulo
+  e o ponto marca sua posição. Você pode ocultar a barra e o tempo separadamente. Em PDF e CBZ aparece
+  a numeração original das páginas, sem estimativa de tempo.
+- **Sumário → Imagens:** abra uma miniatura e use as setas para percorrer as imagens. Esc volta às
+  miniaturas e “Ir ao local no livro” abre a página da imagem.
+- **Tela cheia:** ao maximizar a janela ou pressionar F11, a página aumenta por inteiro.
+  As quebras de linha e os números das páginas permanecem iguais.
 - **Uma página do seu jeito:** as fontes que vêm com o programa e as do seu Windows,
-  tamanho da letra, espaçamento entre linhas, parágrafos, largura do texto, hifenização,
+  tamanho da letra, espaçamento entre linhas, parágrafos, margens, espaço entre colunas, hifenização,
   virada de página, cinco tipos de papel. Ao lado das configurações, uma página do seu
   livro mostra cada mudança na hora.
 - **O fim de um livro:** o anel se fecha, todas as noites que você passou com o livro

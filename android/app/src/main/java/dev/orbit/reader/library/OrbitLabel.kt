@@ -45,8 +45,8 @@ internal class OrbitLabel(
     }
     private val bounds = Box(
         if (frame.centred) frame.edges.left + 8f else (frame.words.right + 6f).coerceAtMost(frame.x - frame.r),
-        // On a wide screen the field for the search is not as high as the bar.
-        frame.bar.bottom - if (frame.scene == Scene.Wide) 16f else 4f,
+        // Keep clear of the entire search bar, including its expanded state.
+        frame.bar.bottom + 4f,
         // Beside the words it would be read as one of them: "38 % до конца главы". With too little air there it goes between cover and orbit.
         if (frame.scene == Scene.Low) frame.words.left - 20f else frame.width - frame.edges.right - 8f,
         if (frame.centred) frame.words.top - 2f else frame.horizon.top - 4f,

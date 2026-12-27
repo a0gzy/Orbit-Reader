@@ -10,7 +10,7 @@ use std::{
 use zip::ZipArchive;
 
 /// Files with a text, by their ending.
-const KINDS: [&str; 4] = ["epub", "fb2", "txt", "md"];
+const KINDS: [&str; 10] = ["epub", "fb2", "txt", "md", "pdf", "cbz", "html", "htm", "xhtml", "markdown"];
 /// How a zip file begins.
 const ZIP: &[u8] = b"PK\x03\x04";
 
@@ -53,7 +53,7 @@ pub(crate) struct Opened<'a> {
 /// Takes the book out of its archive, if it lies in one. A file is believed rather than its name: `book.fb2` may be a zip file too.
 pub(crate) fn open<'a>(name: &str, bytes: &'a [u8]) -> Result<Opened<'a>, Trouble> {
     match kind(name) {
-        Some(kind) if kind == "epub" || !bytes.starts_with(ZIP) => return Ok(Opened { kind, bytes: bytes.into() }),
+        Some(kind) if matches!(kind, "epub" | "cbz") || !bytes.starts_with(ZIP) => return Ok(Opened { kind, bytes: bytes.into() }),
         None if ending(name) != "zip" => return Err(Code::Unsupported.into()),
         _ => {}
     }
@@ -81,8 +81,9 @@ pub(crate) fn find<R: Read + Seek>(archive: &ZipArchive<R>) -> Result<Found, Tro
     let own = |name: &str| !name.contains("__MACOSX") && !name.rsplit(['/', '\\']).next().unwrap_or("").starts_with('.');
     let files = (0..archive.len()).filter_map(|n| archive.name_for_index(n).map(|name| (n, name)));
     let books: Vec<(usize, &'static str)> = files.filter(|(_, name)| own(name)).filter_map(|(n, name)| Some((n, kind(name)?))).collect();
-    let made = books.iter().filter(|(_, kind)| matches!(*kind, "epub" | "fb2")).count();
-    let mut books = books.into_iter().filter(|(_, kind)| made == 0 || matches!(*kind, "epub" | "fb2"));
+    let primary = |kind: &str| matches!(kind, "epub" | "fb2" | "pdf" | "cbz");
+    let made = books.iter().any(|(_, kind)| primary(kind));
+    let mut books = books.into_iter().filter(|(_, kind)| !made || primary(kind));
     match (books.next(), books.next()) {
         (Some((place, kind)), None) => Ok(Found { kind, place: Some(place) }),
         (None, _) => Err(Code::NoneInside.into()),
@@ -151,7 +152,7 @@ mod tests {
         // A text about the book beside it.
         assert_eq!(import(&[("readme.txt", b"From a library"), ("a.fb2", &fb2)]).unwrap(), "FB2");
         assert_eq!(import_bytes(Path::new("a.zip"), "a.zip", b"no archive").map(drop).unwrap_err().code, Code::Unreadable);
-        assert_eq!(import_bytes(Path::new("a.pdf"), "a.pdf", b"x").map(drop).unwrap_err().code, Code::Unsupported);
+        assert_eq!(import_bytes(Path::new("a.rar"), "a.rar", b"x").map(drop).unwrap_err().code, Code::Unsupported);
     }
 
     #[test]
@@ -162,7 +163,8 @@ mod tests {
             ("a.v2.txt", true, true, "a.v2"),
             ("a.zip", true, false, "a"),
             ("photos.jpg.zip", true, false, "photos.jpg"),
-            ("a.pdf", false, false, "a"),
+            ("a.pdf", true, true, "a"),
+            ("a.cbz.zip", true, true, "a"),
             ("zip", false, false, "zip"),
             ("The_quiet__sea_.txt.zip", true, true, "The quiet sea"),
             ("What now_ Part 2.fb2", true, true, "What now Part 2"),

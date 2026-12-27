@@ -38,6 +38,7 @@ class Book(
     /** The name without its series and number: those have places of their own. */
     val name: String = bookName(title, series, number).title
     val here: Boolean get() = card != null
+    val fixedPages: Boolean get() = card?.format == "PDF" || card?.format == "CBZ"
     val face: BookFace get() = BookFace(id, title, series.ifEmpty { null }, number.replace(',', '.').toFloatOrNull(), coverPath)
 
     /** The same book in this series, see [named]. */

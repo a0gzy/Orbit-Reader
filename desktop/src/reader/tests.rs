@@ -260,6 +260,62 @@ fn a_plain_text_has_its_headings_for_contents() {
 }
 
 #[test]
+fn the_footer_counts_the_open_chapter_and_keeps_physical_page_numbers() {
+    run(story(&[25, 30, 18]), async |reader, _, cx| {
+        cx.update(|cx| {
+            reader.update(cx, |r, cx| {
+                r.set_style(style(19., 500., 594., 2), cx);
+                r.open(0, Some((1, 0).into()), cx);
+            })
+        });
+        settled(&reader, cx).await?;
+        let (footer, fixed, left, count) = cx.update(|cx| {
+            reader.read_with(cx, |r, _| {
+                (r.footer(false).unwrap(), r.footer(true).unwrap(), r.left(), r.seen.as_ref().unwrap().set.sheets.len())
+            })
+        });
+        check!(left.page > 2 && (footer.first, footer.last, footer.total) == (1, 2, count), "{left:?} {footer:?}");
+        check!(footer.from == footer.share && footer.share < footer.to && footer.to < 1., "{footer:?}");
+        check!(footer.book_minutes > footer.chapter_minutes && footer.chapter_minutes > 0, "{footer:?}");
+        check!((fixed.first, fixed.last, fixed.total, fixed.chapter_minutes, fixed.book_minutes) == (2, 2, 3, 0, 0), "{fixed:?}");
+        Ok(())
+    });
+}
+
+#[test]
+fn the_gallery_is_lazy_ordered_and_does_not_move_the_reader() {
+    let image = |offset, file: &str| orbit_core::shelf::StoredImage { offset, file: file.into(), alt: String::new() };
+    let mut chapters = story(&[2, 2]);
+    chapters[0].images = vec![image(42, "later"), image(7, "first")];
+    chapters[1].images = vec![image(0, "last")];
+    run(chapters, async |reader, _, cx| {
+        cx.update(|cx| {
+            reader.update(cx, |r, cx| {
+                r.set_style(style(19., 500., 594., 1), cx);
+                r.open(0, None, cx);
+            })
+        });
+        settled(&reader, cx).await?;
+        let before = seen(&reader, cx);
+        let task = cx.update(|cx| {
+            reader.update(cx, |r, cx| {
+                assert!(r.gallery().is_none());
+                r.index_pictures(cx);
+                r.indexing.take().unwrap()
+            })
+        });
+        task.await;
+        let items = cx.update(|cx| reader.read_with(cx, |r, _| r.gallery().unwrap()));
+        let order: Vec<_> = items.iter().map(|p| (p.place.chapter, p.place.offset, p.file.as_ref())).collect();
+        check!(order == [(0, 7, "first"), (0, 42, "later"), (1, 0, "last")], "{order:?}");
+        check!(seen(&reader, cx) == before, "the gallery changed pages");
+        cx.update(|cx| reader.update(cx, |r, cx| r.open(1, None, cx)));
+        check!(cx.update(|cx| reader.read_with(cx, |r, _| r.gallery().is_none())), "the old gallery stayed");
+        Ok(())
+    });
+}
+
+#[test]
 fn several_chapters_in_one_file_are_chapters() {
     let paragraph = samples::prose()[0];
     let body = vec![paragraph; 30].join("\n\n");
@@ -304,6 +360,9 @@ fn several_chapters_in_one_file_are_chapters() {
             settled(&reader, cx).await?;
             let left = cx.update(|cx| reader.read_with(cx, |r, _| r.left()));
             check!((seen(&reader, cx).0, left.section) == (chapter, section), "{:?} {left:?}", seen(&reader, cx));
+            let foot = cx.update(|cx| reader.read_with(cx, |r, _| r.footer(false).unwrap()));
+            check!(foot.first == 1 && foot.total < left.pages && foot.total >= foot.last, "{foot:?} {left:?}");
+            check!(foot.from == sections[section].share && foot.to > foot.from, "{foot:?}");
         }
         Ok(())
     });
@@ -978,7 +1037,7 @@ fn a_chapter_that_somebody_holds_for_a_moment() {
     let entry = shelf.add("golden.epub", &golden::epub()).unwrap();
     let file = folder.join("books").join(&entry.id).join("c1.json");
     let files = crate::model::Texts::new(&folder, &entry.id);
-    let texts = super::source::Texts::new(Arc::new(files), entry.chapters.len(), Arc::new([]));
+    let texts = super::source::Texts::new(files.into_store(), entry.chapters.len(), Arc::new([]));
     let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
     let ends = thread::spawn(move || {
         thread::sleep(Duration::from_millis(200));

@@ -67,7 +67,7 @@
   "library.unknown.folder": "尚未放上书架",
   "library.came": "《{title}》已经到了",
   "library.first": "添加第一本书",
-  "library.first.how": "点加号，或把文件直接拖进窗口。支持~EPUB、FB2、TXT~和~MD，装在~ZIP~压缩包里也行。",
+  "library.first.how": "点加号，或把文件直接拖进窗口。支持~EPUB、FB2、PDF、CBZ、HTML、TXT~和~MD，装在~ZIP~压缩包里也行。",
   "library.first.comes": "书正在路上",
   "library.first.comes.how": "大一点的书要几秒钟才能打开。",
   "library.begin.dropbox.how": "书和读到的那一页，都和手机上一样",

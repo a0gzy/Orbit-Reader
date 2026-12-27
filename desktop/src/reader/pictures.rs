@@ -8,6 +8,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration
 
 /// Pictures that stay ready. One for a whole page of a large window takes four megabytes.
 const KEPT: usize = 8;
+const THUMBNAILS: usize = 24;
+const PREVIEW: &str = "\0preview:";
 
 struct Slot {
     /// In device pixels.
@@ -60,6 +62,18 @@ impl Pictures {
         self.fetch(&format!("{file} {}", if near { "near" } else { "large" }), file, size, view, cx)
     }
 
+    pub fn thumbnail(&self, file: &str, size: (u32, u32), view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
+        self.fetch(&format!("{PREVIEW}{file}"), file, size, view, cx)
+    }
+
+    pub fn thumbnail_broken(&self, file: &str) -> bool {
+        self.broken(&format!("{PREVIEW}{file}"))
+    }
+
+    pub fn large_broken(&self, file: &str) -> bool {
+        self.broken(&format!("{file} large"))
+    }
+
     fn fetch(&self, name: &str, file: &str, size: (u32, u32), view: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
         let mut shelf = self.0.borrow_mut();
         shelf.clock += 1;
@@ -71,17 +85,28 @@ impl Pictures {
             return slot.ready.clone();
         }
         // While a window is being resized every frame asks for another size: only the last one is made.
-        let wait = if slot.ready.is_some() { 180 } else { 0 };
+        let wait = if slot.ready.is_some() {
+            180
+        } else if name.starts_with(PREVIEW) {
+            60
+        } else {
+            0
+        };
         slot.coming = Some(size);
         let (ready, this, name, file) = (slot.ready.clone(), self.clone(), name.to_owned(), file.to_owned());
         drop(shelf);
         cx.spawn(async move |cx| {
             cx.background_executor().timer(Duration::from_millis(wait)).await;
-            let wanted = |this: &Self| this.0.borrow().slots.get(&name).is_some_and(|slot| slot.coming == Some(size));
+            let source = Arc::downgrade(&texts);
+            let wanted = |this: &Self| {
+                let shelf = this.0.borrow();
+                shelf.texts.as_ref().is_some_and(|book| Arc::as_ptr(book) == source.as_ptr())
+                    && shelf.slots.get(&name).is_some_and(|slot| slot.coming == Some(size))
+            };
             if !wanted(&this) {
                 return;
             }
-            let made = cx.background_spawn(async move { made(&texts.picture(&file)?, size).map(to_render) }).await;
+            let made = cx.background_spawn(async move { made(&texts.picture(&file, size.0.max(size.1))?, size).map(to_render) }).await;
             if !wanted(&this) {
                 return;
             }
@@ -110,8 +135,15 @@ impl Pictures {
                     slot.broken = true;
                 }
             }
-            while shelf.slots.len() > KEPT {
-                let Some(oldest) = shelf.slots.iter().min_by_key(|(_, slot)| slot.used).map(|(name, _)| name.clone()) else { break };
+            let preview = name.starts_with(PREVIEW);
+            let limit = if preview { THUMBNAILS } else { KEPT };
+            let same = |name: &str| name.starts_with(PREVIEW) == preview;
+            while shelf.slots.keys().filter(|name| same(name)).count() > limit {
+                let Some(oldest) =
+                    shelf.slots.iter().filter(|(name, _)| same(name)).min_by_key(|(_, slot)| slot.used).map(|(name, _)| name.clone())
+                else {
+                    break;
+                };
                 gone.extend(shelf.slots.remove(&oldest).and_then(|slot| slot.ready));
             }
         }

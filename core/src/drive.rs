@@ -351,9 +351,13 @@ fn type_of(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or_default().to_lowercase().as_str() {
         "epub" => "application/epub+zip",
         "fb2" => "application/x-fictionbook+xml",
+        "pdf" => "application/pdf",
+        "cbz" => "application/vnd.comicbook+zip",
+        "html" | "htm" => "text/html",
+        "xhtml" => "application/xhtml+xml",
         "zip" => "application/zip",
         "txt" => "text/plain",
-        "md" => "text/markdown",
+        "md" | "markdown" => "text/markdown",
         "json" => "application/json",
         _ => "application/octet-stream",
     }

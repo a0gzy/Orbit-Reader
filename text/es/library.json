@@ -67,7 +67,7 @@
   "library.unknown.folder": "aún fuera del estante",
   "library.came": "«{title}» ya está aquí",
   "library.first": "Añade tu primer libro",
-  "library.first.how": "Pulsa el signo más o suelta un archivo en la ventana. Sirven EPUB, FB2, TXT y MD, también dentro de un ZIP.",
+  "library.first.how": "Pulsa el signo más o suelta un archivo en la ventana. Sirven EPUB, FB2, PDF, CBZ, HTML, TXT y MD, también dentro de un ZIP.",
   "library.first.comes": "El libro ya está en camino",
   "library.first.comes.how": "Si es grande, tarda unos segundos en abrirse.",
   "library.begin.dropbox.how": "Los mismos libros y páginas que en el teléfono",

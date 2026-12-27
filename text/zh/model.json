@@ -1,6 +1,6 @@
 {
   "model.gone": "来自其他设备的书",
-  "model.refused": "“{file}”没能打开。需要完好的~EPUB、FB2、TXT~或~MD，也可以是只装有一本书的~ZIP~压缩包。",
+  "model.refused": "“{file}”没能打开。需要完好的~EPUB、FB2、PDF、CBZ、HTML、TXT~或~MD，也可以是只装有一本书的~ZIP~压缩包。",
   "model.refused.locked": "“{file}”受书店保护，只能用书店自己的应用打开。",
   "model.refused.empty": "“{file}”中既没有文字，也没有图片。",
   "model.refused.large": "“{file}”超过~80~MB，程序打不开这么大的书。",

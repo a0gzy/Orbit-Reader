@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     model::Today,
-    reader::{FASTEST, SLOWEST},
+    reader::{FASTEST, SLOWEST, auto_words},
 };
 
 const ALONE: [(&str, u32); 4] =
@@ -70,6 +70,7 @@ pub struct Lit {
     lines: Rc<[SharedString]>,
     /// The line in the light, None while it rests; the light on its way from one line to the next.
     now: Option<usize>,
+    word: usize,
     at: Ease,
     seen: Ease,
     going: Option<Task<()>>,
@@ -81,6 +82,7 @@ impl Default for Lit {
             words: SharedString::default(),
             lines: Rc::new([]),
             now: None,
+            word: 0,
             at: Ease::new(0.).time(Duration::from_millis(280)).curve(curve::both),
             seen: Ease::new(0.).time(Duration::from_millis(360)),
             going: None,
@@ -96,7 +98,7 @@ impl Moves for Lit {
 
 /// How long the light stands on a line at this speed.
 fn stands(line: &str, speed: u32) -> Duration {
-    let words = line.split_whitespace().count().max(1);
+    let words = auto_words(line).len().max(1);
     Duration::from_secs_f32(words as f32 * 60. / speed.max(1) as f32)
 }
 
@@ -184,18 +186,28 @@ impl Settings {
     fn light_up(&mut self, cx: &mut Context<Self>) {
         self.lit.at.set(0.);
         self.lit.now = Some(0);
+        self.lit.word = 0;
         self.lit.seen.to(1.);
         self.lit.going = Some(cx.spawn(async move |this, cx| {
             loop {
                 let Ok(time) = this.update(cx, |this, cx| {
                     let speed = this.kit.reader.read(cx).auto_speed();
-                    this.lit.now.and_then(|now| this.lit.lines.get(now)).map(|line| stands(line, speed))
+                    let single = prefs(cx).reading.highlight_word;
+                    this.lit.now.and_then(|now| this.lit.lines.get(now)).map(|line| stands(if single { "" } else { line }, speed))
                 }) else {
                     return;
                 };
                 let Some(time) = time else { return };
                 rest(time, cx).await;
                 let more = this.update(cx, |this, cx| {
+                    if prefs(cx).reading.highlight_word
+                        && this.lit.now.and_then(|n| this.lit.lines.get(n)).is_some_and(|line| this.lit.word + 1 < auto_words(line).len())
+                    {
+                        this.lit.word += 1;
+                        cx.notify();
+                        return true;
+                    }
+                    this.lit.word = 0;
                     let next = this.lit.now.map(|now| now + 1).filter(|next| *next < this.lit.lines.len());
                     this.lit.now = next;
                     match next {
@@ -224,9 +236,26 @@ impl Settings {
             self.lit.words = words;
         }
         let (seen, now) = (self.lit.seen.at, self.lit.at.at);
+        let single = prefs(cx).reading.highlight_word;
         let line = |(n, words): (usize, &SharedString)| {
             let far = (n as f32 - now).abs().min(1.);
-            title(size, high, words.clone()).whitespace_nowrap().text_color(c.text.opacity(1. - 0.55 * far * seen))
+            let marker = (single && Some(n) == self.lit.now)
+                .then(|| {
+                    let range = auto_words(words).get(self.lit.word)?.clone();
+                    let start = range.start;
+                    let word = &words[range];
+                    let measure = |s: &str| Face::Serif.width(400., s, cx) * size;
+                    Some(
+                        at(measure(&words[..start]) - 2., 1.)
+                            .w(px(measure(word) + 4.))
+                            .h(px(high - 2.))
+                            .rounded(px(3.))
+                            .bg(c.lamp.opacity(0.38)),
+                    )
+                })
+                .flatten();
+            let color = if single { c.text } else { c.text.opacity(1. - 0.55 * far * seen) };
+            div().relative().children(marker).child(title(size, high, words.clone()).whitespace_nowrap().text_color(color))
         };
         let lines: Vec<Div> = self.lit.lines.iter().enumerate().map(line).collect();
         let y = high * (now + 0.5);
@@ -284,7 +313,13 @@ impl Settings {
             .child(quiet(about, c))
             .child(gap(c))
             .child(ask)
+            .child(self.toggle("today-speed", ("ui.show.speed", None), set.today_speed, c, |prefs, on| prefs.reading.today_speed = on))
+            .child(self.toggle("time-left", ("ui.show.remaining", None), set.time_left, c, |prefs, on| prefs.reading.time_left = on))
+            .child(self.toggle("book-line", ("reader.book.line", None), set.book_line, c, |prefs, on| prefs.reading.book_line = on))
             .child(gap(c))
+            .child(self.toggle("highlight-word", ("settings.highlight.word", None), set.highlight_word, c, |prefs, on| {
+                prefs.reading.highlight_word = on
+            }))
             .child(line(t("settings.speed"), shown, c))
             .child(slider)
             .child(div().mt(px(10.)).child(self.lit_lines(c, cx)))

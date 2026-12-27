@@ -85,6 +85,55 @@ impl Reader {
         self.pictures.get_large(file, near, (dots(shown.width), dots(shown.height)), view, cx)
     }
 
+    pub fn gallery(&self) -> Option<Rc<[Illustration]>> {
+        self.gallery.clone()
+    }
+
+    /// Only index illustrations when requested. The grid decodes visible thumbnails separately.
+    pub fn index_pictures(&mut self, cx: &mut Context<Self>) {
+        if self.gallery.is_some() || self.indexing.is_some() {
+            return;
+        }
+        let Some(texts) = self.book.as_ref().map(|book| book.texts.clone()) else { return };
+        self.indexing = Some(cx.spawn(async move |this, cx| {
+            let mut items = Vec::new();
+            for from in (0..texts.len()).step_by(32) {
+                let texts = texts.clone();
+                let part = cx
+                    .background_spawn(async move {
+                        let mut part = Vec::new();
+                        for chapter in from..(from + 32).min(texts.len()) {
+                            for image in &texts.chapter(chapter).pictures {
+                                part.push((Place { chapter, offset: image.offset }, image.file.clone()));
+                            }
+                        }
+                        part.sort_by_key(|(place, _)| *place);
+                        part
+                    })
+                    .await;
+                items.extend(part);
+            }
+            _ = this.update(cx, |reader, cx| {
+                reader.gallery = Some(items.into_iter().map(|(place, file)| Illustration { place, file: file.into() }).collect());
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn thumbnail(&self, file: &str, window: &Window, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let shown = self.picture_size(file, size(136., 114.))?;
+        let dots = |x: f32| (x * crate::ui::scale() * window.scale_factor()).round().max(1.) as u32;
+        self.pictures.thumbnail(file, (dots(shown.width), dots(shown.height)), cx.entity_id(), cx)
+    }
+
+    pub fn thumbnail_broken(&self, file: &str) -> bool {
+        self.pictures.thumbnail_broken(file) || self.picture_broken(file) || self.picture_size(file, size(136., 114.)).is_none()
+    }
+
+    pub fn picture_broken(&self, file: &str) -> bool {
+        self.pictures.large_broken(file)
+    }
+
     pub fn left(&self) -> Left {
         let Some(book) = &self.book else { return Left::default() };
         let place = self.place;
@@ -106,6 +155,57 @@ impl Reader {
     /// Words from the place to the end of its chapter, as the contents have it, and to the end of the book.
     fn words_left(&self) -> (f32, f32) {
         self.book.as_ref().map_or((0., 0.), |book| contents::words_left(&book.lines, &book.measure, self.place))
+    }
+
+    /// The chapter in the contents may span files or start partway through a page.
+    /// Keep absolute numbers for navigation, bookmarks and search.
+    pub fn footer(&self, fixed: bool) -> Option<Footer> {
+        let (book, seen) = (self.book.as_ref()?, self.seen.as_ref()?);
+        let at = self.lit().unwrap_or(self.place);
+        let section = contents::line_at(&book.lines, at);
+        let start = section.map_or(Place::default(), |i| book.lines[i].place);
+        let end = section.and_then(|i| contents::end_of(&book.lines, i)).unwrap_or(book.measure.end());
+        let share = |p| book.measure.share(p);
+        if fixed {
+            let page = seen.set.chapter + 1;
+            let total = book.chapters.len();
+            let from = (page - 1) as f32 / total as f32;
+            return Some(Footer {
+                first: page,
+                last: page,
+                total,
+                from,
+                to: page as f32 / total as f32,
+                share: share(at),
+                chapter_minutes: 0,
+                book_minutes: 0,
+            });
+        }
+        let page_of = |p: Place| {
+            if p.chapter == seen.set.chapter {
+                self.numbers.number(p.chapter, page_at(&seen.set, p.offset))
+            } else if p.offset == 0 {
+                self.numbers.number(p.chapter, 0)
+            } else {
+                self.at(p).page
+            }
+        };
+        let first = page_of(start);
+        let last =
+            if end.offset == 0 { page_of(end).saturating_sub(1) } else { page_of(Place { offset: end.offset - 1, ..end }) }.max(first);
+        let visible = self.numbers.number(seen.set.chapter, seen.left);
+        let local = |page: usize| page.clamp(first, last) - first + 1;
+        let (chapter, book_words) = contents::words_left(&book.lines, &book.measure, at);
+        Some(Footer {
+            first: local(visible),
+            last: local(visible + seen.pages.len().saturating_sub(1)),
+            total: last - first + 1,
+            from: share(start),
+            to: share(end),
+            share: share(at),
+            chapter_minutes: minutes(chapter, self.pace()),
+            book_minutes: minutes(book_words, self.pace()),
+        })
     }
 
     /// The title that is read at a place: of its line in the contents.

@@ -20,6 +20,7 @@ import android.text.style.StyleSpan
 import android.util.LruCache
 import dev.orbit.reader.core.ChapterContent
 import dev.orbit.reader.core.ImageRef
+import dev.orbit.reader.core.PdfPages
 import dev.orbit.reader.core.TextLink
 import dev.orbit.reader.say.t
 import java.util.Locale
@@ -129,6 +130,16 @@ class Pressed(val chapter: Int, val link: TextLink, val place: RectF)
 
 /** Decoded illustrations, shared by all pages and limited by memory. */
 object Pictures {
+    private var pages: PdfPages? = null
+
+    @Synchronized private fun pdf(): PdfPages = pages ?: PdfPages().also { pages = it }
+
+    @Synchronized fun releasePdf() {
+        pages?.close()
+        pages = null
+    }
+
+    fun isPdf(path: String) = path.substringAfterLast('/').startsWith("pdf-")
     private val cache = object : LruCache<String, Bitmap>(
         (Runtime.getRuntime().maxMemory() / 6).coerceAtMost(96L * 1024 * 1024).toInt()
     ) {
@@ -137,6 +148,11 @@ object Pictures {
 
     /** Size of the image in its own pixels, or null when it cannot be read. */
     fun size(path: String): Pair<Int, Int>? {
+        if (isPdf(path)) {
+            val w = path.substringBeforeLast('-').substringAfterLast('-').toIntOrNull() ?: return null
+            val h = path.substringAfterLast('-').toIntOrNull() ?: return null
+            return w to h
+        }
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, options)
         return if (options.outWidth > 0 && options.outHeight > 0) {
@@ -148,8 +164,19 @@ object Pictures {
 
     /** The image scaled down to about the size it is shown at. */
     fun load(path: String, width: Int, height: Int): Bitmap? {
-        val key = "$path@$width"
+        val key = "$path@${width}x$height"
         cache.get(key)?.let { return it }
+        if (isPdf(path)) {
+            val edge = maxOf(width, height).coerceIn(320, 2048)
+            return try {
+                val data = pdf().picture(path, edge.toUInt())
+                BitmapFactory.decodeByteArray(data, 0, data.size)?.also { cache.put(key, it) }
+            } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        }
         val (nativeWidth, nativeHeight) = size(path) ?: return null
         var sample = 1
         while (nativeWidth / (sample * 2) >= width && nativeHeight / (sample * 2) >= height) {
@@ -179,6 +206,8 @@ private class PictureSpan(
     private val width: Int
     private val height: Int
     private val readable: Boolean
+    // Layout runs off the main thread. Retain the rendered page while its span is visible.
+    private val rendered: Bitmap?
 
     init {
         val native = Pictures.size(image.path)
@@ -195,6 +224,7 @@ private class PictureSpan(
             width = (native.first * scale).roundToInt().coerceAtLeast(1)
             height = (native.second * scale).roundToInt().coerceAtLeast(1)
         }
+        rendered = if (readable && Pictures.isPdf(image.path)) Pictures.load(image.path, width, height) else null
     }
 
     override fun getSize(
@@ -216,7 +246,7 @@ private class PictureSpan(
         // Pictures stand alone on their line in the extracted text: centre them.
         val left = if (x <= 1f) (pageWidth - width) / 2f else x
         val box = RectF(left, (y - height).toFloat(), left + width, y.toFloat())
-        val bitmap = if (readable) Pictures.load(image.path, width, height) else null
+        val bitmap = if (Pictures.isPdf(image.path)) rendered else if (readable) Pictures.load(image.path, width, height) else null
         if (bitmap != null) {
             val smooth = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
             canvas.drawBitmap(bitmap, null, box, smooth)
@@ -705,7 +735,7 @@ class ChapterPages private constructor(
                 }
             }
             // A picture line must fit on one page together with its spacing.
-            val pictureHeight = (style.pageHeight / style.lineSpacing).toInt() - 2
+            val pictureHeight = if (content.text == "\uFFFC") style.pageHeight - 2 else (style.pageHeight / style.lineSpacing).toInt() - 2
             for (image in content.images) {
                 val at = map.toDisplay(image.offset.toInt())
                 if (at < text.length && text[at] == '￼') {

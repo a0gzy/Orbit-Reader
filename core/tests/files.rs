@@ -25,6 +25,96 @@ fn folder(name: &str) -> PathBuf {
     dir
 }
 
+fn packed_files(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, bytes) in files {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn two_pages() -> Vec<u8> {
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offsets = vec![];
+    for object in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] /Resources << >> /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 5 0 R >>",
+        "<< /Length 24 >>\nstream\n1 0 0 rg 5 5 50 50 re f\nendstream",
+        "<< /Title (Two sheets) /Author (Orbit) >>",
+    ] {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", offsets.len()));
+    }
+    let xref = pdf.len();
+    pdf.push_str("xref\n0 7\n0000000000 65535 f \n");
+    for pos in offsets {
+        pdf.push_str(&format!("{pos:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!("trailer\n<< /Size 7 /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n"));
+    pdf.into_bytes()
+}
+
+#[test]
+fn pdf_pages_open_from_the_private_copy_after_a_restart() {
+    let dir = folder("pdf");
+    let pdf = two_pages();
+    let archive = packed_files(&[("scan.pdf", &pdf), ("readme.txt", b"Notes")]);
+    for (name, bytes) in [("book.PDF", pdf), ("collection.zip", archive)] {
+        let mut shelf = Shelf::open(&dir, "pc").unwrap();
+        let entry = shelf.add(name, &bytes).unwrap();
+        assert_eq!(entry.format, "PDF");
+        assert_eq!(entry.title, "Two sheets");
+        assert_eq!(entry.author, "Orbit");
+        let id = entry.id;
+        assert!(shelf.image_path(&id, &entry.cover.unwrap()).is_file());
+        shelf.set_position(&id, 1, 0).unwrap();
+        shelf.toggle_bookmark(&id, 1, 0).unwrap();
+        drop(shelf);
+        let shelf = Shelf::open(&dir, "pc").unwrap();
+        let place = shelf.progress(&id).unwrap();
+        assert_eq!((place.chapter, place.offset), (1, 0));
+        assert_eq!(place.bookmarks, [(1, 0)]);
+        let pages = books::pages::PdfPages::default();
+        for (page, size) in [(0, (1024, 2048)), (1, (2048, 1024))] {
+            let chapter = shelf.chapter(&id, page).unwrap();
+            assert_eq!(chapter.text, "\u{fffc}");
+            let file = &chapter.images[0].file;
+            assert_eq!(books::pages::dimensions(file), Some(size));
+            let path = shelf.image_path(&id, file);
+            assert!(!path.exists());
+            let png = pages.picture(&path, 512).unwrap();
+            assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert_eq!(&png[16..20], &(size.0 / 4).to_be_bytes());
+            assert_eq!(&png[20..24], &(size.1 / 4).to_be_bytes());
+        }
+    }
+}
+
+#[test]
+fn comic_pages_are_sorted_by_number_and_html_is_read_as_text() {
+    let dir = folder("comic");
+    let mut shelf = Shelf::open(&dir, "pc").unwrap();
+    let first = b"GIF89a-p2";
+    let second = b"GIF89a-p10";
+    let cbz = packed_files(&[("p10.gif", second), ("__MACOSX/p1.gif", first), ("p2.GIF", first), ("note.txt", b"ignore")]);
+    let book = shelf.add("volume.cbz", &cbz).unwrap();
+    for (page, data) in [(0, first.as_slice()), (1, second.as_slice())] {
+        let file = &shelf.chapter(&book.id, page).unwrap().images[0].file;
+        assert_eq!(fs::read(shelf.image_path(&book.id, file)).unwrap(), data);
+        if page == 0 {
+            assert_eq!(book.cover.as_ref(), Some(file));
+        }
+    }
+    assert!(shelf.chapter(&book.id, 2).is_err());
+    let html = b"<html><body><p>Read &amp; enjoy</p><script>hidden()</script></body></html>";
+    let book = shelf.add("local.htm", html).unwrap();
+    assert_eq!(book.format, "HTML");
+    assert_eq!(shelf.chapter(&book.id, 0).unwrap().text, "Read & enjoy");
+}
+
 /// A Dropbox with one long book, a client for it, its state and the folder of the books.
 fn dropbox(name: &str) -> (Dropbox, mock::Shared, PathBuf, Vec<u8>) {
     let root = folder(name);
@@ -42,6 +132,32 @@ fn dropbox(name: &str) -> (Dropbox, mock::Shared, PathBuf, Vec<u8>) {
 
 fn listed(client: &Dropbox) -> File {
     cloud::remote_books(client).unwrap().remove(0)
+}
+
+#[test]
+fn a_pdf_and_its_bookmark_travel_between_shelves() {
+    let (client, _, there, _) = dropbox("pdf-cloud");
+    fs::write(there.join("sheets.pdf"), two_pages()).unwrap();
+    let file = cloud::remote_books(&client).unwrap().into_iter().find(|f| f.name == "sheets.pdf").unwrap();
+    let pc = Mutex::new(Shelf::open(&folder("pdf-pc"), "pc").unwrap());
+    let phone = Mutex::new(Shelf::open(&folder("pdf-phone"), "phone").unwrap());
+    let id = cloud::download(&pc, &client, &file).unwrap().id;
+    {
+        let mut shelf = pc.lock().unwrap();
+        shelf.opened(&id).unwrap();
+        shelf.set_position(&id, 1, 0).unwrap();
+        shelf.toggle_bookmark(&id, 1, 0).unwrap();
+    }
+    assert!(cloud::sync(&pc, &client, Some(&id), false).complete);
+    assert_eq!(cloud::download(&phone, &client, &file).unwrap().id, id);
+    assert!(cloud::sync(&phone, &client, Some(&id), false).complete);
+    let shelf = phone.lock().unwrap();
+    let place = shelf.progress(&id).unwrap();
+    assert_eq!(place.chapter, 1);
+    assert_eq!(place.bookmarks, [(1, 0)]);
+    let image = shelf.chapter(&id, place.chapter).unwrap().images.remove(0);
+    let png = books::pages::PdfPages::default().picture(&shelf.image_path(&id, &image.file), 480).unwrap();
+    assert_eq!(&png[16..20], &480u32.to_be_bytes());
 }
 
 #[test]
@@ -639,7 +755,7 @@ fn a_file_of_this_device_shows_the_same_before_and_after_it_is_added() {
     assert!(cloud::peek_file(&dir.join("damaged.epub")).is_err() && cloud::peek_file(&dir.join("notes.pdf")).is_err());
     let names: Vec<_> = cloud::local_books(&dir).unwrap().into_iter().map(|path| path.file_name().unwrap().to_str().unwrap().to_owned()).collect();
     assert_eq!(names, [
-        "damaged.epub", "golden.epub", "golden.fb2", "named.epub", "packed text.zip", "packed.fb2.zip", "packed.zip", "photos.zip", "unnamed.epub",
+        "damaged.epub", "golden.epub", "golden.fb2", "named.epub", "notes.pdf", "packed text.zip", "packed.fb2.zip", "packed.zip", "photos.zip", "unnamed.epub",
         "Просто текст.txt",
     ]);
     assert!(cloud::local_books(&dir.join("nowhere")).is_err());

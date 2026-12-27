@@ -69,7 +69,7 @@
   "library.unknown.folder": "not on the shelf yet",
   "library.came": "“{title}” is here now",
   "library.first": "Add your first book",
-  "library.first.how": "Press the plus, or drop a file straight into the window. EPUB, FB2, TXT and MD will do, in a ZIP archive too.",
+  "library.first.how": "Press the plus or drop a file into the window. EPUB, FB2, PDF, CBZ, HTML, TXT and MD are supported, including in ZIP files.",
   "library.first.comes": "The book is on its way",
   "library.first.comes.how": "A large one takes a few seconds to open.",
   "library.begin.dropbox.how": "The same books and pages as on your phone",

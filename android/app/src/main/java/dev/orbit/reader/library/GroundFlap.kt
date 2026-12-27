@@ -65,6 +65,7 @@ import kotlin.math.floor
 /** "49 глав, 19 ч"; of a book that nobody has opened here yet how large its file is. */
 internal fun lengthOf(book: Book, minutes: Int? = null): String = when {
     book.file != null -> sizeOf(book.file)
+    book.fixedPages -> many("ui.page.count", book.chapters)
     else -> listed(listOfNotNull(if (book.chapters > 0) many("ui.chapters", book.chapters) else null, minutes?.takeIf { it > 0 }?.let(::roughDuration)))
 }
 
@@ -163,7 +164,7 @@ internal fun BookFlap(frame: Frame, state: ShelfState, slot: RowSlot, art: Spine
     val high = spine.high * grown
     val letters = density.fontScale
     val inner = pull.flap - FLAP_LEFT - FLAP_RIGHT
-    LaunchedEffect(book.id, book.here) { if (book.here && book.id !in state.minutes) minutesOf(book)?.let { state.minutes[book.id] = it } }
+    LaunchedEffect(book.id, book.here) { if (book.here && !book.fixedPages && book.id !in state.minutes) minutesOf(book)?.let { state.minutes[book.id] = it } }
     val length = lengthOf(book, state.minutes[book.id])
     val measurer = rememberTextMeasurer(0)
     val plan = remember(book.name, book.author, length, high, inner, density) {

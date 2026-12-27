@@ -48,6 +48,14 @@ internal fun toldOf(book: Book, path: OrbitPath?, spot: Spot?): Told {
         return Told(t("app.library.sky.cloud", "in" to inClouds(book.file?.clouds.orEmpty())), listOfNotNull(file))
     }
     if (book.way == Way.Reading && path == null) return Told("")
+    if (book.fixedPages) {
+        val line = when {
+            path != null && (spot != null || book.way == Way.Reading) -> sentence(t("ui.page", "n" to ((spot?.chapter ?: path.chapter) + 1)))
+            book.way == Way.Unread -> t("app.library.sky.unread")
+            else -> t("app.library.book.finished")
+        }
+        return Told(line, listOf(factOf(many("ui.page.count", book.chapters))))
+    }
     if (path == null || spot == null && book.way != Way.Reading) {
         val chapters = path?.run { numbers.count { it > 0 }.takeIf { it > 0 } ?: count } ?: book.chapters
         val long = if (chapters > 0) factOf(many("ui.chapters", chapters)) else null

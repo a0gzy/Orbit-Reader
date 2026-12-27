@@ -114,6 +114,10 @@ pub struct Page {
     /// From line to line, as a share of the size.
     pub line: f32,
     pub width: Width,
+    /// An explicit margin takes precedence over a width preset from an older profile.
+    pub side: Option<u16>,
+    pub vertical: u16,
+    pub gutter: u16,
     /// Between paragraphs, in lines.
     pub space: f32,
     pub indent: bool,
@@ -131,6 +135,9 @@ impl Default for Page {
             size: 19.,
             line: 33. / 19.,
             width: Width::Normal,
+            side: None,
+            vertical: 56,
+            gutter: 64,
             space: 0.,
             indent: true,
             justify: true,
@@ -149,6 +156,57 @@ pub enum Width {
     #[default]
     Normal,
     Wide,
+}
+
+#[derive(Clone, Copy)]
+pub enum PageMargin {
+    Side,
+    Vertical,
+    Gutter,
+}
+
+impl PageMargin {
+    pub const ALL: [Self; 3] = [Self::Side, Self::Vertical, Self::Gutter];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Side => "settings.side",
+            Self::Vertical => "settings.vertical",
+            Self::Gutter => "settings.gutter",
+        }
+    }
+
+    pub fn bounds(self) -> (u16, u16) {
+        match self {
+            Self::Side => (32, 320),
+            Self::Vertical => (48, 160),
+            Self::Gutter => (24, 160),
+        }
+    }
+
+    pub fn get(self, page: &Page) -> u16 {
+        let value = match self {
+            Self::Side => page.side.unwrap_or(match page.width {
+                Width::Narrow => 176,
+                Width::Normal => 88,
+                Width::Wide => 32,
+            }),
+            Self::Vertical => page.vertical,
+            Self::Gutter => page.gutter,
+        };
+        let (min, max) = self.bounds();
+        value.clamp(min, max)
+    }
+
+    pub fn set(self, page: &mut Page, value: u16) {
+        let (min, max) = self.bounds();
+        let value = value.clamp(min, max);
+        match self {
+            Self::Side => page.side = Some(value),
+            Self::Vertical => page.vertical = value,
+            Self::Gutter => page.gutter = value,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -191,11 +249,15 @@ pub struct Reading {
     pub alone_after: u32,
     /// A newer place from another device is asked about, not just taken.
     pub ask_places: bool,
+    pub today_speed: bool,
+    pub time_left: bool,
+    pub book_line: bool,
+    pub highlight_word: bool,
 }
 
 impl Default for Reading {
     fn default() -> Self {
-        Self { alone_after: 3, ask_places: true }
+        Self { alone_after: 3, ask_places: true, today_speed: true, time_left: true, book_line: true, highlight_word: true }
     }
 }
 

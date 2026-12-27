@@ -444,7 +444,8 @@ internal fun knownOf(book: BookInfo, added: String): List<Known> = buildList {
     if (card.percent > 0f || card.started) add(Known(t("app.library.info.read"), t("ui.percent", "n" to progress(card.percent))))
     if (book.readingSeconds >= 60) add(Known(t("app.library.info.time"), duration(book.readingSeconds)))
     if (book.wordsRead > 0uL) add(Known(t("app.library.info.words"), grouped(book.wordsRead.toLong())))
-    if (card.chapters > 0u) add(Known(t("app.library.info.length"), many("ui.chapters", card.chapters.toLong())))
+    val unit = if (card.format == "PDF" || card.format == "CBZ") "ui.page.count" else "ui.chapters"
+    if (card.chapters > 0u) add(Known(t("app.library.info.length"), many(unit, card.chapters.toLong())))
     if (card.missing > 0u) add(Known(t("app.library.info.damaged"), lostOf(card)))
     if (added.isNotEmpty()) add(Known(t("app.library.info.added"), added))
     add(Known(t("app.library.info.file"), listed(listOf(card.format, megabytes(card.size)).filter { it.isNotEmpty() })))

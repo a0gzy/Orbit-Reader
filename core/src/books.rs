@@ -14,6 +14,7 @@ mod forms;
 mod headings;
 mod mend;
 pub(crate) mod packed;
+pub mod pages;
 mod soup;
 pub use beside::{Link, Run, Style};
 pub use forms::Form;
@@ -203,8 +204,19 @@ fn read_book(path: &Path, filename: &str, bytes: &[u8]) -> Result<Book, Trouble>
     let bytes = &*opened.bytes;
     let mut first_error = None;
     match opened.kind {
-        "txt" | "md" => {
-            let text = encoding::plain(bytes)?.into_owned();
+        "pdf" => pages::pdf(&mut book, bytes)?,
+        "cbz" => pages::comic(&mut book, bytes)?,
+        "txt" | "md" | "markdown" | "html" | "htm" | "xhtml" => {
+            let text = match opened.kind {
+                "html" | "htm" | "xhtml" => {
+                    book.format = "HTML".into();
+                    plain(&encoding::xml(bytes)?)?
+                }
+                _ => encoding::plain(bytes)?.into_owned(),
+            };
+            if text.len() > MOST_TEXT {
+                return Err(Code::TooMuch.into());
+            }
             let (toc, runs) = headings::find(&text);
             book.toc = toc;
             book.chapters.push(Chapter { title: "Текст книги".into(), text, runs, typed: true, unnamed: true, ..Chapter::default() });

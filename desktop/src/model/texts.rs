@@ -37,6 +37,9 @@ impl Texts {
 
     /// Its bytes, as the book has them.
     pub fn picture(&self, file: &str) -> Result<Vec<u8>, String> {
+        if orbit_core::books::pages::dimensions(file).is_some() {
+            return orbit_core::books::pages::PdfPages::default().picture(&self.picture_file(file), 2048).map_err(|e| e.to_string());
+        }
         let file = self.picture_file(file);
         read_patiently(&file).map_err(|e| format!("{}: {e}", file.display()))
     }

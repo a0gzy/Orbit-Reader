@@ -330,6 +330,7 @@ impl Library {
         let (own, spine) = (palette::own(index), &self.spines[index]);
         let (comes, folder) = (self.coming.share(index).filter(|_| self.coming.comes(index)), in_folder(book));
         let note = match book.state {
+            _ if book.fixed_pages() => plural("ui.page.count", book.chapters.len() as u64),
             State::Reading => fill("library.left", &[("span", &numbers::span(book.minutes_left))]),
             _ if comes.is_some() => t(if folder { "library.coming.folder" } else { "library.coming" }),
             _ if folder => t("library.unknown.folder"),

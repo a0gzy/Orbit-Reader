@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     app::Topic,
     book::letters::fold,
-    prefs::{Columns, Width},
+    prefs::{Columns, PageMargin, Width},
 };
 
 /// Height of a line in the contents, of a bookmark, of a found place.
@@ -14,6 +14,8 @@ pub const FOUND: f32 = 34.;
 const WIDE: f32 = 480.;
 const FOOT: f32 = 44.;
 const PAD: f32 = 12.;
+const TILE: f32 = 148.;
+const ACROSS: usize = 3;
 /// The contents show so many lines at once. The search fewer: the found place on the page behind it shall be seen.
 pub const SHOWN: usize = 12;
 pub const SHOWN_FOUND: usize = 9;
@@ -128,10 +130,15 @@ impl Reading {
         self.list.to(first_line(line, first, shown, around) as f32 * height);
     }
 
+    pub fn reveal_picture(&self, index: usize) {
+        self.show_line(index / ACROSS, TILE, 3, 0);
+    }
+
     /// How high the list above the foot wants to be.
     pub fn list_height(&self, what: &Open, cx: &App) -> f32 {
         let reader = self.kit.reader.read(cx);
         match what {
+            Open::Pictures => reader.gallery().map_or(92., |items| (items.len().div_ceil(ACROSS).min(3) as f32 * TILE).max(92.)),
             Open::Contents => match self.chapters(cx).1.len() {
                 0 => 58.,
                 n => n.min(SHOWN) as f32 * CHAPTER,
@@ -149,7 +156,7 @@ impl Reading {
     /// Whether an open list lies over a place on the ground, so far to both sides of it.
     pub fn is_under_list(&self, x: f32, half: f32) -> bool {
         let left = (room().w - bar::WIDE) / 2. + self.aside.at;
-        let is_list = matches!(self.layer.get(), Some(Open::Contents | Open::Marks | Open::Search));
+        let is_list = matches!(self.layer.get(), Some(Open::Contents | Open::Pictures | Open::Marks | Open::Search));
         is_list && x + half > left && x - half < left + WIDE
     }
 
@@ -164,6 +171,15 @@ impl Reading {
         spread.pages.iter().filter(|page| page.chapter() == hit.chapter).enumerate().find_map(on_page)
     }
 
+    /// While searching, bring the selected line out from under the menus without reflowing the text.
+    pub fn search_shift(&self, cx: &App) -> f32 {
+        if !matches!(self.layer.get(), Some(Open::Search)) {
+            return 0.;
+        }
+        let Some([_, y, _, h]) = self.hit_at(cx) else { return 0. };
+        y.clamp(120., (room().bottom(674.) - h).max(120.)) - y
+    }
+
     /// How far the list of the search goes to the side: from hit to hit it stays open, and each of them shall be seen. It stands at the left
     /// end of the bar or at the right one, and stays where it is as long as it can.
     pub fn list_aside(&self, cx: &App) -> f32 {
@@ -174,7 +190,9 @@ impl Reading {
     }
 
     pub fn list_sheet(&self, what: &Open, cx: &mut Context<Self>) -> Div {
+        let tabs = matches!(what, Open::Contents | Open::Pictures).then(|| self.contents_tabs(what, cx));
         let (list, foot) = match what {
+            Open::Pictures => (self.picture_grid(cx), div()),
             Open::Contents => (self.contents(cx), self.typing("reader.go", &self.filter)),
             Open::Marks => (self.marks(cx), self.mark_here(cx)),
             _ => (self.found(cx), self.typing("reader.find", &self.search)),
@@ -183,7 +201,7 @@ impl Reading {
         // Lines go softly under both ends.
         let edge = |from: Hsla, to: Hsla| div().absolute().left_0().w_full().h(px(18.)).bg(down(from, to));
         let clear = paper.shelf.opacity(0.);
-        let long = matches!(what, Open::Contents | Open::Marks);
+        let long = matches!(what, Open::Contents | Open::Pictures | Open::Marks);
         let list = div()
             .relative()
             .w_full()
@@ -198,7 +216,88 @@ impl Reading {
             cx.stop_propagation();
         });
         let foot = div().h(px(FOOT + 6.)).pt(px(6.)).child(foot);
-        sheet(&paper).w(px(WIDE)).p(px(PAD)).capture_action(close).child(list).child(foot)
+        sheet(&paper)
+            .w(px(WIDE))
+            .p(px(PAD))
+            .capture_action(close)
+            .children(tabs)
+            .child(list)
+            .when(*what != Open::Pictures, |s| s.child(foot))
+    }
+
+    fn contents_tabs(&self, what: &Open, cx: &Context<Self>) -> Div {
+        let paper = self.paper.at;
+        let tab = |open: Open, key: &'static str| {
+            let active = *what == open;
+            let button = paper.press(key).flex_1().h(px(38.)).rounded(px(11.)).justify_center().child(say(600., 16., 21., t(key)));
+            if active {
+                button.bg(paper.well).text_color(paper.title)
+            } else {
+                button.text_color(paper.soft).on_click(cx.listener(move |this, _, window, cx| this.toggle(open.clone(), window, cx)))
+            }
+        };
+        div().flex().gap(px(6.)).mb(px(10.)).child(tab(Open::Contents, "ui.contents")).child(tab(Open::Pictures, "reader.pictures"))
+    }
+
+    fn picture_grid(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(items) = self.kit.reader.read(cx).gallery() else { return self.nothing(t("reader.pictures.wait")) };
+        if items.is_empty() {
+            return self.nothing(t("reader.pictures.none"));
+        }
+        let (paper, rows) = (self.paper.at, items.len().div_ceil(ACROSS));
+        let make = cx.processor(move |this: &mut Self, range: Range<usize>, window, cx| {
+            let mut tile = |index: usize| {
+                let item = &items[index];
+                let picture = this.kit.reader.update(cx, |reader, cx| reader.thumbnail(&item.file, window, cx));
+                let reader = this.kit.reader.read(cx);
+                let broken = reader.thumbnail_broken(&item.file);
+                let heading = reader.at(item.place).heading.title();
+                let number = (index + 1).to_string();
+                let caption =
+                    (heading.as_ref() != number).then(|| say(500., 13., 18., heading).min_w_0().truncate().text_color(paper.soft));
+                let shown = picture.map(|image| img(image).object_fit(ObjectFit::Contain).size_full());
+                let preview = div()
+                    .w(px(136.))
+                    .h(px(114.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .overflow_hidden()
+                    .bg(paper.floor)
+                    .children(shown)
+                    .when(broken, |p| p.child(say(500., 13., 17., t("reader.picture.broken")).text_center()));
+                let label = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .max_w_full()
+                    .h(px(24.))
+                    .child(say(700., 14., 18., number).text_color(paper.title))
+                    .children(caption);
+                let tile = paper
+                    .press(("illustration", index))
+                    .w(px(TILE))
+                    .h(px(TILE - 2.))
+                    .rounded(px(10.))
+                    .flex_col()
+                    .p(px(5.))
+                    .child(preview)
+                    .child(label);
+                if broken {
+                    tile.opacity(0.65)
+                } else {
+                    tile.on_click(cx.listener(move |this, _, window, cx| this.preview(index, window, cx)))
+                }
+            };
+            range
+                .map(|row| {
+                    let indices = row * ACROSS..((row + 1) * ACROSS).min(items.len());
+                    div().flex().h(px(TILE)).children(indices.map(&mut tile)).into_any_element()
+                })
+                .collect()
+        });
+        ui::rows("illustrations", &self.list, rows, TILE, make).bar(scroll_look(&paper)).size_full().into_any_element()
     }
 
     /// The foot of a list where one types: a word before the field, as in the sketch.
@@ -265,6 +364,7 @@ impl Reading {
                 let (here, read) = (n == here, row.read >= 1.);
                 let number = row.heading.number.map(|n| n.to_string()).unwrap_or_default();
                 let time = match here && left.chapter_minutes > 0 {
+                    _ if !prefs(cx).reading.time_left => "".into(),
                     true => fill("ui.more", &[("time", &numbers::span(left.chapter_minutes))]),
                     // A cover has no words, and nothing to say about its time.
                     false if row.words == 0 => "".into(),
@@ -619,7 +719,38 @@ impl Reading {
         let foot = div().mt(px(12.)).h(px(32.)).flex().items_center().justify_center();
         let near = |step: &f32| (step - letters.line).abs();
         let lines = (0..STEPS.len()).min_by(|&a, &b| near(&STEPS[a]).total_cmp(&near(&STEPS[b]))).unwrap_or(1);
-        let width = WIDE.iter().position(|width| *width == letters.width).unwrap_or(1);
+        let width = WIDE
+            .iter()
+            .position(|&width| PageMargin::Side.get(&Type { width, ..Type::default() }) == PageMargin::Side.get(&letters))
+            .unwrap_or(usize::MAX);
+        let margins = PageMargin::ALL.map(|margin| {
+            let value = margin.get(&letters);
+            let (min, max) = margin.bounds();
+            let adjust = |more: bool| {
+                let next = if more { value + 8 } else { value - 8 };
+                let button = paper
+                    .press((margin.key(), more as usize))
+                    .w(px(42.))
+                    .h(px(34.))
+                    .rounded(px(17.))
+                    .justify_center()
+                    .child(glyph(if more { PLUS } else { MINUS }, 18.));
+                if (more && value == max) || (!more && value == min) {
+                    button.opacity(0.35)
+                } else {
+                    button.on_click(cx.listener(move |this, _, _, cx| this.change_type(|page| margin.set(page, next), cx)))
+                }
+            };
+            let controls = div()
+                .flex()
+                .items_center()
+                .rounded(px(17.))
+                .bg(paper.floor.opacity(0.6))
+                .child(adjust(false))
+                .child(figure(20., 24., value.to_string()).w(px(54.)).text_center())
+                .child(adjust(true));
+            div().mt(px(8.)).flex().items_center().justify_between().child(say(600., 15., 19., t(margin.key()))).child(controls)
+        });
         let columns = COLUMNS.iter().position(|columns| *columns == letters.columns).unwrap_or(0);
         let foot = if letters.is_usual() {
             foot.child(say(600., 14., 18., t("reader.usual")).text_color(paper.quiet))
@@ -630,15 +761,28 @@ impl Reading {
             foot.child(button.on_click(back))
         };
         sheet(&paper)
-            .w(px(330.))
+            .w(px(382.))
             .p(px(18.))
             .child(div().flex().gap(px(8.)).children(faces.into_iter().enumerate().map(face)))
             .child(self.size_slider(cx))
             .child(choice("ui.lines", lines, &LINES, |letters, n| letters.line = STEPS[n]))
-            .child(choice("reader.width", width, &WIDTHS, |letters, n| letters.width = WIDE[n]))
+            .child(choice("reader.width", width, &WIDTHS, |letters, n| {
+                letters.width = WIDE[n];
+                letters.side = None;
+            }))
             .child(choice("ui.pages", columns, &PAGES, |letters, n| letters.columns = COLUMNS[n]))
+            .children(margins)
             .child(
                 div().mt(px(10.)).flex().items_center().justify_between().child(say(600., 15., 19., t("reader.setting"))).child(switches),
+            )
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(say(600., 15., 19., t("settings.day")))
+                    .child(self.papers(cx)),
             )
             .child(foot)
             .child(self.all_settings(cx))
@@ -694,15 +838,26 @@ impl Reading {
                 }
             });
         });
-        let letter = |size: f32| ui::words(Face::Serif, 400., size, 40., t("ui.sample")).w(px(24.)).text_center();
+        let letter = |size: f32, by: f32, key: &'static str| {
+            paper
+                .press(key)
+                .w(px(36.))
+                .h(px(40.))
+                .rounded(px(18.))
+                .justify_center()
+                .child(ui::words(Face::Serif, 400., size, 40., t("ui.sample")))
+                .tooltip(paper.hint(t(key)))
+                .on_click(cx.listener(move |this, _, _, cx| this.bigger(by, cx)))
+        };
         div()
             .mt(px(12.))
             .flex()
             .items_center()
             .justify_between()
-            .child(letter(15.))
+            .child(letter(15., -1., "reader.smaller"))
             .child(div().relative().w(px(LONG + 1.)).h(px(40.)).child(Rc::new(line).show()).child(pull.reach(6.)))
-            .child(letter(27.))
+            .child(letter(27., 1., "reader.bigger"))
+            .child(figure(20., 24., numbers::decimal(self.letters.size)).w(px(34.)).text_center().text_color(paper.title))
     }
 }
 

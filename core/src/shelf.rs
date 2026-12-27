@@ -388,6 +388,9 @@ pub(crate) fn unpack(folder: &Path, book: &Book, bytes: Option<&[u8]>) -> Result
     // The same picture is often used many times; store it once. One that is no picture is left
     // out, one that cannot be written (a full disk) is a failure of the whole book.
     let save_image = |data: &str| -> Result<Option<String>, Trouble> {
+        if book.format == "PDF" && books::pages::dimensions(data).is_some() {
+            return Ok(Some(data.to_owned()));
+        }
         let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(data) else { return Ok(None) };
         let name = books::digest(&raw)[..24].to_owned();
         let path = images.join(&name);

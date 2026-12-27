@@ -226,6 +226,10 @@ impl About {
             State::Unread => fact(sentence(&state_words(book)), SharedString::default(), c.lamp),
             _ => fact(numbers::percent(book.read()), t("ui.done"), c.lamp),
         };
+        if book.fixed_pages() {
+            let pages = fact(plural("ui.page.count", book.chapters.len() as u64), book.format.clone(), c.title);
+            return Some(div().mt(px(14.)).flex().gap(px(28.)).child(read).child(pages));
+        }
         let hours = match hours_read(book) {
             Some(hours) => fact(hours, t("about.hours.read"), c.title),
             None => {

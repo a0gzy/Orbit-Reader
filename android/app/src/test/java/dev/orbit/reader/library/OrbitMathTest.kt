@@ -198,7 +198,7 @@ class OrbitMathTest {
             val (w, h) = frame.percentSize * 0.86f to frame.percentSize * 0.4f
             val cover = frame.cover.let { Box(it.left - 6f, it.top - 4f, it.right + 6f, it.bottom + 4f) }
             val sides = frame.planets.indices.map { side -> frame.planetAt(side).let { (x, y) -> Box(x - frame.planet.first / 2, y - frame.planet.second / 2, x + frame.planet.first / 2, y + frame.planet.second / 2) } }
-            val bounds = Box(frame.x - frame.width, frame.bar.bottom - 26f, frame.x + frame.width, frame.horizon.top)
+            val bounds = Box(frame.x - frame.width, frame.bar.bottom + 4f, frame.x + frame.width, frame.horizon.top)
             var none = 0
             for (step in 0..200) {
                 val (x, y) = frame.onOrbit(step / 200f)
@@ -206,6 +206,7 @@ class OrbitMathTest {
                 if (place == null) { none++; continue }
                 val (u, v) = place
                 val label = Box(u - w, v - h, u + w, v + h)
+                assertTrue("$step ${frame.scene}: over the search field", label.top >= frame.bar.bottom + 3.99f)
                 assertTrue("$step ${frame.scene}: over a cover", (sides + cover).none(label::touches))
                 val corners = listOf(label.left to label.top, label.right to label.top, label.left to label.bottom, label.right to label.bottom).map { (a, b) -> hypot(a - frame.x, b - frame.y) }
                 assertTrue("$step ${frame.scene}: over the orbit", corners.all { it < frame.r - 5f } || corners.all { it > frame.r + 5f })

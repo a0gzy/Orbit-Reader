@@ -274,6 +274,13 @@ pub fn state(window: Hwnd) -> State {
     }
 }
 
+/// Ignore the hidden startup window, which may already have the maximised bounds.
+pub fn ordinary(window: Hwnd) -> bool {
+    const VISIBLE: isize = 0x1000_0000;
+    // SAFETY: reads the style of the application's own window.
+    unsafe { GetWindowLongPtrW(window, STYLE) & VISIBLE != 0 && state(window) == State::Normal }
+}
+
 /// The screen this place touches; none when it lies beside all of them.
 fn monitor(place: Rect) -> Option<Monitor> {
     let mut info = Monitor { size: size_of::<Monitor>() as u32, ..Default::default() };

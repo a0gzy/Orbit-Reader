@@ -9,7 +9,8 @@ class BookFilesTest {
     @Test
     fun knowsWhatTheCoreCanRead() {
         for (name in listOf("a.epub", "Море. Том 2.FB2", "a.txt", "a.md", "a.fb2.zip", "photos.zip")) assertTrue(name, isBookFile(name))
-        for (name in listOf("a.pdf", "zip", "a.fb2.rar", "book", "")) assertFalse(name, isBookFile(name))
+        for (name in listOf("a.PDF", "a.cbz", "a.xhtml", "a.htm", "a.html", "a.markdown")) assertTrue(name, isBookFile(name))
+        for (name in listOf("a.rtf", "zip", "a.fb2.rar", "book", "")) assertFalse(name, isBookFile(name))
     }
 
     @Test
@@ -59,5 +60,7 @@ class BookFilesTest {
         assertEquals("book.fb2.zip", withEnding("book.fb2.zip", "application/octet-stream"))
         assertEquals("book", withEnding("book", "application/octet-stream"))
         assertEquals("book.pdf", withEnding("book.pdf", null))
+        assertEquals("book.pdf", withEnding("book", "application/pdf"))
+        assertEquals("book.cbz", withEnding("book", "application/vnd.comicbook+zip"))
     }
 }

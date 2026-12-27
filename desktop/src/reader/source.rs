@@ -14,6 +14,9 @@ pub trait Store: Send + Sync {
     fn chapter(&self, index: usize) -> Result<StoredChapter, String>;
     /// Bytes of a picture file, as `StoredImage::file` names it.
     fn picture(&self, file: &str) -> Result<Vec<u8>, String>;
+    fn scaled_picture(&self, file: &str, _edge: u32) -> Result<Vec<u8>, String> {
+        self.picture(file)
+    }
 }
 
 /// A book in memory.
@@ -99,12 +102,15 @@ impl Texts {
         self.chapters.iter().filter_map(|c| c.get()).map(|c| c.text.len()).sum()
     }
 
-    pub fn picture(&self, file: &str) -> Result<Vec<u8>, String> {
-        self.store.picture(file)
+    pub fn picture(&self, file: &str, edge: u32) -> Result<Vec<u8>, String> {
+        self.store.scaled_picture(file, edge)
     }
 
     /// Size of a picture in pixels: only the beginning of the file is looked at. Zero if it is no picture.
     pub fn size(&self, file: &str) -> (u32, u32) {
+        if let Some(size) = orbit_core::books::pages::dimensions(file) {
+            return size;
+        }
         if let Some(size) = self.sizes.lock().ok().and_then(|sizes| sizes.get(file).copied()) {
             return size;
         }

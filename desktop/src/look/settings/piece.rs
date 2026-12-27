@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     book::{Chapter, Heading, Mark, Place},
     model::Texts,
-    prefs::{Columns, Page, Turn, Width},
+    prefs::{Page, PageMargin, Turn},
     reader::{self as pages, DropCap, Link, Opened, PageStyle, Read, Spread, Store},
 };
 use orbit_core::{books::TocEntry, shelf::StoredChapter};
@@ -37,18 +37,17 @@ struct Area {
 }
 
 impl Area {
-    /// The right page of the reader stays exactly where it is there. A single one, which the reader has in the middle of the window, gets
-    /// as much of the sheet as it has of the widest page.
+    /// Scale the margins into the preview sheet, keeping the actual font and whole lines.
     fn of(page: &Page, room: Room) -> Self {
         let shape = page.shape(room);
-        let (y, high) = (shape.stand.top, shape.high);
-        if shape.pages > 1 {
-            return Self { x: shape.stand.left + shape.stand.step, y, width: shape.width, high };
-        }
         let (left, wide) = sheet_of(room);
-        let widest = Page { width: Width::Wide, columns: Columns::One, ..page.clone() }.shape(room).width;
-        let width = (shape.width * ((wide - 2. * BESIDE) / widest).min(1.)).round();
-        Self { x: (left + (wide - width) / 2.).round(), y, width, high }
+        let scale = (wide - BESIDE) * shape.pages as f32 / room.w;
+        let width = (shape.width * scale).floor();
+        let x = if shape.pages == 1 { left + (wide - width) / 2. } else { left + 24. + scale * PageMargin::Gutter.get(page) as f32 / 2. };
+        let inset = (PageMargin::Vertical.get(page) - 48) as f32 * 0.65;
+        let available = room.bottom(FOLIO) - HEAD - 44.;
+        let high = ((available - 2. * inset) / page.step()).floor() * page.step();
+        Self { x: x.round(), y: HEAD + 32. + ((available - high) / 2.).floor(), width, high }
     }
 }
 
@@ -442,16 +441,19 @@ impl Moves for Piece {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prefs::{Columns, Width};
     use crate::samples::{check, headless};
     use std::prelude::v1::test;
 
     const SKETCH: Room = Room { w: 1440., h: 900. };
 
     #[test]
-    fn the_right_page_stays_where_the_reader_has_it() {
+    fn the_preview_leaves_room_for_the_header_and_folio() {
         let page = Page::default();
         let area = Area::of(&page, SKETCH);
-        assert_eq!((area.x, area.y, area.width, area.high), (780., 110., 500., 594.));
+        assert!(area.y >= HEAD + 24. && area.y + area.high <= FOLIO - 8.);
+        let inset = Area::of(&Page { vertical: 140, side: Some(200), ..page }, SKETCH);
+        assert!(inset.width < area.width && inset.high < area.high && inset.y > area.y);
     }
 
     #[test]

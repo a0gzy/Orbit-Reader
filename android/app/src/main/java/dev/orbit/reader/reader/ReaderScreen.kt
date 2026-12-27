@@ -101,6 +101,9 @@ import dev.orbit.reader.settings.ReaderOptionsTabs
 import dev.orbit.reader.settings.ToolbarEditor
 import dev.orbit.reader.settings.parseReplacements
 import dev.orbit.reader.stats.BookStatsScreen
+import dev.orbit.reader.stats.Span
+import dev.orbit.reader.stats.loadReport
+import dev.orbit.reader.data.localHour
 import dev.orbit.reader.stats.bookName
 import dev.orbit.reader.ui.screenLockText
 import dev.orbit.reader.ui.toggleScreenLock
@@ -150,6 +153,7 @@ private fun OpenBook(
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(bookId) { ReaderController(library, bookId, scope, chosen) }
+    DisposableEffect(controller) { onDispose { Pictures.releasePdf() } }
     var menu by remember { mutableStateOf(false) }
     val strip = rememberStripState(bookId)
     val still = LocalLook.current.still
@@ -392,7 +396,18 @@ private fun OpenBook(
     val direction = LocalLayoutDirection.current
     val cutout = WindowInsets.displayCutout.asPaddingValues()
     val clock = rememberClock()
-    val battery = rememberBattery()
+    val battery = if (settings.pageBattery) rememberBattery() else null
+    val hour = localHour()
+    val minute = remember(clock) { java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) }
+    var readingDay by remember(bookId, hour / 100u) { mutableStateOf(ReadingDay()) }
+    // The menu pauses the page above. The report waits for its last counters to reach storage.
+    LaunchedEffect(menu, hour, cloud.syncing, controller) {
+        if (menu) {
+            val date = (hour / 100u).toInt()
+            val report = loadReport(library, Span.Day, date, date)
+            readingDay = ReadingDay(report.wordsPerMinute, report.bars.map { it.seconds > 0 })
+        }
+    }
     WindowBrightness(activity, settings.brightnessOwn, settings.brightness)
     // Shown while the brightness changes, and a little after.
     var adjusting by remember { mutableStateOf(false) }
@@ -420,7 +435,8 @@ private fun OpenBook(
             )
     ) {
         val wide = maxWidth >= 840.dp && maxWidth > maxHeight
-        val columns = if (wide && settings.spread && !settings.scrollMode) 2 else 1
+        val fixed = controller.outline?.fixedPages == true
+        val columns = if (wide && settings.spread && !settings.scrollMode && !fixed) 2 else 1
         val side = (if (maxWidth >= 600.dp) 44.dp else 22.dp) * settings.margins
         val gutter = 56.dp * settings.gutter
         val left = side + cutout.calculateStartPadding(direction)
@@ -765,14 +781,14 @@ private fun OpenBook(
             // The foot as in Moon+: battery and clock, time left in the chapter with the page in it, time left in the book, percent of the book.
             // Automatic reading goes at its own speed, whatever the usual one is.
             val at = if (auto) autoSpeed else null
-            val left2 = remember(current, controller.pace, at) { controller.minutesLeft(current, at) }
-            val pageCount = current.chapter.pageCount
-            fun pageOf(column: Int): Int? = (current.left + column).takeIf { it in 0 until pageCount }?.plus(1)
+            val left2 = if (settings.timeLeft) remember(current, controller.pace, at) { controller.minutesLeft(current, at) } else null
+            val pageCount = if (fixed) controller.outline!!.chapters.size else current.chapter.pageCount
+            fun pageOf(column: Int): Int? = if (fixed) current.chapter.index + 1 else (current.left + column).takeIf { it in 0 until pageCount }?.plus(1)
             val room = (bottom - cutout.calculateBottomPadding() - 30.dp).coerceAtLeast(2.dp)
             // The way back stands there for a while: then nothing looks out from under it.
             val footSeen = animateFloatAsState(if (controller.before != null && !menu) 0f else 1f, if (settings.eink) snap() else tween(220), label = "foot")
             FootLine(
-                Foot(battery, clock, left2?.first, left2?.second, pageOf(0), if (columns == 2) pageOf(1) else null, pageCount, exactPercent(controller.fraction())),
+                Foot(battery, if (settings.pageClock) clock else "", left2?.first, left2?.second, pageOf(0), if (columns == 2) pageOf(1) else null, pageCount, exactPercent(controller.fraction())),
                 muted, with(density) { pageWidth.toDp() }, gutter.takeIf { columns == 2 },
                 Modifier.align(Alignment.BottomStart).padding(start = left, bottom = room + cutout.calculateBottomPadding()).graphicsLayer { alpha = footSeen.value }
             )
@@ -826,7 +842,7 @@ private fun OpenBook(
                 settings = settings,
                 pace = controller.pace?.wordsPerMinute ?: 220,
                 scrolling = settings.scrollMode,
-                chapterLeft = remember(current, controller.pace, autoSpeed) {
+                chapterLeft = if (!settings.timeLeft) null else remember(current, controller.pace, autoSpeed) {
                     controller.minutesLeft(current, autoSpeed)?.first?.let(::minutesShort)
                 },
                 paused = autoPaused,
@@ -1010,20 +1026,21 @@ private fun OpenBook(
             val frame = rememberStripFrame(maxWidth.value, maxHeight.value, covers, sizes)
             SideEffect { crest = maxHeight.value - frame.crest }
             val roomy = maxWidth.value - covers.left - covers.right >= ROOMY
+            val upper = upperFrame(frame, covers, density.fontScale, settings.todaySpeed)
             if (current != null) {
                 val scrolls = settings.scrollMode
                 val columns = remember(current, leftPx, topPx, gutterPx, screenWidth, scrolls) {
                     columnsOf(current, leftPx, topPx, gutterPx, screenWidth, if (scrolls) ({ scrolledBy.floatValue }) else null)
                 }
-                PageVeil(strip, frame, covers.top + upperHigh(roomy, density.fontScale), ground, columns, scrolls)
+                PageVeil(strip, frame, upper.height, ground, columns, scrolls)
             }
             if (current != null) ReadingStrip(
                 strip, menu, frame, ground, chapters,
                 flags = remember(controller.bookmarks, chapters) { flagsOf(controller.bookmarks, chapters) },
                 sparks = remember(controller.searchHits, chapters) { sparksOf(controller.searchHits, chapters) },
                 back = back?.let { chapters?.place(it.chapter, it.offset) },
-                left = remember(current, controller.pace, auto, autoSpeed, controller.chapterOffset) { controller.minutesLeft(current, if (auto) autoSpeed else null) },
-                speed = if (auto) autoSpeed else controller.pace?.wordsPerMinute ?: 0,
+                left = if (!settings.timeLeft) null else remember(current, controller.pace, auto, autoSpeed, controller.chapterOffset) { controller.minutesLeft(current, if (auto) autoSpeed else null) },
+                speed = if (!settings.timeLeft || fixed) 0 else if (auto) autoSpeed else controller.pace?.wordsPerMinute ?: 0,
                 buttons = shown, sizes = sizes, tools = tools,
                 hands = StripHands(
                     press = ::press,
@@ -1046,7 +1063,7 @@ private fun OpenBook(
             )
             val outline = controller.outline
             UpperLine(
-                strip, menu, covers, frame, ground, outline?.let { bookName(it.title, "", "").title }.orEmpty(), controller.sectionTitle(), kept(cloud),
+                strip, menu, covers, frame, upper, readingDay, (hour % 100u).toInt() + minute / 60f, outline?.let { bookName(it.title, "", "").title }.orEmpty(), controller.sectionTitle(), kept(cloud),
                 marked = current?.let { controller.marksOn(it).isNotEmpty() } == true, lock = settings.screenLock,
                 hands = UpperHands(
                     close = leave, contents = { press(ToolButton.Chapters) },

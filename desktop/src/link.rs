@@ -91,7 +91,7 @@ impl Link for Shelf {
         let (id, chapters, toc) = (found.id.clone(), found.chapters.clone(), texts.toc.clone());
         let (spot, finished) = self.spot(book, found.place, cx);
         self.pass.borrow_mut().open(book, finished.then_some(spot));
-        Some(Opened { id, chapters, toc, place: found.place, store: Arc::new(texts) })
+        Some(Opened { id, chapters, toc, place: found.place, store: texts.into_store() })
     }
 
     fn marks(&self, book: usize, cx: &App) -> Rc<[Mark]> {
@@ -133,12 +133,30 @@ impl Link for Shelf {
     }
 }
 
-impl Store for Texts {
+struct Files {
+    texts: Texts,
+    pdf: orbit_core::books::pages::PdfPages,
+}
+
+impl Texts {
+    pub(crate) fn into_store(self) -> Arc<dyn Store> {
+        Arc::new(Files { texts: self, pdf: Default::default() })
+    }
+}
+
+impl Store for Files {
     fn chapter(&self, index: usize) -> Result<StoredChapter, String> {
-        self.chapter(index)
+        self.texts.chapter(index)
     }
 
     fn picture(&self, file: &str) -> Result<Vec<u8>, String> {
+        self.texts.picture(file)
+    }
+
+    fn scaled_picture(&self, file: &str, edge: u32) -> Result<Vec<u8>, String> {
+        if orbit_core::books::pages::dimensions(file).is_some() {
+            return self.pdf.picture(&self.texts.picture_file(file), edge).map_err(|e| e.to_string());
+        }
         self.picture(file)
     }
 }

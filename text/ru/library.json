@@ -70,7 +70,7 @@
   "library.unknown.folder": "ещё не на полке",
   "library.came": "Книга «{title}» теперь здесь",
   "library.first": "Добавьте первую книгу",
-  "library.first.how": "Нажмите плюс или бросьте файл прямо в окно. Подойдут EPUB, FB2, TXT и MD, можно в архиве ZIP.",
+  "library.first.how": "Нажмите плюс или бросьте файл в окно. Подойдут EPUB, FB2, PDF, CBZ, HTML, TXT и MD, в том числе в ZIP.",
   "library.first.comes": "Книга уже в пути",
   "library.first.comes.how": "Большая открывается несколько секунд.",
   "library.begin.cloud": "Подключить облако",

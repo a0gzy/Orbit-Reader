@@ -62,6 +62,7 @@ pub use {
     auto::{Auto, FASTEST, SLOWEST, stepped},
     behind::behind,
     count::Read,
+    light::auto_words,
     notes::Footnote,
     paint::{Light, Page},
     search::{Hit, MOST},
@@ -218,6 +219,8 @@ pub struct Reader {
     memo: Memo,
     survey: Option<Task<()>>,
     pictures: Pictures,
+    gallery: Option<Rc<[Illustration]>>,
+    indexing: Option<Task<()>>,
     /// Where the reader was before he jumped. `offered`: no jump of his own led away from there. And what the library knows of it.
     back: Option<Place>,
     offered: bool,
@@ -271,6 +274,8 @@ impl Reader {
             memo: Memo::new(memory),
             survey: None,
             pictures: Pictures::default(),
+            gallery: None,
+            indexing: None,
             back: None,
             offered: false,
             told: None,
@@ -317,6 +322,7 @@ impl Reader {
         let lines = contents::lines(&opened.chapters, &opened.toc, &measure);
         let texts = Arc::new(Texts::new(opened.store, opened.chapters.len(), opened.toc));
         self.pictures.open(Some(texts.clone()), cx);
+        (self.gallery, self.indexing) = (None, None);
         self.place = measure.clamp(at.unwrap_or(opened.place));
         self.speed = self.link.speed(book, cx);
         // Nobody wants to go back to a book that was not begun.
@@ -347,6 +353,8 @@ impl Reader {
             old.lines = contents::lines(&new.chapters, &new.toc, &old.measure);
             old.before = sums(old.lines.iter().map(|line| usize::from(!line.over)));
             old.texts = Arc::new(Texts::new(new.store, new.chapters.len(), new.toc));
+            self.pictures.open(Some(old.texts.clone()), cx);
+            (self.gallery, self.indexing) = (None, None);
             old.behind = behind::behind(&new.chapters, &old.lines);
             old.chapters = new.chapters;
             self.asked = Default::default();
@@ -361,6 +369,7 @@ impl Reader {
         self.stop_auto(cx);
         (self.book, self.seen, self.wanted, self.back, self.told) = (None, None, None, None, None);
         self.pictures.open(None, cx);
+        (self.gallery, self.indexing) = (None, None);
         self.open(book, None, cx);
         cx.notify();
     }

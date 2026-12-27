@@ -11,7 +11,7 @@
   "app.library.cloud.running.short": "Syncing…",
   "app.library.cloud.refused.short": "Sign in again",
   "app.library.sky.empty": "No books here~yet",
-  "app.library.sky.empty.how": "EPUB, FB2 and~TXT will do, in a~ZIP archive too",
+  "app.library.sky.empty.how": "EPUB, FB2, PDF, CBZ, HTML, TXT, MD or ZIP",
   "app.library.sky.cover.spoken": "{title}, cover",
   "app.library.sky.menu.spoken": "Open the book menu",
   "app.library.sky.show.spoken": "Show it in orbit",

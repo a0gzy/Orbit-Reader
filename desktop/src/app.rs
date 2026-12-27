@@ -660,6 +660,12 @@ impl Orbit {
         warm(app, cx);
     }
 
+    fn fit_window(&self, window: &Window) {
+        let size = window.viewport_size();
+        let expanded = window.is_fullscreen() || window.is_maximized() || win32::hwnd(window).is_some_and(|hwnd| !win32::ordinary(hwnd));
+        scale::follow(size.width.into(), size.height.into(), self.dragged, expanded, self.screen == Screen::Reader);
+    }
+
     /// The size of the window changed. A moment after the last change everything is made exactly for it.
     fn settle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
@@ -674,8 +680,7 @@ impl Orbit {
             rest(SETTLED, cx).await;
             let _ = app.update_in(cx, |app, window, cx| {
                 (app.dragged, app.settling) = (false, None);
-                let size = window.viewport_size();
-                scale::follow(size.width.into(), size.height.into(), false);
+                app.fit_window(window);
                 scale::settle();
                 window.refresh();
                 feel(window);
@@ -722,8 +727,10 @@ fn heed_motion(cx: &mut App) {
 impl Render for Orbit {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.meter.begin();
-        let size = window.viewport_size();
-        scale::follow(size.width.into(), size.height.into(), self.dragged);
+        self.fit_window(window);
+        if self.settling.is_none() {
+            scale::settle();
+        }
         // For the shorthands of gpui that count in rem.
         window.set_rem_size(px(16.));
         self.follow_mouse(window, cx);

@@ -180,6 +180,10 @@ class Settings(context: Context) {
     private val skyWords = Words(SKY, "")
     private val gridFlag = Flag("shelf_grid", false)
     private val bookLineFlag = Flag("book_line", true)
+    private val todaySpeedFlag = Flag("today_speed", true)
+    private val timeLeftFlag = Flag("time_left", true)
+    private val clockFlag = Flag("page_clock", true)
+    private val batteryFlag = Flag("page_battery", true)
     private val autoLampFlag = Flag("auto_lamp", true)
     private val turnChoice = Choice("turn_style", TurnStyle.entries, TurnStyle.Curl)
     private val leftChoice = Choice("tap_left", TapAction.entries, TapAction.Back)
@@ -313,6 +317,19 @@ class Settings(context: Context) {
     var bookLine: Boolean
         get() = bookLineFlag.value
         set(value) = bookLineFlag.set(value)
+
+    var todaySpeed: Boolean
+        get() = todaySpeedFlag.value
+        set(value) = todaySpeedFlag.set(value)
+    var timeLeft: Boolean
+        get() = timeLeftFlag.value
+        set(value) = timeLeftFlag.set(value)
+    var pageClock: Boolean
+        get() = clockFlag.value
+        set(value) = clockFlag.set(value)
+    var pageBattery: Boolean
+        get() = batteryFlag.value
+        set(value) = batteryFlag.set(value)
 
     /** A chart of the statistics was moved by a finger once: nobody has to be told any more that it can be. */
     var statsTouched: Boolean

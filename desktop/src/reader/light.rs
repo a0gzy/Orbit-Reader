@@ -1,6 +1,7 @@
 //! The light of the automatic reading over the pages, and the clock that counts what was read.
 use super::*;
 use crate::ui::win32;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Whoever comes back to the light finds his line first.
 const FINDS: Duration = Duration::from_millis(1500);
@@ -80,7 +81,7 @@ impl Reader {
         cx.notify();
     }
 
-    /// The light goes on from the line with this character of the chapter.
+    /// The light goes on from the word containing this character of the chapter.
     pub fn auto_from(&mut self, offset: usize, cx: &mut Context<Self>) {
         if self.walk.is_some() {
             self.start_light(Some(offset), cx);
@@ -88,11 +89,11 @@ impl Reader {
         }
     }
 
-    /// The beginning of the line under the light.
+    /// Reflow around the word under the light.
     pub(super) fn lit(&self) -> Option<Place> {
         let (light, seen) = (self.auto()?, self.seen.as_ref()?);
-        let row = seen.pages.get(light.page)?.rows().get(light.line)?;
-        Some(Place { chapter: seen.set.chapter, offset: row.chars.start as usize })
+        seen.pages.get(light.page)?.rows().get(light.line)?;
+        Some(Place { chapter: seen.set.chapter, offset: light.start })
     }
 
     /// Lays the light on the pages that are seen now.
@@ -101,11 +102,8 @@ impl Reader {
         let lines = light_lines(&seen.set, &seen.pages);
         let ends = seen.left + seen.pages.len() >= seen.set.sheets.len();
         let mut walk = Walk::new(old.speed(), lines, ends);
-        if let Some(offset) = from {
-            let at = seen.pages.iter().enumerate().find_map(|(n, p)| p.line_of(offset).map(|line| (n, line)));
-            if let Some((page, line)) = at {
-                walk = walk.from(page, line);
-            }
+        if let Some(offset) = from.filter(|offset| seen.pages.iter().any(|page| page.holds(*offset))) {
+            walk = walk.from(offset);
         }
         if !old.held() {
             // The eyes begin when the page has come to rest.
@@ -116,7 +114,7 @@ impl Reader {
         self.pace_light(cx);
     }
 
-    /// Waits until the light has to go to another line or the page has to turn.
+    /// Waits for the next word, pause or page turn.
     fn pace_light(&mut self, cx: &mut Context<Self>) {
         self.pacer = None;
         // Nobody touches anything while the light goes: Windows would switch the screen off in the middle of a page.
@@ -226,17 +224,84 @@ impl Reader {
     }
 }
 
-/// Lines of the pages with what there is to read in them, in words.
+/// Byte ranges for the reader and the settings preview. Skip punctuation on its own,
+/// keep hyphenated words together and recognise boundaries in scripts without spaces.
+pub fn auto_words(text: &str) -> Vec<Range<usize>> {
+    let mut words: Vec<Range<usize>> = Vec::new();
+    for (start, word) in text.unicode_word_indices() {
+        let end = start + word.len();
+        if let Some(last) = words.last_mut().filter(|last| matches!(&text[last.end..start], "-" | "\u{2010}" | "\u{2011}")) {
+            last.end = end;
+        } else {
+            words.push(start..end);
+        }
+    }
+    words
+}
+
+/// Convert UTF-8 byte ranges to chapter offsets in characters. Include the rest of
+/// the first and last words so a page break can divide their time proportionally.
+fn chapter_words(chars: &[char], mut range: Range<usize>) -> Vec<Range<usize>> {
+    let boundary = |c: char| c.is_whitespace() || c == '\u{fffc}';
+    while range.start > 0 && !boundary(chars[range.start - 1]) {
+        range.start -= 1;
+    }
+    while range.end < chars.len() && !boundary(chars[range.end]) {
+        range.end += 1;
+    }
+    let (mut offset, mut byte) = (range.start, 0);
+    let text: String = chars[range].iter().collect();
+    let mut words = auto_words(&text);
+    for word in &mut words {
+        let start = offset + text[byte..word.start].chars().count();
+        offset = start + text[word.clone()].chars().count();
+        byte = word.end;
+        *word = start..offset;
+    }
+    words
+}
+
+/// Use chapter offsets, like search and selection. A soft line break does not split a word.
 fn light_lines(set: &Set, pages: &[Rc<Page>]) -> Vec<Line> {
-    let seen = |chars: &[char]| chars.iter().filter(|c| !text::blank(**c)).count();
-    let all = seen(&set.chars).max(1) as f32;
     let mut out = Vec::new();
+    let (Some(first), Some(last)) = (pages.first(), pages.last()) else { return out };
+    let words = chapter_words(&set.chars, first.chars().start..last.chars().end);
     for (page, sheet) in pages.iter().enumerate() {
+        let range = sheet.chars();
+        let mut next = words.partition_point(|word| word.end <= range.start);
         for (line, row) in sheet.rows().iter().enumerate() {
-            let picture = matches!(row.look, Look::Picture(_));
-            let letters = seen(&set.chars[row.chars.start as usize..row.chars.end as usize]) as f32;
-            out.push(Line { page, line, words: letters / all * set.words as f32, picture });
+            let (start, end) = (row.chars.start as usize, (row.chars.end as usize).min(range.end));
+            if matches!(row.look, Look::Picture(_)) {
+                out.push(Line { page, line, start, end, words: 0., picture: true });
+                continue;
+            }
+            while let Some(word) = words.get(next).filter(|word| word.start < end) {
+                let part = word.start.max(start)..word.end.min(range.end);
+                if !part.is_empty() {
+                    let share = part.len() as f32 / word.len() as f32;
+                    out.push(Line { page, line, start: part.start, end: part.end, words: share, picture: false });
+                }
+                next += 1;
+            }
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chapter_words;
+
+    #[test]
+    fn a_word_crossing_a_page_retains_its_full_range() {
+        let text: Vec<_> = "one\u{a0}re-entry\u{fffc}next".chars().collect();
+        assert_eq!(chapter_words(&text, 0..6), [0..3, 4..12]);
+        assert_eq!(chapter_words(&text, 6..text.len()), [4..12, 13..17]);
+    }
+
+    #[test]
+    fn punctuation_and_multibyte_letters_use_character_offsets() {
+        let text: Vec<_> = "\u{2014} \u{401}\u{436}, don't! \u{4e2d}\u{6587}".chars().collect();
+        assert_eq!(chapter_words(&text, 0..text.len()), [2..4, 6..11, 13..14, 14..15]);
+    }
 }

@@ -46,7 +46,7 @@ portugués de Brasil y chino simplificado. Los libros pueden estar en cualquier 
   <tr>
     <td width="33%" valign="top">
       <h3>📚 Libros</h3>
-      EPUB, FB2, TXT y Markdown, también en un ZIP. Portadas, series, autores,
+      EPUB, FB2, PDF, CBZ, HTML, TXT y Markdown, también en un ZIP. Portadas, series, autores,
       etiquetas, valoraciones y filtros. «Abrir con» desde cualquier gestor
       de archivos.
     </td>
@@ -203,11 +203,18 @@ programa con una guía breve y las licencias.
   imágenes, división de palabras con guion, marcadores, búsqueda, copia de texto. Todo
   el libro se extiende a lo largo del horizonte, capítulo a capítulo, con el tiempo que
   queda hasta el final del capítulo y del libro.
-- **Lectura automática:** una luz recorre las líneas a tu propia velocidad, en palabras
-  por minuto, y pasa las páginas sola.
-- **Solo la página:** haz clic en el centro y no quedará más que el texto.
+- **Lectura automática:** se resalta cada palabra a tu ritmo y las páginas pasan solas.
+  En los ajustes de lectura puedes volver a resaltar líneas completas.
+- **Solo la página:** haz clic en el centro para ocultar el menú y los dos arcos. Abajo verás las páginas
+  del capítulo, el tiempo que queda para terminar el capítulo y el libro, y el progreso total.
+  La barra resalta el capítulo y el punto marca tu posición. Puedes ocultar la barra y el tiempo
+  por separado. En PDF y CBZ se muestra la numeración original sin estimación de tiempo.
+- **Índice → Imágenes:** abre una miniatura y usa las flechas para ver las demás. Esc vuelve a las
+  miniaturas e «Ir al lugar en el libro» abre la página con la imagen.
+- **Pantalla completa:** al maximizar la ventana o pulsar F11, se amplía toda la página
+  y se conservan los saltos de línea y la numeración.
 - **Una página a tu gusto:** las fuentes incluidas y las de tu Windows, tamaño de letra,
-  espacio entre líneas, párrafos, ancho del texto, división de palabras, paso de página,
+  interlineado, párrafos, márgenes, espacio entre columnas, división de palabras, paso de página,
   cinco tipos de papel. Junto a los ajustes hay una página en vivo de tu libro.
 - **El final de un libro:** el anillo se cierra, todas las noches que pasaste con el
   libro se alzan en el horizonte y el siguiente tomo espera al lado.

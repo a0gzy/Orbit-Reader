@@ -28,6 +28,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -39,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.orbit.reader.core.CloudKind
 import dev.orbit.reader.data.Cloud
@@ -47,6 +52,8 @@ import dev.orbit.reader.data.Went
 import dev.orbit.reader.data.named
 import dev.orbit.reader.data.wentTold
 import dev.orbit.reader.look.LocalLook
+import dev.orbit.reader.look.Halo
+import dev.orbit.reader.look.rememberHalo
 import dev.orbit.reader.look.Night
 import dev.orbit.reader.look.Sign
 import dev.orbit.reader.look.Signs
@@ -59,7 +66,51 @@ import dev.orbit.reader.look.titleLetters
 import dev.orbit.reader.say.t
 import dev.orbit.reader.ui.lockLabel
 
-// The quiet line above the page while the menu is there: the way out, what is read, where the place is kept, and everything else.
+// The upper horizon shows the hours of the day. The lower one shows chapters.
+
+internal data class ReadingDay(val speed: Int = 0, val hours: List<Boolean> = emptyList())
+
+internal data class UpperFrame(val row: Float, val extra: Float, val height: Float, val speed: Boolean)
+
+internal fun upperFrame(frame: StripFrame, covered: Covered, letters: Float, speed: Boolean): UpperFrame {
+    val roomy = frame.width - covered.left - covered.right >= ROOMY
+    val row = upperHigh(roomy, letters)
+    val extra = if (speed && !roomy) 23f * letters else 0f
+    val depth = (if (frame.height < 520f) 8f else frame.line.rise) + 22f + 17f * letters
+    return UpperFrame(row, extra, covered.top + row + extra + depth, speed)
+}
+
+internal fun StripFrame.hourY(upper: UpperFrame, x: Float) =
+    upper.height - 16f - (line.y(x - line.left) - crest) * if (height < 520f) 0.45f else 1f
+
+internal fun StripFrame.hourStride(scale: Float) = if (line.width / 8 < 24f * scale) 6 else 3
+
+private fun DrawScope.upperPlanet(frame: StripFrame, upper: UpperFrame, day: ReadingDay, hour: Float, c: Night, halo: Halo) {
+    val line = frame.line
+    val edge = Path()
+    val crest = upper.height - 16f
+    fun y(x: Float) = frame.hourY(upper, x)
+    for (i in 0..64) {
+        val x = frame.width * i / 64f
+        if (i == 0) edge.moveTo(x, y(x)) else edge.lineTo(x, y(x))
+    }
+    val land = Path().apply { addPath(edge); lineTo(frame.width, 0f); lineTo(0f, 0f); close() }
+    val step = line.width / 24
+    val now = line.left + step * hour
+    val lamp = Offset(now, y(now) + 3f)
+    if (c.dark && !c.eink) with(halo) { draw(lamp, 16f, 112f, c.glow.copy(alpha = 0.16f)) }
+    if (c.eink) drawPath(land, c.page)
+    else drawPath(land, Brush.verticalGradient(listOf(c.landLow, c.landTop), endY = crest))
+    drawPath(edge, if (c.eink) c.text else c.faint(0.42f), style = Stroke(1.1f))
+    for (i in 0..24) {
+        val x = line.left + step * i
+        if (i % 3 == 0) drawLine(c.quiet, Offset(x, y(x)), Offset(x, y(x) + 4f), 1f)
+        if (i < 24 && day.hours.getOrNull(i) == true) {
+            drawLine(if (c.eink) c.text else c.readLast, Offset(x, y(x)), Offset(x + step, y(x + step)), 4f)
+        }
+    }
+    drawPlace(c, lamp, 6f, true)
+}
 
 /** Where the place in the book is kept: on this device at once, in the clouds as the last round said. */
 @Immutable
@@ -104,38 +155,46 @@ private const val AIR = 4f
 private const val SIGN = 16f
 private const val APART = 7f
 
-/**
- * `frame` tells how far it stands from the edges: over the line with the minutes below. It has no ground but the page itself, only by night a
- * little of the dark sky: the lines of text under it are taken away, see [PageVeil].
- */
+/** The page underneath is cleared to the same height by [PageVeil]. */
 @Composable
 internal fun BoxScope.UpperLine(
-    state: StripState, open: Boolean, covered: Covered, frame: StripFrame, page: PageGround,
+    state: StripState, open: Boolean, covered: Covered, frame: StripFrame, upper: UpperFrame, day: ReadingDay, hour: Float,
     title: String, section: String, kept: Kept, marked: Boolean, lock: ScreenLock, hands: UpperHands,
 ) {
     val look = LocalLook.current
     val inside = frame.width - covered.left - covered.right
     val roomy = inside >= ROOMY
-    val high = upperHigh(roomy, LocalDensity.current.fontScale)
-    val whole = covered.top + high
+    val high = upper.row
+    val halo = rememberHalo()
+    val speed = t("ui.today.speed", "n" to (day.speed.takeIf { it > 0 } ?: "\u2014"))
     Box(
         Modifier
-            .align(Alignment.TopCenter).fillMaxWidth().height(whole.dp)
+            .align(Alignment.TopCenter).fillMaxWidth().height(upper.height.dp)
             .graphicsLayer {
                 translationY = (state.top.at - 1f) * size.height
                 // The lines of the page have to be gone before these words come over them.
                 alpha = soft(state.top.at, 0.2f, 0.8f)
             }
             .drawBehind {
-                val c = look.now
-                if (c.eink) {
-                    drawRect(c.page)
-                    drawLine(c.text, Offset(0f, size.height), Offset(size.width, size.height), 1.2f.dp.toPx())
-                } else if (page.high > 0f) drawRect(Brush.verticalGradient(0f to c.skyTop, 0.45f to c.skyTop.copy(alpha = 0.75f), 1f to c.skyTop.copy(alpha = 0f)))
+                scale(density, Offset.Zero) { upperPlanet(frame, upper, day, hour, look.now, halo) }
             }
     ) {
         // Beside its buttons a press does nothing, and does not go through to the page either.
         Box(Modifier.fillMaxSize().deaf())
+        val scale = LocalDensity.current.fontScale
+        val stride = frame.hourStride(scale)
+        val label = sayLetters(12f, FontWeight.Medium)
+        for (i in 0..24 step stride) {
+            val x = frame.line.left + frame.line.width * i / 24f
+            val width = (24f * scale).coerceAtMost(frame.line.width * stride / 24f)
+            val left = (x - width / 2).coerceIn(0f, frame.width - width)
+            val top = frame.hourY(upper, x) - 5f - 17f * scale
+            Words(i.toString(), label, Modifier.offset(left.dp, top.dp).width(width.dp), align = TextAlign.Center, maxLines = 1) { quiet }
+        }
+        if (upper.extra > 0f) Box(
+            Modifier.fillMaxWidth().padding(top = (covered.top + high).dp, start = covered.left.dp, end = covered.right.dp).height(upper.extra.dp),
+            contentAlignment = Alignment.Center
+        ) { Words(speed, sayLetters(14f, FontWeight.Bold), maxLines = 1) { this.title } }
         Row(
             Modifier.fillMaxWidth().padding(top = covered.top.dp).height(high.dp).padding(start = frame.side.dp, end = frame.sideEnd.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -143,13 +202,14 @@ internal fun BoxScope.UpperLine(
             SignButton(Signs.BACK, t("app.reader.close.spoken"), action = hands.close) { text }
             if (roomy) {
                 Names(title, titleLetters(21f, FontWeight.Normal), section, null, null, Modifier.weight(1f), hands.contents)
+                if (upper.speed) Words(speed, sayLetters(15f, FontWeight.Bold), Modifier.widthIn(max = (inside * 0.29f).dp), maxLines = 1) { this.title }
                 Row(
                     Modifier.height(TOUCH).clip(CircleShape).clickable(role = Role.Button, onClickLabel = t("app.cloud.now"), onClick = hands.exchange).padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Sign(kept.sign, size = 19.dp) { if (kept.wrong) wrong else quiet }
                     Spacer(Modifier.width(8.dp))
-                    Words(kept.words, sayLetters(13.5f, FontWeight.Medium), Modifier.widthIn(max = 280.dp), maxLines = 1) { quiet }
+                    if (!upper.speed || inside >= 940f) Words(kept.words, sayLetters(13.5f, FontWeight.Medium), Modifier.widthIn(max = (inside * 0.23f).coerceAtMost(280f).dp), maxLines = 1) { quiet }
                 }
             } else {
                 // On a phone the name has the room that the buttons leave, and is made smaller before it is cut. Behind it stands the sign of the

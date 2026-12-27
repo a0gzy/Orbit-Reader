@@ -125,6 +125,10 @@ pub struct Book {
 }
 
 impl Book {
+    pub fn fixed_pages(&self) -> bool {
+        matches!(self.format.as_ref(), "PDF" | "CBZ")
+    }
+
     /// Whether its text is on this computer.
     pub fn here(&self) -> bool {
         !matches!(self.state, State::Cloud | State::Gone)
@@ -145,6 +149,9 @@ impl Book {
     /// that is only the cover, and "0 minutes to the end of the cover" is nothing to say about a book.
     pub fn chapter_now(&self) -> usize {
         let at = self.place.chapter;
+        if self.fixed_pages() {
+            return at;
+        }
         (at..self.chapters.len()).find(|&i| self.chapters[i].words > 0).unwrap_or(at)
     }
 

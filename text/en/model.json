@@ -1,6 +1,6 @@
 {
   "model.gone": "A book from another device",
-  "model.refused": "“{file}” did not open. Only an undamaged EPUB, FB2, TXT or MD will do, or a ZIP archive with one such book in it.",
+  "model.refused": "“{file}” did not open. Try an undamaged EPUB, FB2, PDF, CBZ, HTML, TXT or MD file, or a ZIP archive with one such book in it.",
   "model.refused.locked": "“{file}” is protected by the shop that sold it, and only the shop’s own program can open it.",
   "model.refused.empty": "“{file}” holds neither text nor pictures.",
   "model.refused.large": "“{file}” is larger than 80~MB. The program does not open books of that size.",

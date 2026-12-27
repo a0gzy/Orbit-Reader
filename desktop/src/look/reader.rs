@@ -64,6 +64,7 @@ use waiting::Waiting;
 #[derive(Clone, PartialEq)]
 pub enum Open {
     Contents,
+    Pictures,
     Marks,
     Search,
     Type,
@@ -101,7 +102,7 @@ pub fn view(kit: Kit, window: &mut Window, cx: &mut App) -> AnyView {
 
 /// The size that the cover of a book has here before it opens.
 pub fn cover_size(cx: &App) -> (f32, f32) {
-    let high = prefs(cx).page.shape(room()).high + page::AROUND;
+    let high = prefs(cx).page.shape(ui::scale::book_room()).high + page::AROUND;
     (high / 1.5, high)
 }
 
@@ -184,9 +185,19 @@ pub struct Reading {
 }
 
 impl Reading {
+    fn book_type(kit: &Kit, book: Option<usize>, cx: &App) -> Type {
+        let mut page = prefs(cx).page.clone();
+        let shelf = kit.model.read(cx).shelf();
+        if book.and_then(|n| shelf.books.get(n)).is_some_and(|b| b.fixed_pages()) {
+            page.columns = prefs::Columns::One;
+            page.width = prefs::Width::Wide;
+        }
+        page
+    }
+
     pub fn new(kit: Kit, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let letters = prefs(cx).page.clone();
         let book = kit.reader.read(cx).book();
+        let letters = Self::book_type(&kit, book, cx);
         let paper = letters.paper.paper(book.unwrap_or(0));
         let filter = cx.new(|cx| Field::new(t("reader.filter"), field_look(&paper), cx));
         let search = cx.new(|cx| Field::new(t("reader.search.hint"), field_look(&paper), cx));
@@ -310,6 +321,7 @@ impl Reading {
         let (book, left) = (reader.book(), reader.left());
         let fresh = std::mem::replace(&mut self.book, book) != book;
         if fresh {
+            self.letters = Self::book_type(&self.kit, book, cx);
             (self.hit, self.removed, self.picked, self.lamp_page) = (None, None, None, None);
             self.search.update(cx, |field, cx| field.set_text("", cx));
             self.news.forget();
@@ -337,11 +349,12 @@ impl Reading {
 
     /// Somebody has set something, here or on the page of the settings.
     fn follow_prefs(&mut self, cx: &mut Context<Self>) {
-        if self.letters != prefs(cx).page {
-            self.letters = prefs(cx).page.clone();
+        let letters = Self::book_type(&self.kit, self.book, cx);
+        if self.letters != letters {
+            self.letters = letters;
             self.light(cx);
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn choose_paper(&mut self, sort: Sort, cx: &mut Context<Self>) {
@@ -409,6 +422,9 @@ impl Reading {
                         field.focus(window, cx);
                     });
                     self.pick_here(cx);
+                }
+                Open::Pictures => {
+                    self.kit.reader.update(cx, |reader, cx| reader.index_pictures(cx));
                 }
                 Open::Search => {
                     self.search.update(cx, |field, cx| field.focus(window, cx));
@@ -755,7 +771,11 @@ impl Render for Reading {
                 if matches!(this.layer.get(), Some(Open::Words(_))) {
                     this.closed = Some(now());
                 }
-                this.close(window, cx);
+                if matches!(this.layer.get(), Some(Open::Picture(_))) {
+                    this.dismiss_picture(window, cx);
+                } else {
+                    this.close(window, cx);
+                }
             });
             let layer = popover(frame, close);
             large = Some(match open {
@@ -775,6 +795,7 @@ impl Render for Reading {
             .typeface(Face::Sans, 600., 15., 18.)
             .when(self.kit.reader.read(cx).auto().is_some(), |page| page.key_context("Reader Light"))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_button))
+            .on_key_down(cx.listener(Self::picture_key))
             .on_action(cx.listener(|this, _: &keys::Contents, window, cx| this.toggle(Open::Contents, window, cx)))
             .on_action(cx.listener(|this, _: &keys::ShowContents, window, cx| {
                 if this.layer.get() != Some(&Open::Contents) {
@@ -818,7 +839,7 @@ impl Render for Reading {
         let sheet = self.passage.sheet().filter(|_| uncovers);
         let seen = comes * own;
         let pages = (sheet.is_some() || !uncovers && seen > 0.)
-            .then(|| div().absolute().size_full().children(self.pages(window, cx)).children(self.waiting_line()));
+            .then(|| at(0., self.search_shift(cx)).size_full().children(self.pages(window, cx)).children(self.waiting_line()));
         let pages = match sheet {
             Some(sheet) => Some(sheet.show(pages, window)),
             None => pages.map(|pages| pages.when(seen < 1., |pages| pages.opacity(seen))),
@@ -853,9 +874,10 @@ impl Render for Reading {
         let area = scene.as_ref().filter(|_| !self.calm.is_alone() && !ends).map(|scene| self.arc_area(scene, cx));
         let held = scene.as_ref().and_then(|scene| self.held_at(scene));
         let words = self.note.get().map(|(words, share)| {
-            // Where the bar was. The horizon that rises through it finds it gone.
+            // Replace the running heads briefly, keeping the progress and times visible.
             let share = share * (1. - 2.5 * self.calm.arc_seen()).max(0.);
-            at(0., room().bottom(836.))
+            let shape = self.shape();
+            at(0., shape.stand.top - 33.)
                 .w_full()
                 .flex()
                 .justify_center()
@@ -882,11 +904,33 @@ impl Render for Reading {
             let corners = self.corners(cx).into_iter().map(|corner| corner.opacity(comes));
             lamp.into_iter().chain(sign).chain(corners).map(IntoElement::into_any_element).collect()
         };
-        page.children(glow)
-            .child(self.hears(cx))
+        // The menus cover the page temporarily; opening them must not repaginate the book.
+        let [sky, foot] = paper.heights(self.calm.page_seen());
+        let veil = self.book.is_some() && !ends && own > 0.;
+        let upper = (veil && self.calm.top_seen() > 0.).then(|| {
+            at(0., 0.)
+                .w_full()
+                .h(px(124.))
+                .opacity(self.calm.top_seen() * own)
+                .child(at(0., 0.).w_full().h(px(96.)).bg(sky))
+                .child(at(0., 96.).w_full().h(px(20.)).bg(down(sky, sky.opacity(0.))))
+        });
+        let lower = (veil && self.calm.arc_seen() > 0.).then(|| {
+            at(0., room().bottom(674.))
+                .w_full()
+                .h(px(226.))
+                .opacity(self.calm.arc_seen() * own)
+                .child(at(0., 0.).w_full().h(px(60.)).bg(down(foot.opacity(0.), foot)))
+                .child(at(0., 60.).w_full().h(px(166.)).bg(foot))
+        });
+        page.child(self.hears(cx))
             .child(self.feel(cx))
             .child(self.hand.area(&self.kit.reader, self.shape().stand, touch))
             .children(pages)
+            .children(self.footer(cx).filter(|_| !ends).and_then(|footer| fades(footer.into_any_element())))
+            .children(upper)
+            .children(lower)
+            .children(glow)
             .children(beside)
             // The window can be moved here also while its bar is away.
             .child(drag_area(BAR))

@@ -1,4 +1,4 @@
-//! Automatic reading: a light that goes from line to line at a speed in words a minute, stops for a moment at the end of a
+//! Automatic reading: a light that goes from word to word at a speed in words a minute, stops for a moment at the end of a
 //! page and for longer at the end of a chapter. Only arithmetic: the reader asks where the light is at a moment.
 use std::time::{Duration, Instant};
 
@@ -14,14 +14,16 @@ const CHAPTER: f32 = 3.;
 /// A picture is looked at; a title that the screen draws is read.
 const PICTURE: f32 = 4.;
 
-/// A line as the light sees it.
+/// A timed stop on a line: a word or an illustration.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Line {
     /// Page of the spread, 0 or 1, and line of that page.
     pub page: usize,
     pub line: usize,
-    /// How much there is to read, in words of this chapter: its letters decide, so that every full line takes about as long
-    /// as the next one, and all lines of a chapter together take exactly as long as its words.
+    /// Character offsets in the chapter, end exclusive.
+    pub start: usize,
+    pub end: usize,
+    /// A word crossing a page boundary splits its time between pages.
     pub words: f32,
     pub picture: bool,
 }
@@ -34,7 +36,9 @@ pub struct Auto {
     /// Page of the spread, 0 or 1, and line of that page.
     pub page: usize,
     pub line: usize,
-    /// How far the line is read, 0 to 1.
+    pub start: usize,
+    pub end: usize,
+    /// How far the current word is read, 0 to 1.
     pub share: f32,
     /// Waits at the end of a page or of a chapter: how much of the pause is over.
     pub pause: Option<f32>,
@@ -69,9 +73,9 @@ impl Walk {
         Self { speed: speed.clamp(SLOWEST, FASTEST), lines, ends, before: 0., since: None }
     }
 
-    /// Begins at a line instead of the first one.
-    pub fn from(mut self, page: usize, line: usize) -> Self {
-        let count = self.lines.iter().take_while(|l| (l.page, l.line) < (page, line)).count();
+    /// A click in a word starts with that word. White space belongs to the next one.
+    pub fn from(mut self, offset: usize) -> Self {
+        let count = self.lines.partition_point(|l| l.end <= offset).min(self.lines.len().saturating_sub(1));
         // A hair more, or the rounding of the sums puts the light on the end of the line before.
         self.before = self.until(count) + 0.002;
         self
@@ -160,6 +164,8 @@ impl Walk {
             speed: self.speed,
             page: line.map_or(0, |l| l.page),
             line: line.map_or(0, |l| l.line),
+            start: line.map_or(0, |l| l.start),
+            end: line.map_or(0, |l| l.end),
             share,
             pause,
             chapter_ends: self.ends && n + 1 == self.lines.len(),
@@ -193,11 +199,35 @@ mod tests {
     use super::*;
 
     fn lines(page: usize, words: &[f32]) -> Vec<Line> {
-        words.iter().enumerate().map(|(line, &words)| Line { page, line, words, picture: false }).collect()
+        words
+            .iter()
+            .enumerate()
+            .map(|(line, &words)| {
+                let start = page * 100 + line;
+                Line { page, line, start, end: start + 1, words, picture: false }
+            })
+            .collect()
     }
 
     fn spread(ends: bool) -> Walk {
         Walk::new(240, [lines(0, &[8.; 18]), lines(1, &[8.; 18])].concat(), ends)
+    }
+
+    #[test]
+    fn a_word_keeps_its_time_when_paused_and_resumed_at_another_speed() {
+        let start = Instant::now();
+        let stops = [(0, 3), (4, 12), (13, 17)].map(|(start, end)| Line { page: 0, line: 0, start, end, words: 1., picture: false });
+        let mut walk = Walk::new(120, stops.to_vec(), false).from(7);
+        walk.run(start);
+        let middle = start + Duration::from_millis(248);
+        walk.hold(middle);
+        let later = start + Duration::from_secs(8);
+        walk.set_speed(240, later);
+        let light = walk.light(later);
+        assert_eq!((light.start, light.end), (4, 12));
+        walk.run(later);
+        assert_eq!(walk.light(later + Duration::from_millis(115)).start, 4);
+        assert_eq!(walk.light(later + Duration::from_millis(135)).start, 13);
     }
 
     #[test]
@@ -255,7 +285,7 @@ mod tests {
         walk.run(much_later);
         assert_eq!(walk.light(much_later + Duration::from_secs(4)).line, 11);
         // From a line in the middle.
-        let walk = spread(false).from(1, 3);
+        let walk = spread(false).from(103);
         assert_eq!((walk.light(start).page, walk.light(start).line), (1, 3));
     }
 

@@ -30,7 +30,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
-/// Supported book files in a folder, also of Dropbox: EPUB, FB2, TXT, Markdown, and zip files, in which such a book may lie.
+/// Supported book files in a folder, including archives.
 /// Whether one really does, `Covers` finds out. In Drive any name is a good one, `books::is_book` is enough there.
 pub fn is_book(name: &str) -> bool {
     crate::dropbox::filename(name) && books::is_book(name)
@@ -193,7 +193,7 @@ fn packed_peek(source: impl Read + Seek, name: &str) -> Result<(Peek, Option<Vec
         return epub_peek(source, name, false);
     };
     let small = archive.by_index(place).is_ok_and(|file| file.compressed_size() <= FB2_WHOLE && file.size() <= books::MAX_BYTES);
-    if matches!(found.kind, "txt" | "md") || !small {
+    if !matches!(found.kind, "epub" | "fb2") || !small {
         return Ok((unread(name), None));
     }
     let bytes = packed::take(&mut archive, place)?;
@@ -247,7 +247,7 @@ fn whole_peek(bytes: &[u8], name: &str) -> Result<(Peek, Option<Vec<u8>>), Troub
 fn opened_peek(book: &packed::Opened, name: &str) -> Result<(Peek, Option<Vec<u8>>), Trouble> {
     match book.kind {
         "epub" => epub_peek(std::io::Cursor::new(&book.bytes), name, true),
-        "fb2" => whole_peek(&book.bytes, &format!("{}.fb2", books::stem(name))),
+        kind @ ("fb2" | "pdf" | "cbz") => whole_peek(&book.bytes, &format!("{}.{kind}", books::stem(name))),
         _ => Ok((unread(name), None)),
     }
 }
@@ -1730,7 +1730,7 @@ mod tests {
         assert!(epub.len() > 600_000);
         fs::write(books_dir.join("Северный маяк.epub"), &epub).unwrap();
         fs::write(books_dir.join("golden.epub"), moon_epub()).unwrap();
-        fs::write(books_dir.join("notes.pdf"), b"not a book").unwrap();
+        fs::write(books_dir.join("notes.rtf"), b"not a book").unwrap();
         let client = Dropbox::connect(&config, "refresh").unwrap();
 
         // The list holds books only; the cover comes without the whole file.

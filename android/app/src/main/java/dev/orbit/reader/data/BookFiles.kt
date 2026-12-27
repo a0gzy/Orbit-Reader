@@ -7,7 +7,7 @@ import java.io.InputStream
 // until it has answered. Plain words, no Android here.
 
 /** Endings of files with a text. */
-private val TEXTS = setOf("epub", "fb2", "txt", "md")
+private val TEXTS = setOf("epub", "fb2", "txt", "md", "markdown", "pdf", "cbz", "htm", "html", "xhtml")
 private const val ZIP = "zip"
 
 /** What the ending of a name says, in small letters. */
@@ -67,6 +67,10 @@ internal fun withEnding(name: String, type: String?): String {
     if (isBookFile(name)) return name
     val ending = when (type?.substringBefore(';')?.trim()?.lowercase()) {
         "application/epub+zip" -> "epub"
+        "application/pdf" -> "pdf"
+        "application/vnd.comicbook+zip", "application/x-cbz" -> "cbz"
+        "text/html" -> "html"
+        "application/xhtml+xml" -> "xhtml"
         "application/x-fictionbook+xml", "application/x-fictionbook", "application/fb2+xml", "application/fb2", "text/fb2+xml" -> "fb2"
         "application/fb2+zip", "application/x-fictionbook+zip", "application/x-zip-compressed-fb2" -> "fb2.zip"
         "application/zip", "application/x-zip", "application/x-zip-compressed" -> ZIP

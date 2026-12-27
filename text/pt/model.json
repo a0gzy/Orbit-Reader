@@ -1,6 +1,6 @@
 {
   "model.gone": "Livro de outro dispositivo",
-  "model.refused": "“{file}” não abriu. Serve um EPUB, FB2, TXT ou MD sem danos, também dentro de um ZIP com um só livro.",
+  "model.refused": "“{file}” não abriu. Serve um EPUB, FB2, PDF, CBZ, HTML, TXT ou MD sem danos, também dentro de um ZIP com um só livro.",
   "model.refused.locked": "“{file}” é protegido pela loja e só abre no programa dela.",
   "model.refused.empty": "“{file}” não tem texto nem imagens.",
   "model.refused.large": "“{file}” tem mais de 80~MB, e o programa não abre livros tão grandes.",

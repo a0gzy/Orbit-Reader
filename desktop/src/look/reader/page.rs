@@ -4,20 +4,14 @@ use super::{horizon::soft, *};
 /// How the text is set, as the settings keep it.
 pub use crate::prefs::Page as Type;
 use crate::{
-    prefs::{Columns, Paper as Sort, Turn, Width},
+    prefs::{Columns, PageMargin, Paper as Sort, Turn},
     reader::{Light, Page, Turning},
+    ui::scale::book_room,
 };
 
-/// Top of the text and its height in the sketch, line of the running heads, line of the folios.
-const TOP: f32 = 110.;
-const HIGH: f32 = 594.;
-const HEAD: f32 = 70.;
-const FOLIO: f32 = 711.;
 /// From the text to the edge of the paper, when a book is seen as one; and so much higher than the text it is, closed.
 const EDGE: f32 = 40.;
 pub const AROUND: f32 = 60.;
-/// Room that stays free beside the pages: for the lamp, the corners, the hand that turns.
-const MARGIN: f32 = 92.;
 /// Above the title of a chapter stands its number, large, or a word like "Prologue": size and line of the number, distance of both from
 /// the top of the text, height of the line of the word, room under the title.
 const NUMBER: (f32, f32) = (58., 54.);
@@ -30,7 +24,7 @@ pub const SMALLEST: f32 = 14.;
 pub const LARGEST: f32 = 32.;
 
 /// Fewer letters than this in a line of one of two pages are too few for words of ten: then one page is better.
-const LETTERS: f32 = 38.;
+const LETTERS: f32 = 40.;
 /// Between paragraphs without an indent: something has to say where one begins.
 const APART: f32 = 0.5;
 
@@ -104,36 +98,38 @@ impl Type {
         }
     }
 
-    /// Width of one of so many pages and of the gutter in this room: larger letters and a wider window take more, the margins stay.
+    /// The page fills all space left by the outside margins and the gutter.
     fn widths(&self, room: Room, pages: usize) -> (f32, f32) {
-        let (columns, one) = (pages as f32, pages == 1);
-        let [wanted, gutter] = match self.width {
-            Width::Narrow => [if one { 560. } else { 440. }, 120.],
-            Width::Normal => [if one { 640. } else { 500. }, 120.],
-            Width::Wide => [if one { 740. } else { 560. }, 110.],
-        };
-        let gutter = if one { 0. } else { gutter + room.wide() * 0.08 };
-        let grown = wanted * (1. + 0.35 * (self.size / 19. - 1.)) + (room.wide() * 0.22).min(70.);
-        let most = (room.w - 2. * MARGIN - gutter * (columns - 1.)) / columns;
-        (grown.min(most).round(), gutter.round())
+        let gutter = if pages == 1 { 0. } else { PageMargin::Gutter.get(self) as f32 };
+        let side = PageMargin::Side.get(self) as f32;
+        (((room.w - 2. * side - gutter) / pages as f32).floor(), gutter)
     }
 
     /// Whole lines, as many as there is room for.
     pub fn high(&self, room: Room) -> f32 {
-        ((HIGH + room.high()) / self.step() + 0.02).floor() * self.step()
+        let available = room.h - 2. * PageMargin::Vertical.get(self) as f32;
+        (available / self.step()).floor() * self.step()
     }
 
     pub fn shape(&self, room: Room) -> Shape {
         let (pages, high) = (self.pages(room), self.high(room));
         let ((width, gutter), columns) = (self.widths(room, pages), pages as f32);
         // What is left under the last whole line goes to both ends.
-        let rest = HIGH + room.high() - high;
         let stand = Stand {
             left: ((room.w - columns * width - (columns - 1.) * gutter) / 2.).round(),
-            top: TOP + (rest * 0.4).round(),
+            top: ((room.h - high) / 2.).floor(),
             step: width + gutter,
         };
         Shape { stand, width, high, pages }
+    }
+
+    /// Keep word positions relative to the page unchanged when the window fills the screen.
+    fn on_screen(&self) -> Shape {
+        let book = book_room();
+        let mut shape = self.shape(book);
+        shape.stand.left += (room().w - book.w) / 2.;
+        shape.stand.top += (room().h - book.h) / 2.;
+        shape
     }
 
     /// Whole lines for a title of this height and what stands above it: the text below stands in line with the page beside it.
@@ -195,11 +191,10 @@ impl Leap {
     }
 }
 
-/// Words over or under a page.
+/// Words over a page.
 #[derive(PartialEq)]
 struct Margin {
     page: usize,
-    foot: bool,
     words: SharedString,
 }
 
@@ -212,7 +207,7 @@ pub struct Sides {
 impl Reading {
     /// Where the pages stand that are seen now. While the text is set for another type, these are still the old ones.
     pub fn shape(&self) -> Shape {
-        self.shown.shape(room())
+        self.shown.on_screen()
     }
 
     /// The book that is open here, closed: it would lie on the right page, with its back in the fold.
@@ -223,7 +218,7 @@ impl Reading {
         let place = [fold, stand.top - AROUND / 2., high / 1.5, high];
         // Open it is as large as a page with its margins, and has the paper of the window.
         let right = stand.left + stand.step * (pages - 1) as f32 + width + EDGE;
-        let page = [fold, HEAD - 12., right - fold, room().bottom(FOLIO) + 34. - HEAD];
+        let page = [fold, stand.top - 44., right - fold, high + 28.];
         let lying = Some(Lying { page, two, paper: self.paper.target().heights(1.) });
         Some(Seat { book, place, open: 1., light: palette::veil(book, true), lying })
     }
@@ -247,9 +242,9 @@ impl Reading {
     fn openings(&mut self, cx: &App) -> Rc<[f32]> {
         let reader = self.kit.reader.read(cx);
         let Some(book) = reader.book() else { return Rc::new([]) };
-        let key = Some((book, self.letters.setting(), room().w.to_bits(), room().h.to_bits()));
+        let key = Some((book, self.letters.setting(), book_room().w.to_bits(), book_room().h.to_bits()));
         if self.openings.key != key {
-            let width = self.letters.shape(room()).width;
+            let width = self.letters.shape(book_room()).width;
             let height = |(n, row): (usize, &Row)| {
                 if !reader.begins(n, &row.heading.title()) {
                     return 0.;
@@ -266,7 +261,7 @@ impl Reading {
     pub fn style(&mut self, cx: &App) -> PageStyle {
         let heights = self.openings(cx);
         let (letters, paper, (family, scale)) = (&self.letters, self.sheet, self.letters.letters(cx));
-        let shape = letters.shape(room());
+        let shape = letters.shape(book_room());
         let drop_cap = Some(DropCap { family: Face::Serif.family(), weight: 400., lines: 2, gap: 7. });
         PageStyle {
             indent: if letters.indent { (letters.size * 1.47).round() } else { 0. },
@@ -286,11 +281,8 @@ impl Reading {
 
     /// Something in the margins of the page: a name above it, its number below.
     fn margin_words(&self, margin: &Margin, Shape { stand, width, .. }: Shape) -> Div {
-        let (y, words) = match margin.foot {
-            true => (room().bottom(FOLIO), figure(18., 20., margin.words.clone())),
-            false => (HEAD, title(15., 20., margin.words.clone()).truncate()),
-        };
-        at(stand.left + stand.step * margin.page as f32, y)
+        let words = title(15., 20., margin.words.clone()).truncate();
+        at(stand.left + stand.step * margin.page as f32, stand.top - 32.)
             .w(px(width))
             .flex()
             .justify_center()
@@ -304,8 +296,7 @@ impl Reading {
         self.passage.uncovers().filter(|_| page == 0 && self.shape().pages > 1).unwrap_or(1.)
     }
 
-    /// What is printed over and under the pages: author and book over the left one, the chapter over the right one, a single page
-    /// changes between them; the numbers.
+    /// Author and book over the left page, the chapter over the right. A single page alternates between them.
     fn margins(&self, spread: &Spread, shape: Shape, cx: &App) -> Vec<Margin> {
         let shelf = self.kit.model.read(cx).shelf();
         let book = self.kit.reader.read(cx).book().and_then(|book| shelf.books.get(book));
@@ -318,26 +309,22 @@ impl Reading {
         };
         // Where a chapter ends on the left there is no right page, and nothing over it.
         let heads = heads.into_iter().take(spread.pages.len().max(1)).enumerate();
-        let heads = heads.map(|(page, words)| Margin { page, foot: false, words });
-        heads.chain(spread.numbers.iter().enumerate().map(|(page, n)| Margin { page, foot: true, words: n.to_string().into() })).collect()
+        heads.map(|(page, words)| Margin { page, words }).collect()
     }
 
     /// They do not travel with the pages: what is the same on both stays, the rest changes in its place.
     fn show_margins(&self, now: &Spread, before: Option<(&Spread, Shape, f32)>, cx: &App) -> Vec<Div> {
         let shape = self.shape();
-        let (now, exact) = (self.margins(now, shape, cx), self.kit.reader.read(cx).left().exact);
+        let now = self.margins(now, shape, cx);
         let (old, place, way) = before.map_or((Vec::new(), shape, 1.), |(spread, old, way)| (self.margins(spread, old, cx), old, way));
         let stays = |words: &Margin| place == shape && old.contains(words) || before.is_none();
         let come = now.iter().map(|words| (words, shape, if stays(words) { 1. } else { (way * 2. - 1.).max(0.) }));
         let goes = |words: &&Margin| place != shape || !now.contains(words);
         let leave = old.iter().filter(goes).map(|words| (words, place, (1. - way * 2.).max(0.)));
         // They step back while somebody reads.
-        let rest = PALE.mix(1., self.calm.page_seen());
-        let show = |(words, shape, seen): (&Margin, Shape, f32)| {
-            // For the first second with new letters the numbers are only guessed.
-            let sure = if words.foot && !exact { rest.min(0.4) } else { rest };
-            self.margin_words(words, shape).opacity(sure * seen)
-        };
+        let hint = self.note.get().map_or(0., |(_, share)| share);
+        let rest = PALE.mix(1., self.calm.page_seen()) * (1. - hint);
+        let show = |(words, shape, seen): (&Margin, Shape, f32)| self.margin_words(words, shape).opacity(rest * seen);
         come.chain(leave).filter(|words| words.2 > 0.).map(show).collect()
     }
 
@@ -370,6 +357,8 @@ impl Reading {
     fn spread(&self, spread: &Spread, shape: Shape, shift: f32, seen: f32, cx: &App) -> Div {
         let (Shape { stand, width, .. }, reader, paper) = (shape, self.kit.reader.read(cx), self.sheet);
         let chosen = self.hit.and_then(|hit| reader.found().get(hit)).filter(|hit| hit.chapter == spread.chapter);
+        let by_word = prefs(cx).reading.highlight_word;
+        let current = reader.auto().filter(|auto| by_word && !auto.held);
         let mut lines = 0.;
         let pages = spread.pages.iter().enumerate().map(|(n, page)| {
             let mut tints: Vec<(Range<usize>, Hsla)> = reader
@@ -384,7 +373,12 @@ impl Reading {
             if let Some(chosen) = self.chosen().filter(|chosen| chosen.chapter == page.chapter()) {
                 tints.push((chosen.chars.clone(), paper.lamp.opacity(0.3)));
             }
-            let light = (self.glow.at > 0.).then_some(Light { line: self.line.at - lines, dim: 0.42 * self.glow.at });
+            if let Some(word) = current.filter(|word| {
+                word.page == n && page.holds(word.start) && self.lamp_page == Some((spread.chapter, spread.chars().start, n))
+            }) {
+                tints.push((word.start..word.end, paper.lamp.opacity(0.38)));
+            }
+            let light = (!by_word && self.glow.at > 0.).then_some(Light { line: self.line.at - lines, dim: 0.42 * self.glow.at });
             lines += page.lines() as f32;
             let page = at(stand.left + stand.step * n as f32, stand.top).w(px(width)).child(reader.lit_page(page, &tints, light));
             page.opacity(self.uncovered(n))
@@ -486,7 +480,8 @@ impl Reading {
         let (Shape { stand, width, pages, .. }, paper) = (self.shape(), self.paper.at);
         // On a single page the outer margin is the right one.
         let left = page == 0 && pages == 2;
-        let x = if left { stand.left - 34. } else { stand.left + stand.step * page as f32 + width + 34. };
+        let inset = (stand.left / 2.).min(34.);
+        let x = if left { stand.left - inset } else { stand.left + stand.step * page as f32 + width + inset };
         let mut lamp = Drawing::new();
         // The same dot as on the arc.
         let (at, seen) = ((x, stand.top + self.lamp_y.at), self.lamp_seen.at);
@@ -515,6 +510,7 @@ impl Reading {
             let lit = before.as_ref().map_or(now, |(way, pages)| if is_marked(pages, n) { 1. } else { 0. }.mix(now, *way));
             let left = n == 0 && pages == 2;
             let x = if left { stand.left - 58. } else { stand.left + stand.step * n as f32 + width + 18. };
+            let x = x.clamp(0., room().w - 40.);
             let toggle = self.kit.reader.clone();
             let press = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                 toggle.update(cx, |reader, cx| match marked {
@@ -538,7 +534,7 @@ impl Reading {
                 .child(sign(true, 8. - 12. * soft(new, 0.88, 1.), bright * lit * (1. - soft(new, 0.94, 1.))))
                 .tooltip(paper.hint(t(if marked { "ui.mark.off" } else { "ui.mark.on" })))
                 .on_click(press);
-            at(x, HEAD - 9.).child(flag)
+            at(x, (stand.top - 40.).max(80.)).child(flag)
         };
         // A flag that is not seen cannot be pressed by accident.
         let old = |n: usize| before.as_ref().is_some_and(|(_, pages)| is_marked(pages, n));
@@ -595,8 +591,10 @@ impl Reading {
         let y = stand.top + high / 2.;
         let d = if self.sides.right { AFTER } else { BEFORE };
         (seen > 0.).then(|| {
-            let round = div().size(px(48.)).rounded(px(24.)).bg(paper.quiet.opacity(0.14)).flex().items_center().justify_center();
-            at(x - 24., y - 24.).opacity(seen).text_color(paper.text).child(round.child(glyph(d, 26.)))
+            let radius = middle.min(24.);
+            let round =
+                div().size(px(2. * radius)).rounded(px(radius)).bg(paper.quiet.opacity(0.14)).flex().items_center().justify_center();
+            at(x - radius, y - radius).opacity(seen).text_color(paper.text).child(round.child(glyph(d, 26.)))
         })
     }
 }
@@ -604,6 +602,7 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prefs::Width;
     // gpui has a macro of the same name.
     use std::prelude::v1::test;
 
@@ -612,13 +611,65 @@ mod tests {
     #[test]
     fn the_usual_type_is_that_of_the_sketch() {
         let letters = Type::default();
-        assert_eq!((letters.step(), letters.widths(SKETCH, 2)), (33., (500., 120.)));
-        let stand = Stand { left: 160., top: 110., step: 620. };
-        assert_eq!(letters.shape(SKETCH), Shape { stand, width: 500., high: 594., pages: 2 });
+        assert_eq!((letters.step(), letters.widths(SKETCH, 2)), (33., (600., 64.)));
+        let stand = Stand { left: 88., top: 70., step: 664. };
+        assert_eq!(letters.shape(SKETCH), Shape { stand, width: 600., high: 759., pages: 2 });
         // A number and a title in one line, in two.
         let chapter = above(&Heading { number: Some(12), ..Default::default() });
         assert_eq!((letters.opening(46., chapter), letters.opening(84., chapter)), (165., 198.));
         assert_eq!(letters.opening(46., above(&Heading::default())), 132.);
+    }
+
+    #[test]
+    fn maximising_and_fullscreen_only_scale_the_spread() {
+        use crate::ui::scale::{follow, scale};
+        let page = Type::default();
+        for (w, h) in [(1440., 900.), (1350., 680.), (1080., 1000.)] {
+            follow(w, h, false, false, true);
+            let (before, initial) = (page.on_screen(), scale());
+            for height in [1032., 1080., 1032.] {
+                follow(1920., height, true, true, true);
+                let shown = page.on_screen();
+                assert!(scale() > initial);
+                assert_eq!((shown.pages, shown.width, shown.high), (before.pages, before.width, before.high));
+                assert_eq!(shown.stand.step, before.stand.step);
+                assert!(shown.stand.left >= before.stand.left && shown.stand.top >= before.stand.top);
+                assert!((shown.stand.top * 2. + shown.high - room().h).abs() < 1.1);
+                follow(1920., height, false, true, false);
+                assert_eq!(page.shape(book_room()), before);
+            }
+            follow(w, h, false, false, true);
+            assert_eq!(page.on_screen(), before);
+            assert_eq!(scale(), initial);
+        }
+    }
+
+    #[test]
+    fn margins_survive_a_restart_and_an_extreme_setting_still_fits() {
+        let old: Type = serde_json::from_str(r#"{"width":"wide"}"#).unwrap();
+        assert_eq!(old.shape(SKETCH).stand.left, 32.);
+        let mut page = Type { columns: Columns::Two, ..old };
+        for margin in PageMargin::ALL {
+            margin.set(&mut page, u16::MAX);
+        }
+        let saved = serde_json::to_string(&page).unwrap();
+        let restored: Type = serde_json::from_str(&saved).unwrap();
+        assert_eq!(page, restored);
+        let shape = restored.shape(SKETCH);
+        assert_eq!((shape.stand.left, shape.stand.step - shape.width), (320., 160.));
+        assert!(shape.stand.top >= 160. && shape.width >= 320. && shape.high > 500.);
+    }
+
+    #[test]
+    fn the_footer_fits_below_the_last_line_at_minimum_margins() {
+        for size in [SMALLEST, 19., LARGEST] {
+            let mut page = Type { size, ..Type::default() };
+            PageMargin::Vertical.set(&mut page, 0);
+            for h in 900..1000 {
+                let shape = page.shape(Room { h: h as f32, ..SKETCH });
+                assert!(shape.stand.top + shape.high + 4. <= h as f32 - bar::FOOTER);
+            }
+        }
     }
 
     #[test]
@@ -631,8 +682,12 @@ mod tests {
                     let letters = Type { size, line: [1.52, 1.74, 1.98][n % 3], width, columns, ..Type::default() };
                     let Shape { stand, width, high, pages } = letters.shape(room);
                     let end = stand.left + stand.step * (pages - 1) as f32 + width;
-                    assert!(stand.left >= MARGIN - 1. && end <= room.w - MARGIN + 1., "{letters:?} in {room:?}: {stand:?}");
-                    assert!(stand.top + high <= TOP + HIGH + room.high() + 0.5 && high > HIGH - letters.step());
+                    let margin = PageMargin::Side.get(&letters) as f32;
+                    assert!(stand.left >= margin && end <= room.w - margin, "{letters:?} in {room:?}: {stand:?}");
+                    let vertical = letters.vertical as f32;
+                    assert!(
+                        stand.top >= vertical && stand.top + high <= room.h - vertical && high > room.h - 2. * vertical - letters.step()
+                    );
                 }
             }
         }

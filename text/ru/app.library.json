@@ -11,7 +11,7 @@
   "app.library.cloud.running.short": "Сверяемся…",
   "app.library.cloud.refused.short": "Войти заново",
   "app.library.sky.empty": "Здесь пока нет~книг",
-  "app.library.sky.empty.how": "Подойдут EPUB, FB2 и~TXT, можно в~архиве ZIP",
+  "app.library.sky.empty.how": "EPUB, FB2, PDF, CBZ, HTML, TXT, MD или ZIP",
   "app.library.sky.cover.spoken": "{title}, обложка",
   "app.library.sky.menu.spoken": "Меню книги",
   "app.library.sky.show.spoken": "Показать в~небе",

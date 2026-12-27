@@ -47,7 +47,7 @@ especially on Android, still use English.
   <tr>
     <td width="33%" valign="top">
       <h3>📚 Books</h3>
-      EPUB, FB2, TXT and Markdown, also in a ZIP. Covers, series, authors,
+      EPUB, FB2, PDF, CBZ, HTML, TXT and Markdown, also in a ZIP. Covers, series, authors,
       tags, ratings and filters. "Open with" from any file manager.
     </td>
     <td width="33%" valign="top">
@@ -135,7 +135,7 @@ program with a short guide and the licences.
   a grid of covers too.
 - **Order on the shelf:** series (the number of a volume is found in the title as
   well), authors, tags, favourites, rating, format, sorting, filters and search;
-  "Open with" for EPUB and FB2. Books that lie only in the cloud stand there too, with
+  "Open with" for EPUB, FB2, PDF, CBZ and HTML. Books that lie only in the cloud stand there too, with
   a dashed outline, and come with one press.
 - **Reading** in pages (one, or two on a tablet) or by scrolling; pages curl, slide,
   fade or turn at once; taps at the sides, swipes, volume keys. Italics and bold look
@@ -193,11 +193,18 @@ program with a short guide and the licences.
   can drag the page too. Italics, footnotes right beside the word, pictures, hyphenation,
   bookmarks, search, copying. The whole book lies along the horizon chapter by chapter,
   with the time left to the end of the chapter and of the book.
-- **Automatic reading:** a light goes from line to line at your own speed in words per
-  minute and turns the pages by itself.
-- **Only the page:** press the middle of the page, and nothing but the text remains.
+- **Automatic reading:** words are highlighted at your chosen pace and pages turn
+  automatically. You can switch back to highlighting whole lines in Reading settings.
+- **Only the page:** click the centre to hide the menu and both arcs. The footer shows
+  page numbers within the chapter, time left in the chapter and book, and overall progress.
+  The dot marks your place on the bar, with the current chapter highlighted. You can hide
+  the bar and time estimates separately. PDF and CBZ show original page numbers without a time estimate.
+- **Contents → Pictures:** open a thumbnail, browse with the arrow keys or press Esc to return
+  to the grid. Choose “Go to place in book” to open the page with the illustration.
+- **Full screen:** maximising the window or pressing F11 scales the spread as a whole,
+  keeping the same line breaks and page numbers.
 - **A page to your taste:** fonts that come with the program and those of your Windows,
-  letter size, line spacing, paragraphs, text width, hyphenation, page turning, five
+  letter size, line spacing, paragraphs, margins, column gap, hyphenation, page turning, five
   kinds of paper. A living page of your book stands beside the settings.
 - **The end of a book:** the ring closes, every evening you spent with the book rises on
   the horizon, and the next volume waits beside it.

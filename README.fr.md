@@ -47,7 +47,7 @@ peuvent être dans n’importe quelle langue.
   <tr>
     <td width="33%" valign="top">
       <h3>📚 Les livres</h3>
-      EPUB, FB2, TXT et Markdown, aussi dans un ZIP. Couvertures, séries,
+      EPUB, FB2, PDF, CBZ, HTML, TXT et Markdown, aussi dans un ZIP. Couvertures, séries,
       auteurs, étiquettes, notes et filtres. « Ouvrir avec » depuis n’importe quel
       gestionnaire de fichiers.
     </td>
@@ -208,11 +208,18 @@ le même programme avec un petit guide et les licences.
   images, césure, signets, recherche, copie du texte. Tout le livre s’étend le long de
   l’horizon, chapitre par chapitre, avec le temps restant jusqu’à la fin du chapitre et
   du livre.
-- **Lecture automatique :** une lumière avance de ligne en ligne à votre propre vitesse,
-  en mots par minute, et tourne les pages toute seule.
-- **Rien que la page :** un clic au milieu, et il ne reste que le texte.
+- **Lecture automatique :** les mots sont surlignés à votre rythme et les pages tournent
+  seules. Les réglages de lecture permettent de surligner des lignes entières.
+- **Rien que la page :** cliquez au centre pour masquer le menu et les deux arcs. En bas de page
+  figurent les pages du chapitre, le temps restant pour le chapitre et le livre et la progression totale.
+  La barre met en évidence le chapitre et le point indique votre position. Vous pouvez masquer la barre
+  et le temps séparément. Les PDF et CBZ gardent leur pagination d’origine sans estimation de durée.
+- **Sommaire → Images :** ouvrez une miniature, puis parcourez les images avec les flèches. Échap revient
+  aux miniatures et « Voir dans le livre » ouvre la page de l’image.
+- **Plein écran :** agrandir la fenêtre avec le bouton de maximisation ou avec F11
+  conserve les retours à la ligne et la pagination.
 - **Une page à votre goût :** polices fournies et celles de votre Windows, taille des
-  caractères, interligne, paragraphes, largeur du texte, césure, façon de tourner les
+  caractères, interligne, paragraphes, marges, espace entre colonnes, césure, façon de tourner les
   pages, cinq sortes de papier. À côté des réglages, une page de votre livre montre
   chaque changement en direct.
 - **La fin d’un livre :** l’anneau se referme, chaque soirée passée avec ce livre se

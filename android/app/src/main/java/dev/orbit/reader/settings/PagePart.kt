@@ -215,6 +215,10 @@ internal fun MarginControls(settings: Settings, screen: DpSize, hold: (Margin?) 
         Slide(t("app.settings.margins.edges"), percentTold(settings.topBottom), settings.topBottom, EDGES, holds = told(Margin.Edges)) { settings.topBottom = it }
         val hint = if (lineFits(settings.topBottom)) t("app.settings.line.hint") else t("app.settings.line.hint.no.room")
         Toggle(t("app.settings.line"), settings.bookLine, hint = hint) { settings.bookLine = it }
+        Toggle(t("ui.show.speed"), settings.todaySpeed) { settings.todaySpeed = it }
+        Toggle(t("ui.show.remaining"), settings.timeLeft) { settings.timeLeft = it }
+        Toggle(t("ui.show.clock"), settings.pageClock) { settings.pageClock = it }
+        Toggle(t("ui.show.battery"), settings.pageBattery) { settings.pageBattery = it }
         if (maxOf(screen.width, screen.height).value >= SPREAD) {
             val one = settings.scrollMode
             Toggle(t("app.settings.spread"), settings.spread, hint = if (one) t("app.settings.spread.hint.scroll") else t("app.settings.spread.hint")) {

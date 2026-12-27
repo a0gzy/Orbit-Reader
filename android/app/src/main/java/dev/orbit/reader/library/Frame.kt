@@ -123,8 +123,8 @@ private fun wide(width: Float, height: Float, w: Float, h: Float, edges: Edges, 
     val rise = 26f
     // The horizon in the middle of the window: a little more than half belongs to the sky.
     val top = bar.bottom + room * 0.535f
-    // On the PC the orbit reaches up beside the bar; here its ticks end just under it.
-    val r = minOf((top - bar.bottom) / 2 - 5f, w * 0.165f)
+    // Both the lamp and its ticks stay below the search field.
+    val r = minOf((top - bar.bottom - 32f) / 2, w * 0.165f)
     val x = edges.left + w * 0.535f
     val y = top - r - 16f
     val outer = r * 1.95f

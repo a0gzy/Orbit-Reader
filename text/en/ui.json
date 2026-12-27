@@ -1,4 +1,9 @@
 {
+  "ui.today.speed": "Today · {n}~wpm",
+  "ui.show.speed": "Today’s reading speed",
+  "ui.show.remaining": "Time left in the chapter and book",
+  "ui.show.clock": "Clock on the page",
+  "ui.show.battery": "Battery level on the page",
   "ui.edition.available": "Update in Dropbox",
   "ui.edition.offer": "The file with this name changed in Dropbox. Download it for review ({size})? Your current book will stay until you confirm.",
   "ui.edition.later": "Later",
@@ -18,6 +23,7 @@
   "ui.days": "{n}~day|{n}~days",
   "ui.words": "{n}~word|{n}~words",
   "ui.chapters": "{n}~chapter|{n}~chapters",
+  "ui.page.count": "{n}~page|{n}~pages",
   "ui.bookmarks": "{n}~bookmark|{n}~bookmarks",
   "ui.speed": "{n}~word a minute|{n}~words a minute",
   "ui.spoken": [

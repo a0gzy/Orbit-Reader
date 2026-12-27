@@ -1,4 +1,9 @@
 {
+  "ui.today.speed": "Hoy · {n}~pal/min",
+  "ui.show.speed": "Velocidad de lectura de hoy",
+  "ui.show.remaining": "Tiempo restante del capítulo y del libro",
+  "ui.show.clock": "Reloj en la página",
+  "ui.show.battery": "Batería en la página",
   "ui.edition.available": "Novedad en Dropbox",
   "ui.title": "Orbit Reader",
   "ui.list": "{a}, {b}",
@@ -15,6 +20,7 @@
   "ui.days": "{n}~día|{n}~días",
   "ui.words": "{n}~palabra|{n}~palabras",
   "ui.chapters": "{n}~capítulo|{n}~capítulos",
+  "ui.page.count": "{n}~página|{n}~páginas",
   "ui.bookmarks": "{n}~marcador|{n}~marcadores",
   "ui.speed": "{n}~palabra por minuto|{n}~palabras por minuto",
   "ui.spoken": [

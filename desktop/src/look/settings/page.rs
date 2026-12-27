@@ -3,9 +3,8 @@ use super::{
     parts::{gap, line},
     *,
 };
-use crate::prefs::{Columns, Page, Paper as Sort, Turn, Width};
+use crate::prefs::{Columns, Page, PageMargin, Paper as Sort, Turn};
 
-const WIDTHS: [(&str, Width); 3] = [("settings.narrow", Width::Narrow), ("settings.normal", Width::Normal), ("settings.wide", Width::Wide)];
 const COLUMNS: [(&str, Columns); 3] = [("settings.auto", Columns::Auto), ("settings.one", Columns::One), ("settings.two", Columns::Two)];
 const TURNS: [(&str, Turn); 3] = [("settings.slide", Turn::Slide), ("settings.fade", Turn::Fade), ("settings.still", Turn::Still)];
 const PARAGRAPHS: [(&str, bool); 2] = [("settings.indent", true), ("settings.space", false)];
@@ -152,7 +151,17 @@ impl Settings {
         });
         let straight = self.toggle("justify", ("settings.justify", None), page.justify, c, |prefs, on| prefs.page.justify = on);
         let hyphens = self.toggle("hyphens", ("settings.hyphens", None), page.hyphens, c, |prefs, on| prefs.page.hyphens = on);
-        let width = self.choice("width", page.width, &WIDTHS, c, cx, |_, width, cx| Self::set_page(cx, |page| page.width = width));
+        let margins = PageMargin::ALL.map(|margin| {
+            let (min, max) = margin.bounds();
+            let value = margin.get(&page);
+            let share = (value - min) as f32 / (max - min) as f32;
+            let slider = self.slider(margin.key(), share, 148., c, cx, move |_, share, cx| {
+                let value = min + (share * (max - min) as f32 / 4.).round() as u16 * 4;
+                Self::set_page(cx, |page| margin.set(page, value));
+            });
+            let control = div().flex().items_center().gap(px(8.)).child(slider).child(number(value.to_string().into()));
+            line(t(margin.key()), control, c)
+        });
         let columns =
             self.choice("columns", page.columns, &COLUMNS, c, cx, |_, columns, cx| Self::set_page(cx, |page| page.columns = columns));
         // A press shows how it looks, also a second one on the same word.
@@ -169,7 +178,7 @@ impl Settings {
             .child(straight)
             .child(hyphens)
             .child(gap(c))
-            .child(line(t("settings.width"), width, c))
+            .children(margins)
             .child(line(t("ui.pages"), columns, c))
             .child(line(t("settings.turn"), turn, c))
     }

@@ -21,6 +21,9 @@ pub struct Counted {
 impl Counted {
     /// Reads the whole book: only for the background.
     pub fn of(texts: &Texts, entry: &Entry) -> Self {
+        if matches!(entry.format.as_str(), "PDF" | "CBZ") {
+            return Self { revision: entry.text_revision.clone(), words: vec![0; entry.chapters.len()], marks: Vec::new() };
+        }
         let words = (0..entry.chapters.len()).map(|i| texts.chapter(i).map_or(0, |c| statistics::words(&c.text)));
         Self { revision: entry.text_revision.clone(), words: words.collect(), marks: Vec::new() }
     }

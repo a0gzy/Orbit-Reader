@@ -73,6 +73,9 @@ impl Library {
             div().flex().flex_none().items_end().gap(px(7.)).child(number).child(small(about))
         };
         let whole = || {
+            if book.fixed_pages() {
+                return vec![fact(plural("ui.page.count", book.chapters.len() as u64), book.format.clone())];
+            }
             let chapters = fact(book.chapter_count().to_string().into(), plural("library.chapters", book.chapter_count() as u64));
             // The hours that were read are known, those to come are a guess.
             let hours = match hours_read(book) {
@@ -108,6 +111,10 @@ impl Library {
                     })
                 });
                 (line, vec![say(600., 16., 22., about).text_color(c.soft)])
+            }
+            _ if book.fixed_pages() => {
+                let page = place.unwrap_or(book.place).chapter + 1;
+                (sentence(&fill("ui.page", &[("n", &page.to_string())])), whole())
             }
             _ => {
                 let chapter = book.line(place.unwrap_or(book.place_now())).map(|line| line.heading.title()).unwrap_or_default();

@@ -196,6 +196,44 @@ fn the_last_exchange_is_a_sentence() {
 }
 
 #[test]
+fn dropbox_announces_one_list_and_keeps_deferred_revisions_available() {
+    let folder = folder("edition-list");
+    let place = folder.clone();
+    headless(async move |cx| {
+        let stage = Stage::new(place, cx);
+        let names = ["first.txt", "second.txt", "third.txt"];
+        for name in names {
+            stage.lay(name, format!("Volume {name}. The boat was far from the shore.").as_bytes());
+        }
+        check!(stage.sign_in(cx).await, "no sign in");
+        check!(stage.until(cx, |_, model| model.shelf().books.len() == 3).await, "missing files");
+        for i in 0..3 {
+            stage.cloud(cx, |cloud, cx| cloud.fetch(i, cx));
+            check!(stage.until(cx, |cloud, model| model.shelf().books[i].here() && cloud.fetching(i).is_none()).await, "missing book");
+        }
+        for name in names {
+            stage.lay(name, format!("Volume {name}. The boat was far from the shore. New ending.").as_bytes());
+        }
+        stage.cloud(cx, |cloud, cx| cloud.look(cx));
+        check!(stage.until(cx, |cloud, _| cloud.edition_offers().len() == 3).await, "missing offers");
+        let versions: Vec<_> =
+            stage.cloud(cx, |cloud, _| cloud.edition_offers().iter().map(|o| (o.id.clone(), o.file.version.clone())).collect());
+        let library = cx.update(|cx| stage.model.read(cx).library());
+        lock(library.shelf()).defer_editions(&versions).unwrap();
+        stage.cloud(cx, |cloud, cx| cloud.look(cx));
+        check!(stage.until(cx, |cloud, _| cloud.edition_offers().iter().filter(|o| o.deferred).count() == 3).await, "lost deferrals");
+        let count = || stage.told.borrow().iter().filter(|event| **event == CloudEvent::Editions).count();
+        check!(count() == 1, "unexpected prompts: {:?}", stage.told.borrow());
+        stage.lay(names[1], b"Volume two. Yet another ending.");
+        stage.cloud(cx, |cloud, cx| cloud.look(cx));
+        check!(stage.until(cx, |cloud, _| cloud.edition_offers().iter().filter(|o| !o.deferred).count() == 1).await, "new revision missed");
+        check!(count() == 2, "unexpected prompts: {:?}", stage.told.borrow());
+        Ok(())
+    });
+    clear(&folder);
+}
+
+#[test]
 fn books_come_from_dropbox_and_from_the_folder_and_go_there() {
     let folder = folder("books");
     let place = folder.clone();

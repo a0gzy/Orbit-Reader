@@ -6,6 +6,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TextMapTest {
+    @Test
+    fun onlyBlankRowsBecomeParagraphSpacing() {
+        val source = "First\nsecond\n\n\nThird\n \t\nFourth"
+        val map = TextMap(source, hyphenate = false)
+        assertEquals("First\nsecond\nThird\nFourth", map.display)
+        val third = map.display.indexOf("Third")
+        val fourth = map.display.indexOf("Fourth")
+        assertEquals(listOf(third, fourth), (0..map.display.length).filter(map::paragraphEndsAt))
+        assertEquals(source.indexOf("Third"), map.toChars(third))
+        assertEquals(third, map.toDisplay(source.indexOf("Third") - 1))
+        assertEquals(source.indexOf("Fourth"), map.toChars(fourth))
+        assertEquals(map.display, map.selectedText(map.display.length, 0))
+    }
+
+    @Test
+    fun picturesAndWordsKeepTheirBookOffsetsAcrossParagraphs() {
+        val word = "\u043F\u0440\u043E\u0445\u043E\u0434\u0438\u043B\u0438"
+        val source = "\uD83C\uDF19 Ada $word\n\n\uFFFC\n\nAda"
+        val map = TextMap(source, hyphenate = true, rules = listOf("Ada" to "Adriana"))
+        val picture = map.display.indexOf('\uFFFC')
+        val name = map.display.lastIndexOf("Adriana")
+        assertTrue(map.display.contains('\u00AD'))
+        assertTrue(map.paragraphEndsAt(picture))
+        assertTrue(map.paragraphEndsAt(name))
+        for (index in listOf(picture, name, map.display.length)) {
+            assertEquals(index, map.toDisplay(map.toChars(index)))
+        }
+        assertEquals(source.codePointCount(0, source.indexOf('\uFFFC')), map.toChars(picture))
+        assertEquals("\uD83C\uDF19 Ada $word\nAda", map.selectedText(0, map.display.length))
+        assertEquals("Ada", map.selectedText(name, map.display.length))
+    }
+
     private fun hyphenated(word: String): String {
         val breaks = russianBreaks(word).toSet()
         return buildString {

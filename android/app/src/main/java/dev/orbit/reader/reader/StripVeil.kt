@@ -38,7 +38,7 @@ internal fun columnsOf(screen: Screen, left: Float, top: Float, gutter: Float, w
         val page = screen.left + column
         if (page !in 0 until pages.pageCount) return@mapNotNull null
         val from = heightOf(pages.pageStart(page), pages.height) { pages.offsetAtY(it.toFloat()) }
-        val to = if (page + 1 < pages.pageCount) heightOf(pages.pageStart(page + 1), pages.height) { pages.offsetAtY(it.toFloat()) } else pages.height
+        val to = pages.pageBottom(page)
         val begins = if (column == 0) 0f else left + column * step - gutter / 2
         val ends = if (column == screen.columns - 1) width else left + (column + 1) * step - gutter / 2
         TextColumn(pages, begins, ends, top, top + (to - from), { from.toFloat() }, to.toFloat())
@@ -143,7 +143,6 @@ internal fun PageVeil(state: StripState, frame: StripFrame, high: Float, ground:
             for (column in columns) {
                 val pages = column.pages
                 val from = column.from()
-                val spacing = pages.style.lineSpacing.coerceAtLeast(1f)
                 val most = pages.style.pageHeight * 2
                 /** Every line between two heights of the window, with the place where its letters end. */
                 fun each(first: Float, last: Float, line: LineFinder, what: (top: Float, foot: Float, bottom: Float) -> Unit) {
@@ -153,8 +152,7 @@ internal fun PageVeil(state: StripState, frame: StripFrame, high: Float, ground:
                         line.find(y.toInt(), pages.height, most) { pages.offsetAtY(it.toFloat()) }
                         val top = line.top - from + column.top
                         val bottom = line.bottom - from + column.top
-                        // Between two lines there is air, and all of it belongs to the upper one.
-                        val foot = if (line.bottom >= pages.height) bottom else top + (bottom - top) / spacing
+                        val foot = pages.inkBottomAt(line.top) - from + column.top
                         what(maxOf(top, column.top), foot, bottom)
                         y = maxOf(line.bottom.toFloat(), y + 1f)
                     }
@@ -162,7 +160,7 @@ internal fun PageVeil(state: StripState, frame: StripFrame, high: Float, ground:
                 // The upper line tells the name of the chapter: a heading whose first line lies under it goes as a whole.
                 var going = false
                 if (above > 0f) each(0f, edge + if (scrolls) 28f * dp else size.height / 3, line) { top, foot, bottom ->
-                    val large = bottom - top > heading
+                    val large = foot - top > heading
                     if (foot - top > TALL * dp) {
                         cover(column.left, top, column.right, edge, above)
                         native.fade(paint, column.left, column.right, maxOf(top, edge), minOf(bottom, edge + 26f * dp), above, 0f)
@@ -192,7 +190,7 @@ private fun usualLine(style: PageStyle): Float = Paint().run {
     typeface = Fonts.typeface(style.font)
     textSize = style.textSize
     fontMetrics.let { it.descent - it.ascent }
-} * style.lineSpacing
+}
 
 /** From one strength to another, in fine steps of the same ground: a gradient would have no cloth in it. */
 private fun Canvas.fade(paint: Paint, left: Float, right: Float, top: Float, bottom: Float, from: Float, to: Float) {

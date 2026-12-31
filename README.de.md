@@ -226,8 +226,9 @@ und den Lizenzen.
 - **Sprache des Programms:** dieselben sieben Sprachen oder wie in Windows; der Wechsel
   wirkt sofort.
 - **Übertragen:** Positionen, Lesezeichen und Lesestunden in einer Datei.
-- **Updates:** Das Programm meldet dir eine neue Version auf GitHub (die Prüfung lässt
-  sich abschalten).
+- **Updates ab 0.9.0:** In den Einstellungen kannst du automatische Downloads von GitHub
+  aktivieren. Wähle nach der Dateiprüfung „Installieren und neu starten“. Dazu sind
+  Schreibrechte im Programmordner nötig. Die Suche nach Updates lässt sich abschalten.
 
 </details>
 
@@ -396,7 +397,7 @@ und `GOOGLE_DEVICE_CLIENT_SECRET`. Die vier Google-Werte separat in GitHub Actio
 
 ## ⚠️ Einschränkungen
 
-- PDF, Comics, Vorlesen, DRM und komplexes CSS in EPUB werden nicht unterstützt.
+- Passwortgeschützte PDFs, Vorlesen, DRM und komplexes CSS in EPUB werden nicht unterstützt.
 - Lesezeichen und Notizen von Moon+ werden nicht übernommen, nur die Position, und das
   nur über Dropbox.
 - Der Abgleich läuft, solange die App offen ist oder gerade verlassen wird; einen

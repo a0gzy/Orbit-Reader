@@ -80,7 +80,7 @@ impl Library {
             }
             What::Release(version) => {
                 let (kit, later, skip) = (self.kit.clone(), updates.clone(), updates);
-                // What is new stands on the page of the program, and there the way to GitHub begins.
+                // Release notes and installation are on the program page.
                 let look = act("release", "library.release.look")
                     .text_color(c.title)
                     .on_click(move |_, window, cx| kit.settings(crate::app::Topic::About, window, cx));

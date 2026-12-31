@@ -1,6 +1,9 @@
 package dev.orbit.reader.settings
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -23,9 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -87,6 +92,14 @@ internal data class Orbit(
     fun middle(at: Int): Float = top + (at % rows + 0.5f) * high
     val foot: Float get() = top + rows * high
 
+    /** Move only when a row would be cut off or hidden in the edge fade. */
+    fun reveal(at: Int, current: Float, visible: Float, limit: Float): Float {
+        val center = middle(at) - from
+        val middle = center - visible * 0.5f
+        val slack = ((visible - high) * 0.5f - 20f).coerceAtLeast(0f)
+        return current.coerceIn(middle - slack, middle + slack).coerceIn(0f, limit)
+    }
+
     /** A place between two planets, for the lamp on its way. */
     fun spot(at: Float): Pair<Float, Float> {
         val a = floor(at).toInt()
@@ -100,24 +113,49 @@ internal data class Orbit(
 /** The orbit for a window: `from` and `to` are the edges left by the bar above and by what the system covers. */
 internal fun orbitOf(room: Room, count: Int, left: Float, width: Float, from: Float, to: Float, letters: Float = 1f): Orbit {
     val space = to - from
+    // Preserve the original spacing of eight settings, even as the list grows.
+    val least = if (letters > 1.15f) 66f else 58f
     return when (room) {
         Room.Low -> {
             val rows = (count + 1) / 2
-            val high = ((space - 8f) / rows).coerceIn(58f, 78f)
+            val high = ((space - 8f) / 4).coerceIn(least, 78f)
             val wide = (width - left) / 2
             val top = from + ((space - high * rows) / 2).coerceAtLeast(0f)
             Orbit(List(2) { SideBow(top, top + high * rows, left + 40f + it * wide, 9f) }, top, high, rows, wide, from)
         }
         else -> {
             val beside = room == Room.Wide
-            // Two lines of words stand in a row: with large letters they need more of it.
-            val least = if (letters > 1.15f) 66f else 58f
-            val high = ((space - 12f) / count).coerceIn(least, if (beside) 82f else 86f)
+            val high = ((space - 12f) / 8).coerceIn(least, if (beside) 82f else 86f)
             // In a high window they gather a little above the middle of the sky, as the eye expects it.
             val top = from + ((space - high * count) * 0.36f).coerceAtLeast(0f)
             Orbit(listOf(SideBow(top, top + high * count, left + if (beside) 52f else 40f, if (beside) 24f else 15f)), top, high, count, width - left, from)
         }
     }
+}
+
+/** A quiet position marker at rest, brighter and wider while the list moves. */
+@Composable
+internal fun Modifier.orbitScroll(scroll: ScrollState, bottom: Dp): Modifier {
+    val look = LocalLook.current
+    val moving by animateFloatAsState(
+        if (scroll.isScrollInProgress) 1f else 0f,
+        if (look.still) snap() else if (scroll.isScrollInProgress) tween(120) else tween(360, 240),
+        label = "settings scroll",
+    )
+    return drawWithContent {
+        drawContent()
+        val limit = scroll.maxValue
+        if (limit <= 0 || limit == Int.MAX_VALUE) return@drawWithContent
+        val inset = 10.dp.toPx()
+        val track = size.height - bottom.toPx() - 2 * inset
+        if (track <= 0f) return@drawWithContent
+        val height = minOf(track * 0.7f, 76.dp.toPx(), track * track / (track + limit))
+        val y = inset + (track - height) * scroll.value / limit
+        val x = size.width - 6.dp.toPx()
+        val c = look.now
+        val ink = if (c.eink) c.text else mix(c.quiet, c.lamp, moving).copy(alpha = between(0.42f, 0.9f, moving))
+        drawLine(ink, Offset(x, y), Offset(x, y + height), (if (look.still) 2f else 2f + moving).dp.toPx(), StrokeCap.Round)
+    }.sinking(scroll, bottom, above = true)
 }
 
 /** What moves on the orbit. */

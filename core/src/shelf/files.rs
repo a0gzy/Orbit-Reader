@@ -181,6 +181,13 @@ impl Moved {
     /// The same words in the same chapter, or in the whole book when the chapters are cut
     /// another way now; then the first of them alone; and at last the same share of the text.
     fn places(&self, places: &[Place]) -> Vec<Place> {
+        // Appending chapters preserves every existing coordinate, even when
+        // the same paragraph occurs more than once in the book.
+        if self.new.len() > self.old.len() && self.new.starts_with(&self.old) {
+            return places.iter().map(|&(chapter, offset)| {
+                self.old.get(chapter).map_or((0, 0), |text| (chapter, offset.min(text.chars().count())))
+            }).collect();
+        }
         let whole = OnceCell::new();
         let whole = || whole.get_or_init(|| (Self::whole(&self.old), Self::whole(&self.new)));
         let split = |at: usize| {

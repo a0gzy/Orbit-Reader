@@ -23,6 +23,7 @@ import dev.orbit.reader.look.Night
 import dev.orbit.reader.look.Signs
 import dev.orbit.reader.look.between
 import dev.orbit.reader.look.drawSign
+import dev.orbit.reader.look.drawDisc
 import dev.orbit.reader.look.figureLetters
 import dev.orbit.reader.look.mix
 import dev.orbit.reader.look.soft
@@ -66,7 +67,7 @@ internal fun OrbitDisc(frame: Frame, state: SkyState) {
         outerOrbit(frame, c, middle, thin)
         val flare = state.round.flare
         if (c.eink) drawCircle(c.room, r, middle)
-        else drawCircle(Brush.verticalGradient(listOf(mix(c.moonTop, c.rim, 0.3f * flare), mix(c.moonLow, c.core, 0.45f * flare)), middle.y - r, middle.y + r), r, middle)
+        else drawDisc(c, middle, r, flare)
         // As long as nobody knows what hangs here nothing says that it is empty.
         val here = if (state.known || state.round.sky != null) state.round.blend(::here) else 1f
         if (here > 0f) drawCircle(c.faint(0.42f * here), r, middle, style = Stroke(thin))
@@ -187,7 +188,7 @@ private fun DrawScope.numbers(frame: Frame, c: Night, ticks: List<OrbitTick>, fi
         val seen = if (c.eink) (if (off > NEAR) 1f else 0f) else soft(off, NEAR, NEAR + 12f)
         if (seen <= 0f) continue
         val words = measurer.measure("${tick.number}", figureLetters(16f), maxLines = 1)
-        drawText(words, if (free) c.quiet else c.title, Offset(x * density - words.size.width / 2f, y * density - words.size.height / 2f), alpha = finger.rise * seen)
+        drawText(words, if (free) c.quiet else c.discInk, Offset(x * density - words.size.width / 2f, y * density - words.size.height / 2f), alpha = finger.rise * seen)
     }
 }
 

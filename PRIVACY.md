@@ -33,7 +33,7 @@ Orbit Reader – бесплатная читалка с открытым код�
 
 ## Другие запросы
 
-Программа спрашивает GitHub, нет ли новой версии. Это можно выключить в настройках. Как при любом запросе в интернет, GitHub видит ваш IP-адрес.
+Программа спрашивает GitHub, нет ли новой версии. Проверку можно выключить в настройках. В Windows файл обновления загружается с GitHub по вашей команде или автоматически, если вы включили эту настройку. GitHub и его серверы загрузки видят ваш IP-адрес.
 
 ## Изменения и вопросы
 
@@ -74,7 +74,7 @@ Orbit Reader's use and transfer to any other app of information received from Go
 
 ### Other requests
 
-The app asks GitHub whether there is a new version. This can be switched off in the settings. As with any request on the internet, GitHub sees your IP address.
+The app asks GitHub whether there is a new version. You can turn off these checks in settings. On Windows, the app downloads an update from GitHub on request or automatically if you enable that option. GitHub and its download servers see your IP address.
 
 ### Changes and questions
 

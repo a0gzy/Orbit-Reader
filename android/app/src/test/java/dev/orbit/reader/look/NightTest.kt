@@ -14,6 +14,9 @@ class NightTest {
     /** Every theme with the light of every book. */
     private val all: List<Pair<String, Night>> = PALETTES.indices.flatMap { at ->
         listOf("night $at" to Night.dark(at, false), "black $at" to Night.dark(at, true), "day $at" to Night.light(at))
+    } + listOf(LightChoice.Moon, LightChoice.Pearl).flatMap { light ->
+        val at = requireNotNull(light.palette)
+        listOf("night $light" to Night.dark(at, false, light), "black $light" to Night.dark(at, true, light), "day $light" to Night.light(at, light))
     } + listOf("e-ink" to Night.ink(false), "e-ink at night" to Night.ink(true))
 
     @Test
@@ -73,8 +76,15 @@ class NightTest {
         fun night(light: LightChoice, book: Int) = nightOf(Theme(ThemeMode.Dark, light, black = false, eink = false), dark = true, book = book)
         assertEquals(Night.ofBook(3).lamp, night(LightChoice.Book, 3).lamp)
         assertEquals(night(LightChoice.Sea, 3).lamp, night(LightChoice.Sea, 9).lamp)
-        assertEquals(listOf(null, 6, 5, 8, 10, 2), LightChoice.entries.map { it.palette })
-        assertEquals(listOf("book", "sea", "forest", "dusk", "lilac", "ember"), LightChoice.entries.map { it.key })
+        assertEquals(listOf(null, 6, 5, 8, 10, 2, 7, 9), LightChoice.entries.map { it.palette })
+        assertEquals(listOf("book", "sea", "forest", "dusk", "lilac", "ember", "moon", "pearl"), LightChoice.entries.map { it.key })
+        for (light in listOf(LightChoice.Moon, LightChoice.Pearl)) {
+            val chosen = night(light, 1)
+            assertEquals(1f, chosen.lunar)
+            assertEquals(0f, nightOf(Theme(ThemeMode.System, light, false, false), false, 0).lunar)
+            assertEquals(0.5f, chosen.mix(night(LightChoice.Book, 7), 0.5f).lunar)
+            assertEquals(0f, nightOf(Theme(ThemeMode.Dark, light, false, true), true, 0).lunar)
+        }
         assertTrue(nightOf(Theme(ThemeMode.Dark, LightChoice.Sea, black = true, eink = true), dark = false, book = 0).eink)
     }
 }

@@ -7,13 +7,15 @@ use crate::{
 };
 
 /// The lights with their names, in the order of `reference/THEMES.md`.
-const LIGHTS: [(Light, &str); 6] = [
+const LIGHTS: [(Light, &str); 8] = [
     (Light::Book, "settings.light.book"),
     (Light::Sea, "settings.light.sea"),
     (Light::Forest, "settings.light.forest"),
     (Light::Dusk, "settings.light.dusk"),
     (Light::Lilac, "settings.light.lilac"),
     (Light::Ember, "settings.light.ember"),
+    (Light::Moon, "settings.light.moon"),
+    (Light::Pearl, "settings.light.pearl"),
 ];
 const DAYS: [(&str, Day); 3] = [("settings.day.dark", Day::Dark), ("settings.day.light", Day::Light), ("settings.day.system", Day::System)];
 /// The earth with its circles.
@@ -54,15 +56,16 @@ struct Scene {
 /// The row in this window: how large its windows are, and the way from one to the next. It ends at the margin.
 fn row(room: Room) -> (f32, f32) {
     let wide = room.w - MARGIN - LEFT;
-    let scale = ((wide - 5. * BETWEEN) / (6. * CARD.0)).clamp(1., LARGER);
-    (scale, (wide - CARD.0 * scale) / 5.)
+    let count = LIGHTS.len() as f32;
+    let scale = ((wide - (count - 1.) * BETWEEN) / (count * CARD.0)).min(LARGER);
+    (scale, (wide - CARD.0 * scale) / (count - 1.))
 }
 
 pub struct Windows {
-    kept: [Kept<Scene>; 6],
+    kept: [Kept<Scene>; LIGHTS.len()],
     /// The lamp goes round when the mouse comes, and the window rises a little.
-    runs: [Ease; 6],
-    lifts: [Ease; 6],
+    runs: [Ease; LIGHTS.len()],
+    lifts: [Ease; LIGHTS.len()],
     /// How far the covers have come up over the horizon, and the one under the mouse, with its way up.
     stand: Ease,
     raised: Vec<Ease>,
@@ -94,7 +97,8 @@ fn draw(scene: &Scene) -> Drawing {
     let (c, s) = (&scene.c, scene.scale);
     let ((x, y, r), (w, h), (low, rise)) = ((SKY.0 * s, SKY.1 * s, SKY.2 * s), (CARD.0 * s, CARD.1 * s), (LOW * s, RISE * s));
     let mut out = Drawing::new();
-    out.fill(&circle(x, y, r), down(c.moon[0], c.moon[1])).line(&circle(x, y, r), 1., c.line.opacity(0.45));
+    c.disc(&mut out, x, y, r);
+    out.line(&circle(x, y, r), 1., c.line.opacity(0.45));
     // The ground goes to the round corners of the window.
     let (bow, corner) = (Bow::new(1., w - 1., low, rise), 15.);
     let edge = bow.piece(1., w - 1.);
@@ -209,7 +213,7 @@ impl Settings {
         let chosen = LIGHTS.iter().position(|(light, _)| *light == theme.light).unwrap_or(0);
         let (scale, step) = row(room());
         let (w, h) = (CARD.0 * scale, CARD.1 * scale);
-        let mut row = div().relative().w(px(5. * step + w)).h(px(h + 40.));
+        let mut row = div().relative().w(px((LIGHTS.len() - 1) as f32 * step + w)).h(px(h + 40.));
         for (n, (light, name)) in LIGHTS.into_iter().enumerate() {
             let own = Night::from(palette::with(Theme { light, ..theme }, open));
             let lamp = (percent * 3.6 * self.windows.runs[n].at).min(359.9);

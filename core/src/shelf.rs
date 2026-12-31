@@ -1521,8 +1521,20 @@ impl Shelf {
 
     pub fn defer_edition(&mut self, id: &str, version: &str) -> Result<(), Trouble> {
         self.book(id)?;
-        self.reading.deferred.insert(id.to_owned(), version.to_owned());
-        self.save()
+        self.defer_editions(&[(id.to_owned(), version.to_owned())])
+    }
+
+    /// Remember the whole choice with a single write, skipping books that have left the shelf.
+    pub fn defer_editions(&mut self, versions: &[(String, String)]) -> Result<(), Trouble> {
+        let mut changed = false;
+        for (id, version) in versions {
+            if self.books.contains_key(id) && self.reading.deferred.get(id) != Some(version) {
+                self.reading.deferred.insert(id.clone(), version.clone());
+                changed = true;
+            }
+        }
+        if changed { self.save()?; }
+        Ok(())
     }
 
     /// Chapter and offset of every book that has a position here.

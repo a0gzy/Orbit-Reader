@@ -29,11 +29,19 @@ pub enum Place {
     Cloud(Kind),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditionOffer {
+    pub id: String,
+    pub local: String,
+    pub file: orbit_core::partner::File,
+    pub deferred: bool,
+}
+
 /// What lies in one place, and how it is looked for.
 #[derive(Default)]
 pub struct Look {
     books: Vec<CloudBook>,
-    updates: Vec<String>,
+    updates: Vec<EditionOffer>,
     looking: Option<Task<()>>,
     /// It was asked for once more meanwhile.
     again: bool,
@@ -68,9 +76,8 @@ impl Look {
 #[derive(Clone, Default)]
 struct Found {
     books: Option<Vec<CloudBook>>,
-    updates: Vec<String>,
+    updates: Vec<EditionOffer>,
     trouble: Option<Trouble>,
-    offers: Vec<(String, String, u64)>,
 }
 
 fn noted(name: &str, peek: Peek) -> CloudBook {
@@ -116,10 +123,8 @@ fn in_cloud(door: &Door, library: &Library, covers: &Covers, target: &Mutex<Foun
         follow_names(&mut shelf, &files)?;
         for (id, file, deferred) in shelf.edition_offers(&files) {
             files.retain(|f| f.key != file.key);
-            lock(target).updates.push(id.clone());
-            if !deferred {
-                lock(target).offers.push((id, file.version, file.size));
-            }
+            let local = shelf.book(&id)?.file_id().to_owned();
+            lock(target).updates.push(EditionOffer { id, local, file, deferred });
         }
         files.iter().map(|file| shelf.hidden_by(&file.contents)).collect()
     };
@@ -145,7 +150,11 @@ fn in_cloud(door: &Door, library: &Library, covers: &Covers, target: &Mutex<Foun
 
 impl Cloud {
     pub fn has_update(&self, id: &str) -> bool {
-        self.side(Kind::Dropbox).look.updates.iter().any(|book| book == id)
+        self.edition_offers().iter().any(|book| book.id == id)
+    }
+
+    pub fn edition_offers(&self) -> &[EditionOffer] {
+        &self.side(Kind::Dropbox).look.updates
     }
 
     /// Looks for books in the clouds and in the books folder anew.
@@ -223,12 +232,7 @@ impl Cloud {
             let mut done = Box::pin(done);
             loop {
                 let over = super::rounds::first(&mut done, bell.rung()).await;
-                let now = {
-                    let mut found = lock(&found);
-                    let current = found.clone();
-                    found.offers.clear();
-                    current
-                };
+                let now = lock(&found).clone();
                 let told = this.update(cx, |this, cx| library.is(&this.model.read(cx).library()) && this.found(place, now, cx));
                 match (over, told) {
                     (true, Ok(true)) => break,
@@ -249,9 +253,6 @@ impl Cloud {
 
     /// Shows what was found so far in this place.
     fn found(&mut self, place: Place, found: Found, cx: &mut Context<Self>) -> bool {
-        for (id, version, size) in found.offers {
-            cx.emit(CloudEvent::Edition(id, version, size));
-        }
         if let Some(error) = found.trouble {
             // The next round says what is wrong; the list comes after one that goes well. But whoever has just written the name of a folder
             // shall hear of it, also when rounds do not come by themselves.
@@ -268,7 +269,13 @@ impl Cloud {
         }
         let Some(books) = found.books else { return true };
         if self.look_at(place).updates != found.updates {
+            // A scan reports covers in several waves. Announce new revisions only once.
+            let previous = &self.look_at(place).updates;
+            let fresh = found.updates.iter().any(|offer| !offer.deferred && !previous.contains(offer));
             self.look_at(place).updates = found.updates;
+            if fresh {
+                cx.emit(CloudEvent::Editions);
+            }
             cx.notify();
         }
         self.look_at(place).books = books;

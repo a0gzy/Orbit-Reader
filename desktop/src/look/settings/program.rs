@@ -59,13 +59,23 @@ impl Settings {
             let words = if known { last } else { Some(state) };
             return div().flex().items_center().gap(px(16.)).child(look).children(words.map(|words| quiet(words, c)));
         };
+        let (busy, ready, failed) = (updates.read(cx).downloading(), updates.read(cx).ready(), updates.read(cx).failed());
         let skip = updates.clone();
-        let get = lamp_button("get", 42., c).px(px(22.)).child(say(700., 16., 20., t("settings.update.get")));
+        let manual = updates.clone();
+        let retry = updates.clone();
+        let action = if busy {
+            "settings.update.cancel"
+        } else if ready {
+            "settings.update.restart"
+        } else {
+            "settings.update.get"
+        };
+        let get = lamp_button("get", 42., c).px(px(22.)).child(say(700., 16., 20., t(action)));
         let notes = release.notes.trim();
-        let notes = (!notes.is_empty()).then(|| {
+        let notes = (!failed && !notes.is_empty()).then(|| {
             let text: String =
-                notes.lines().take(8).map(|line| line.trim_start_matches(['#', '*', '-', ' '])).collect::<Vec<_>>().join("\n");
-            quiet(text, c).mt(px(6.)).line_clamp(8)
+                notes.lines().take(4).map(|line| line.trim_start_matches(['#', '*', '-', ' '])).collect::<Vec<_>>().join("\n");
+            quiet(text, c).mt(px(6.)).line_clamp(4)
         });
         div()
             .p(px(20.))
@@ -73,35 +83,66 @@ impl Settings {
             .bg(c.shelf.opacity(0.7))
             .border_1()
             .border_color(c.lamp.opacity(0.5))
-            .child(title(24., 32., state).text_color(c.title))
+            .child(if failed { say(600., 17., 22., state) } else { title(24., 32., state) }.text_color(c.title))
             .children(notes)
             .child(
                 div()
                     .mt(px(16.))
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(10.))
-                    .child(get.on_click(move |_, _, cx| updates.update(cx, |updates, cx| updates.open(cx))))
-                    .child(
-                        pill("skip", t("settings.update.skip"), c)
-                            .on_click(move |_, _, cx| skip.update(cx, |updates, cx| updates.skip(cx))),
-                    ),
+                    .child(get.on_click(move |_, window, cx| {
+                        updates.update(cx, |updates, cx| {
+                            if busy {
+                                updates.cancel(cx);
+                            } else if ready {
+                                updates.restart(window, cx);
+                            } else {
+                                updates.download(cx);
+                            }
+                        })
+                    }))
+                    .when(failed, |row| {
+                        row.child(
+                            pill("retry-check", t("settings.look.now"), c)
+                                .on_click(move |_, _, cx| retry.update(cx, |updates, cx| updates.check(cx))),
+                        )
+                        .child(pill("manual", "GitHub", c).on_click(move |_, _, cx| manual.update(cx, |updates, cx| updates.open(cx))))
+                    })
+                    .when(!busy, |row| {
+                        row.child(
+                            pill("skip", t("settings.update.skip"), c)
+                                .on_click(move |_, _, cx| skip.update(cx, |updates, cx| updates.skip(cx))),
+                        )
+                    }),
             )
-            // A second program on the same library only shows the window of the first one: who starts the new file has to close this one before.
-            .child(quiet(t("settings.update.how"), c).mt(px(14.)))
+            .when(!prefs(cx).updates.check, |card| card.child(quiet(t("settings.update.how"), c).mt(px(14.))))
     }
 
     pub(super) fn program(&mut self, c: &Night, cx: &mut Context<Self>) -> Div {
         let name = div()
             .child(ui::words(Face::Serif, 400., 36., 44., "Orbit Reader").text_color(c.title))
             .child(say(600., 17., 24., fill("settings.version", &[("version", VERSION)])).mt(px(2.)).text_color(c.quiet));
-        let check = prefs(cx).updates.check;
-        let check = self.toggle("check", ("settings.check", Some("settings.check.about")), check, c, |prefs, on| prefs.updates.check = on);
+        let enabled = prefs(cx).updates.check;
+        let check =
+            self.toggle("check", ("settings.check", Some("settings.check.about")), enabled, c, |prefs, on| prefs.updates.check = on);
+        let download = enabled.then(|| {
+            self.toggle(
+                "auto-download",
+                ("settings.update.auto", Some("settings.update.how")),
+                prefs(cx).updates.download,
+                c,
+                |prefs, on| prefs.updates.download = on,
+            )
+        });
         let page = pill("page", t("settings.page.github"), c).on_click(|_, _, _| start::browse(&home()));
+        let size = if self.kit.updates.read(cx).found(cx).is_some() { 96. } else { 140. };
         div()
-            .child(div().flex().items_center().gap(px(26.)).child(self.emblem(140., c, cx)).child(name))
+            .child(div().flex().items_center().gap(px(26.)).child(self.emblem(size, c, cx)).child(name))
             .child(div().mt(px(20.)).child(self.news(c, cx)))
             .child(div().mt(px(14.)).child(check))
+            .children(download)
             .child(div().mt(px(10.)).flex().child(page))
     }
 

@@ -226,6 +226,7 @@ pub struct Library {
     layer: Layer<Open>,
     sync: Entity<SyncSign>,
     about: Entity<About>,
+    pending_editions: bool,
     search: Entity<Field>,
     note: Note,
     /// The hint of the first minutes, under the book that is pulled out.
@@ -331,6 +332,7 @@ impl Library {
             layer: Layer::new(cx),
             sync,
             about,
+            pending_editions: false,
             search,
             note: Note::default(),
             carry: Note::default(),
@@ -839,6 +841,15 @@ impl Render for Library {
             self.find(&words, cx);
         }
         self.let_menu_go(cx);
+        if self.pending_editions
+            && self.is_free(cx)
+            && !self.passage.is_moving()
+            && !self.sync.read(cx).is_open()
+            && !crate::ui::layer::is_any_open()
+        {
+            self.pending_editions = false;
+            self.about.update(cx, |about, cx| about.offer_editions(false, window, cx));
+        }
         // Another size of the window has another shelf. It is made exactly for it when the size stays.
         let settled = picture_scale() == scale();
         if self.fresh || (self.scroll.view() - room().w).abs() > 0.5 || settled && self.room != room() {

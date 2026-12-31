@@ -59,6 +59,8 @@ use crate::{
     },
 };
 use away::{Look, Place};
+pub use away::EditionOffer;
+pub(crate) use rounds::within;
 use door::{Door, With};
 use fetch::Coming;
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Task};
@@ -116,7 +118,7 @@ pub struct Line {
 /// Told besides `cx.notify()`: what a screen may want to answer once.
 #[derive(Clone, PartialEq, Debug)]
 pub enum CloudEvent {
-    Edition(String, String, u64),
+    Editions,
     /// A book was fetched, it can be read.
     Here(usize),
     /// It lies in this cloud now.

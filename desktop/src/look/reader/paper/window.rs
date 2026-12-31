@@ -74,7 +74,7 @@ mod tests {
     use std::prelude::v1::test;
 
     fn themes() -> impl Iterator<Item = Theme> {
-        [Light::Book, Light::Sea, Light::Forest, Light::Dusk, Light::Lilac, Light::Ember]
+        [Light::Book, Light::Sea, Light::Forest, Light::Dusk, Light::Lilac, Light::Ember, Light::Moon, Light::Pearl]
             .into_iter()
             .flat_map(|light| [(Day::Dark, false), (Day::Dark, true), (Day::Light, false)].map(|(day, black)| Theme { day, light, black }))
     }

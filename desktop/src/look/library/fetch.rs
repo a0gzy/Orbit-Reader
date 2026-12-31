@@ -66,33 +66,9 @@ impl Library {
 
     pub(super) fn on_cloud(&mut self, _: &Entity<Cloud>, event: &CloudEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            CloudEvent::Edition(id, version, bytes) => {
-                if !self.is_free(cx) || !self.kit.is_shown(cx) {
-                    return;
-                }
-                let Some(book) = self.books.books.iter().find(|b| b.here() && &b.id == id) else { return };
-                let (title, id, version) = (book.title.to_string(), id.clone(), version.clone());
-                let size = format!("{:.2} MB", *bytes as f64 / 1048576.);
-                let message = fill("ui.edition.offer", &[("size", &size)]);
-                let later = t("ui.edition.later");
-                let download = t("ui.edition.download");
-                let library = self.kit.model.read(cx).library();
-                let about = self.about.clone();
-                let model = self.kit.model.clone();
-                window.spawn(cx, async move |cx| {
-                    let Ok(answer) = cx.prompt(gpui::PromptLevel::Info, &title, Some(&message), &[later.as_ref(), download.as_ref()]).await else { return };
-                    let from = library.clone();
-                    let book_id = id.clone();
-                    let _ = crate::model::aside("deferring a book update", move || crate::model::lock(from.shelf()).defer_edition(&book_id, &version)).await;
-                    if answer == 1 {
-                        let _ = cx.update(|window, cx| {
-                            let model = model.read(cx);
-                            if library.is(&model.library()) && let Some(index) = model.shelf().books.iter().position(|b| b.here() && b.id == id) {
-                                about.update(cx, |about, cx| about.update_file(index, true, window, cx));
-                            }
-                        });
-                    }
-                }).detach();
+            CloudEvent::Editions => {
+                self.pending_editions = true;
+                cx.notify();
             }
             CloudEvent::Here(book) => {
                 self.heed_cloud(cx);

@@ -138,7 +138,8 @@ program with a short guide and the licences.
   "Open with" for EPUB, FB2, PDF, CBZ and HTML. Books that lie only in the cloud stand there too, with
   a dashed outline, and come with one press.
 - **Reading** in pages (one, or two on a tablet) or by scrolling; pages curl, slide,
-  fade or turn at once; taps at the sides, swipes, volume keys. Italics and bold look
+  move aside or up to reveal the next page, fade or turn at once. Turn pages with
+  taps at the sides, swipes or volume keys. Italics and bold look
   as they do in the book; tap the sign of a footnote and the note appears beside it.
 - **Automatic reading:** scrolls or turns pages at a speed in words per minute, the
   one measured from you or one you set; while scrolling it waits at the end of a
@@ -217,8 +218,9 @@ program with a short guide and the licences.
 - **Language of the program:** any of the same seven or the language of Windows; it
   changes at once.
 - **Moving your data:** places, bookmarks and reading hours in one file.
-- **Updates:** the program tells you about a new version on GitHub (the check can be
-  switched off).
+- **Updates from 0.9.0:** enable automatic downloads from GitHub in Settings → About.
+  Once the file is verified, choose “Install and restart”. The app needs write access
+  to its folder. You can turn off update checks.
 
 </details>
 
@@ -233,6 +235,11 @@ until you confirm. Check your bookmarks if the text changed.
 Use 0.7.2 or newer on each device. Dropbox stores edition links in
 `orbit-editions-v1.json`. Google Drive copies and files outside the library stay
 unchanged. Existing duplicates are not merged.
+
+On Windows, version 0.9.0 groups Dropbox book updates in one dialog. Choose the
+books to replace and click **Update selected**. Files download one at a time.
+The arrow and count next to the cloud icon reopen the list, including deferred
+updates. For a single book, you can review text changes before replacing it.
 
 ## 🔄 Sync
 
@@ -384,7 +391,7 @@ Set the four Google values separately in GitHub Actions.
 
 ## ⚠️ Limits
 
-- PDF, comics, reading aloud, DRM and complex CSS in EPUB are not supported.
+- Password-protected PDFs, reading aloud, DRM and complex CSS in EPUB are not supported.
 - Bookmarks and notes of Moon+ are not taken over, only the place, and only through
   Dropbox.
 - The exchange runs while the app is open or being left; there is no background

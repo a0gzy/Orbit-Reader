@@ -39,14 +39,34 @@ impl Replacement {
     pub fn prepare(
         shelf: &Mutex<Shelf>, id: &str, client: Option<&Dropbox>, selected: Option<(&str, Vec<u8>)>,
     ) -> Result<Self, Trouble> {
+        Self::preview(shelf, id, client, selected, None, &mut |_, _| true)
+    }
+
+    /// An approval in the list applies only to the local copy and Dropbox revision shown there.
+    pub fn prepare_offer(
+        shelf: &Mutex<Shelf>, id: &str, client: &Dropbox, local: &str, offered: &File,
+        progress: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> Result<Self, Trouble> {
+        Self::preview(shelf, id, Some(client), None, Some((local, offered)), progress)
+    }
+
+    fn preview(
+        shelf: &Mutex<Shelf>, id: &str, client: Option<&Dropbox>, selected: Option<(&str, Vec<u8>)>,
+        offer: Option<(&str, &File)>, progress: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> Result<Self, Trouble> {
         let old = lock(shelf).book(id)?.clone();
         let files = client.map(Partner::books).transpose()?.unwrap_or_default();
         let remote = lock(shelf).dropbox_file(id, &files).cloned();
+        if let Some((local, offered)) = offer {
+            if old.hidden || old.file_id() != local || remote.as_ref() != Some(offered) {
+                return Err(conflict());
+            }
+        }
         let (filename, bytes) = match selected {
             Some((name, bytes)) => (name.to_owned(), bytes),
             None => {
                 let file = remote.as_ref().ok_or_else(|| Kind::Dropbox.trouble(Code::Vanished))?;
-                let bytes = partner::download(client.ok_or(Code::NoFile)?, file, &mut |_, _| true)?;
+                let bytes = partner::download(client.ok_or(Code::NoFile)?, file, progress)?;
                 (file.name.clone(), bytes)
             }
         };
@@ -63,7 +83,7 @@ impl Replacement {
         }
         lock(shelf).check_edition(id, old.file_id(), &book)?;
         let publish = remote.as_ref().is_some_and(|file| file.contents.dropbox != book.dropbox_hash);
-        if publish && !remote.as_ref().is_some_and(|file| file.contents.is(&old.contents())) {
+        if publish && (offer.is_some() || !remote.as_ref().is_some_and(|file| file.contents.is(&old.contents()))) {
             // A stale device must first fetch the other device's update.
             return Err(conflict());
         }

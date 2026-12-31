@@ -137,6 +137,10 @@ pub struct SyncSign {
 }
 
 impl SyncSign {
+    pub(super) fn is_open(&self) -> bool {
+        self.layer.is_open()
+    }
+
     pub fn new(kit: &Kit, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let sign_in = SignIn::new(kit, window, cx);
         cx.new(|cx| {

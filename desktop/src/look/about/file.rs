@@ -23,7 +23,7 @@ pub enum Anew {
 const ONE: f32 = 1_048_576.;
 
 /// "1,4 MB", "820 KB".
-fn size(bytes: u64) -> SharedString {
+pub(super) fn size(bytes: u64) -> SharedString {
     let megabytes = bytes as f32 / ONE;
     if megabytes >= 0.95 {
         let n = if megabytes < 10. { numbers::decimal(megabytes) } else { numbers::grouped(megabytes.round() as u64) };
@@ -162,64 +162,6 @@ impl About {
         });
         let with_file = (!missing).then(|| div().children(send).children(show).child(pick).children(fetch).child(anew));
         div().mb(px(-6.)).children(with_file).child(off).child(delete)
-    }
-
-    pub(crate) fn update_file(&mut self, index: usize, remote: bool, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::model::{aside, lock};
-        use gpui::{PathPromptOptions, PromptLevel};
-        use orbit_core::{books, edition::Replacement, trouble::{Code, Trouble}};
-        let model = self.kit.model.clone();
-        let cloud = self.kit.cloud.clone();
-        let library = model.read(cx).library();
-        let shelf = model.read(cx).shelf();
-        let Some(book) = shelf.books.get(index).filter(|b| b.here()) else { return };
-        let id = book.id.clone();
-        let title = book.title.to_string();
-        let client = cloud.read(cx).edition_client(cx);
-        let paths = (!remote).then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: None }));
-        window.spawn(cx, async move |cx| {
-            let path = match paths {
-                Some(paths) => {
-                    let Ok(Ok(Some(mut paths))) = paths.await else { return };
-                    let Some(path) = paths.pop() else { return };
-                    Some(path)
-                }
-                None => None,
-            };
-            let from = library.clone();
-            let task = aside("checking a book update", move || {
-                let device = lock(from.shelf()).device().to_owned();
-                let client = client(&device)?;
-                let bytes = path.as_deref().map(books::source_bytes).transpose()?;
-                let name = path.as_ref().and_then(|p| p.file_name()?.to_str()).unwrap_or("book");
-                let update = Replacement::prepare(from.shelf(), &id, client.as_deref(), bytes.map(|b| (name, b)))?;
-                Ok::<_, Trouble>((update, client))
-            });
-            let error = match task.await.unwrap_or_else(|| Err(Code::Inner.into())) {
-                Err(error) => error,
-                Ok((update, client)) => {
-                    let note = t(if update.text_changed() { "ui.edition.move" } else { "ui.edition.same" });
-                    let details = format!("{} ({})\n\n{note}", update.title(), size(update.size()));
-                    let yes = t(if update.publishes() { "ui.edition.publish" } else { "ui.edition.replace" });
-                    let no = t("ui.edition.cancel");
-                    if cx.prompt(PromptLevel::Warning, &title, Some(&details), &[no.as_ref(), yes.as_ref()]).await != Ok(1) {
-                        return;
-                    }
-                    let Ok(Some(task)) = cx.update(|_, cx| model.update(cx, |model, cx| {
-                        library.is(&model.library()).then(|| model.install_edition(update.id().into(), Some((update, client)), cx))
-                    })) else { return };
-                    match task.await {
-                        Ok(()) => {
-                            let _ = cx.update(|_, cx| cloud.update(cx, |cloud, cx| cloud.look(cx)));
-                            let _ = cx.prompt(PromptLevel::Info, &t("ui.edition.done"), None, &["OK"]).await;
-                            return;
-                        }
-                        Err(error) => error,
-                    }
-                }
-            };
-            let _ = cx.prompt(PromptLevel::Warning, &crate::told::told(&error), None, &["OK"]).await;
-        }).detach();
     }
 
     fn question(&self, index: usize, book: &Book, question: Question, c: &Colours, cx: &mut Context<Self>) -> Div {

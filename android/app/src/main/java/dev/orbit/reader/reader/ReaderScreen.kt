@@ -207,19 +207,23 @@ private fun OpenBook(
     var screenWidth by remember { mutableFloatStateOf(1f) }
     // Height of the finger during a swipe: it tilts the page curl.
     var touchY by remember { mutableFloatStateOf(Float.NaN) }
-    fun duration(base: Int): Int =
-        if (settings.effectiveTurn == TurnStyle.None) 0
-        else (base * (if (settings.effectiveTurn == TurnStyle.Curl) 1.7f else 1f) / settings.turnSpeed).toInt()
+    val turnStyle by rememberUpdatedState(if (still) TurnStyle.None else settings.effectiveTurn)
 
     // Page turns run one at a time and to their end, whoever asked for them: a
     // turn cut short would leave the reader deaf to swipes.
     val moving = remember { Mutex() }
     suspend fun move(direction: Int, millis: Int, width: Float, from: Screen? = null) = moving.withLock {
-        if (from != null && controller.current !== from) return@withLock
+        val start = controller.current
+        val target = if (direction > 0) controller.next else controller.previous
+        if (start == null || target == null || (from != null && start !== from)) {
+            slide.snapTo(0f)
+            return@withLock
+        }
         busy = true
         try {
-            untilTaken { slide.animateTo(-direction * width, tween(duration(millis), easing = FastOutSlowInEasing)) }
-            controller.turn(direction)
+            val duration = turnStyle.millis(millis, settings.turnSpeed)
+            if (duration > 0) untilTaken { slide.animateTo(-direction * width, tween(duration, easing = FastOutSlowInEasing)) }
+            if (controller.current === start) controller.turn(direction)
             untilTaken { slide.snapTo(0f) }
         } finally {
             busy = false
@@ -360,21 +364,13 @@ private fun OpenBook(
     // Turns run one after another, so quick taps never overlap.
     LaunchedEffect(controller) {
         for (turn in turns) {
+            if (hidden || dragging) continue
             if (settings.scrollMode) {
                 scrollCommands.trySend(turn.direction)
                 continue
             }
-            val target = if (turn.direction > 0) controller.next else controller.previous
-            if (target == null) {
-                // The end of the book, or the next chapter is still being prepared.
-                untilTaken {
-                    slide.animateTo(-turn.direction * screenWidth * 0.05f, tween(90))
-                    slide.animateTo(0f, tween(160))
-                }
-            } else {
-                touchY = Float.NaN
-                move(turn.direction, 220, screenWidth, turn.from)
-            }
+            touchY = Float.NaN
+            move(turn.direction, 220, screenWidth, turn.from)
         }
     }
 
@@ -612,21 +608,20 @@ private fun OpenBook(
                     }
                 }
                 .pointerInput(controller) {
-                    // Swipes turn pages only when they go sideways, as in Moon+:
-                    // an up or down move does nothing (the left edge sets the
-                    // brightness, handled above). A short quick flick is enough.
+                    // Lift also follows vertical gestures outside the brightness control.
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (busy || menu || selecting || selection != null) return@awaitEachGesture
                         val slop = viewConfiguration.touchSlop
-                        var horizontal = false
+                        val start = controller.current ?: return@awaitEachGesture
+                        var vertical = false
                         // A flick can end before a single move after the slop arrives.
                         var lifted = false
                         val tracker = VelocityTracker()
                         tracker.addPosition(down.uptimeMillis, down.position)
                         var lastTime = down.uptimeMillis
                         var crossed = down.position
-                        while (!horizontal) {
+                        while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                                 ?: return@awaitEachGesture
                             if (change.isConsumed || selecting || selection != null) return@awaitEachGesture
@@ -638,22 +633,20 @@ private fun OpenBook(
                             val moved = change.position - down.position
                             if (moved.getDistance() > slop) {
                                 // Steeper than about 35 degrees: not a page turn.
-                                if (abs(moved.x) < abs(moved.y) * 1.4f) return@awaitEachGesture
-                                horizontal = true
+                                vertical = settings.turnStyle == TurnStyle.Lift && abs(moved.y) >= abs(moved.x) * 1.4f
+                                if (!vertical && abs(moved.x) < abs(moved.y) * 1.4f) return@awaitEachGesture
                                 crossed = change.position
                                 lifted = !change.pressed
                                 change.consume()
+                                break
                             } else if (!change.pressed) {
                                 return@awaitEachGesture
                             }
                         }
-                        var lastX = down.position.x
-                        // Followed here: the animation catches up a frame later.
-                        var position = slide.value
-                        if (lifted) {
-                            position += crossed.x - down.position.x
-                            lastX = crossed.x
-                        }
+                        val extent = if (vertical) size.height else size.width
+                        fun axis(at: Offset) = if (vertical) at.y else at.x
+                        var moved = axis(crossed) - axis(down.position)
+                        touchY = crossed.y
                         dragging = true
                         try {
                             while (!lifted) {
@@ -662,33 +655,30 @@ private fun OpenBook(
                                 lastTime = change.uptimeMillis
                                 change.consume()
                                 touchY = change.position.y
-                                val amount = change.position.x - lastX
-                                lastX = change.position.x
-                                val neighbour = if (position + amount < 0) controller.next else controller.previous
-                                // Without a page to show the finger meets resistance.
-                                position += if (neighbour == null) amount * 0.2f else amount
-                                val target = position
-                                scope.launch { slide.snapTo(target) }
-                                if (!change.pressed) break
+                                moved = axis(change.position) - axis(down.position)
+                                val target = (moved / extent).coerceIn(-1f, 1f) * size.width
+                                if (turnStyle != TurnStyle.None) scope.launch { slide.snapTo(target) }
+                                lifted = !change.pressed
                             }
                         } finally {
                             dragging = false
                         }
                         // Few samples (a very short flick) give no speed: the average then.
                         val elapsed = (lastTime - down.uptimeMillis).coerceAtLeast(1L)
-                        val speed = tracker.calculateVelocity().x.takeIf { it != 0f }
-                            ?: ((lastX - down.position.x) * 1000f / elapsed)
-                        val moved = position
+                        val velocity = tracker.calculateVelocity()
+                        val speed = (if (vertical) velocity.y else velocity.x).takeIf { it != 0f } ?: (moved * 1000f / elapsed)
                         val towards = if (moved < 0) +1 else -1
                         // A quick flick turns at once; a slow drag needs only a
                         // small part of the width. Moving back cancels the turn.
                         val flick = abs(speed) > 350.dp.toPx() && (speed < 0) == (towards > 0) && abs(moved) > 8.dp.toPx()
                         val back = (speed < 0) != (towards > 0) && abs(speed) > 150.dp.toPx()
-                        val far = abs(moved) > minOf(32.dp.toPx(), size.width * 0.05f) && !back
+                        val far = abs(moved) > minOf(32.dp.toPx(), extent * 0.05f) && !back
                         val neighbour = if (towards > 0) controller.next else controller.previous
                         scope.launch {
-                            if ((flick || far) && abs(moved) > 2f && neighbour != null) {
-                                move(towards, 170, size.width.toFloat())
+                            if (lifted && (flick || far) && abs(moved) > 2f && neighbour != null) {
+                                move(towards, 170, size.width.toFloat(), start)
+                            } else if (turnStyle == TurnStyle.None || !lifted || neighbour == null) {
+                                slide.snapTo(0f)
                             } else {
                                 slide.animateTo(0f, tween(150))
                             }
@@ -700,7 +690,7 @@ private fun OpenBook(
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
                 turner.draw(
-                    native, settings.effectiveTurn, shift, size.width, size.height,
+                    native, turnStyle, shift, size.width, size.height,
                     if (touchY.isNaN()) size.height * 0.8f else touchY,
                     current, controller.next, controller.previous,
                 ) { target, screen ->

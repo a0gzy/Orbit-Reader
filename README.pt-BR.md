@@ -223,8 +223,9 @@ pequeno guia e as licenças.
   preto.
 - **Idioma do programa:** qualquer um dos mesmos sete ou o do Windows; muda na hora.
 - **Transferência:** posições, marcadores e horas de leitura em um só arquivo.
-- **Atualizações:** o programa avisa quando há uma versão nova no GitHub (a verificação
-  pode ser desativada).
+- **Atualizações a partir da versão 0.9.0:** ative os downloads automáticos do GitHub nas
+  configurações. Após a verificação do arquivo, escolha “Instalar e reiniciar”. É preciso
+  ter permissão de gravação na pasta do programa. Você pode desativar a busca por atualizações.
 
 </details>
 
@@ -388,7 +389,7 @@ e `GOOGLE_DEVICE_CLIENT_SECRET`. Configure os quatro valores do Google separadam
 
 ## ⚠️ Limitações
 
-- Não há suporte a PDF, quadrinhos, leitura em voz alta, DRM nem CSS complexo em EPUB.
+- Não há suporte a PDF com senha, leitura em voz alta, DRM nem CSS complexo em EPUB.
 - Os marcadores e as notas do Moon+ não são importados, só a posição, e só pelo Dropbox.
 - A troca de dados acontece enquanto o app está aberto ou quando você sai dele; não há
   serviço em segundo plano.

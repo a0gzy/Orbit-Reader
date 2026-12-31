@@ -51,9 +51,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -82,6 +84,7 @@ import dev.orbit.reader.look.rememberHalo
 import dev.orbit.reader.look.sayLetters
 import dev.orbit.reader.look.sky
 import dev.orbit.reader.look.titleLetters
+import dev.orbit.reader.look.turning
 import dev.orbit.reader.reader.Fonts
 import dev.orbit.reader.say.t
 
@@ -155,6 +158,19 @@ fun SettingsScreen(
             val end = if (land != null) land.y((left + 80.dp).value) - 6f else (whole.height - foot).value - if (room == Room.Phone) landHigh(room, whole.height.value) + 13f else 0f
             orbitOf(room, SettingsPart.entries.size, left.value, list.value, (top + bar).value, end, letters)
         }
+        // The tablet horizon overlays the list; on phones the footer scrolls with it.
+        val bottom = if (land == null) foot else whole.height - land.y(list.value).dp
+        val density = LocalDensity.current
+        LaunchedEffect(shown, orbit, bottom, scroll.maxValue, density) {
+            if ((!beside && shown != null) || scroll.maxValue !in 1 until Int.MAX_VALUE) return@LaunchedEffect
+            val target = with(density) {
+                val visible = (scroll.viewportSize.toDp() - bottom).value.coerceAtLeast(0f)
+                orbit.reveal(last.ordinal, scroll.value.toDp().value, visible, scroll.maxValue.toDp().value).dp.roundToPx()
+            }
+            if (target != scroll.value) {
+                if (look.still) scroll.scrollTo(target) else scroll.animateScrollTo(target, turning())
+            }
+        }
         BackHandler { if (beside || part == null) close() else part = null }
 
         LaunchedEffect(shown, beside) {
@@ -182,7 +198,9 @@ fun SettingsScreen(
         }
         Spacer(Modifier.fillMaxSize().drawBehind {
             val c = look.now
-            drawOrbit(orbit, scroll.value.toFloat(), c, 1f - flight.depth.value, flight.lamp.value)
+            clipRect(top = orbit.from.dp.toPx()) {
+                drawOrbit(orbit, scroll.value.toFloat(), c, 1f - flight.depth.value, flight.lamp.value)
+            }
             if (c.eink || !c.dark) return@drawBehind
             val at = lamp()
             with(halo) { draw(at, 20.dp.toPx(), if (beside) 370.dp.toPx() else 300.dp.toPx(), c.glow.copy(alpha = 0.72f)) }
@@ -196,13 +214,11 @@ fun SettingsScreen(
                     RoundButton(Signs.BACK, t("app.settings.back.spoken"), action = close)
                     Words(t("ui.nav.settings"), titleLetters(if (room == Room.Low) 23f else 27f), Modifier.padding(start = 6.dp).semantics { heading() }, maxLines = 1)
                 }
-                // Under the list the edge of the ground is lower than in the middle of the window.
-                val sunk = if (land == null) 0.dp else whole.height - land.y((left + 80.dp).value).dp
-                Column(Modifier.fillMaxSize().then(if (land == null) Modifier else Modifier.sinking(scroll, sunk)).verticalScroll(scroll).heightIn(min = whole.height - top - bar)) {
+                Column(Modifier.fillMaxSize().orbitScroll(scroll, bottom).verticalScroll(scroll).heightIn(min = whole.height - top - bar)) {
                     Spacer(Modifier.height((orbit.top.dp - top - bar).coerceAtLeast(0.dp)))
                     PlanetList(orbit, flight, scroll, chosen, { told(it, if (list < 360.dp) fontTold(fontKey, font) else font, settings, cloud, updates) }, ::open)
                     when {
-                        land != null -> Spacer(Modifier.height(sunk + 6.dp))
+                        land != null -> Spacer(Modifier.height(bottom + LAST_AIR))
                         room == Room.Low -> Spacer(Modifier.height(foot + 12.dp))
                         else -> {
                             Spacer(Modifier.weight(1f))
@@ -221,7 +237,10 @@ fun SettingsScreen(
                 AnimatedContent(
                     shown!!, Modifier.weight(1f).fillMaxHeight(), transitionSpec = { if (look.still) atOnce() else past(targetState.ordinal > initialState.ordinal) }, label = "part",
                 ) { one ->
-                    Box(Modifier.fillMaxSize().padding(end = right)) {
+                    // Keep scrolling previews and text below the status icons without moving the heading.
+                    Box(Modifier.fillMaxSize().padding(end = right).drawWithContent {
+                        clipRect(top = edges.calculateTopPadding().toPx()) { this@drawWithContent.drawContent() }
+                    }) {
                         Content(one, Place(room, side, foot, top + 5.dp, whole.height, whole, list, whole.width - list - right, land))
                     }
                 }
@@ -354,7 +373,7 @@ private fun ColumnScope.End(part: SettingsPart, settings: Settings, opened: Open
     // As long as nobody knows the days their place is kept: the horizon must not jump when they come.
     val counts = part == SettingsPart.Goal && opened.mayHaveDays
     val stands: (@Composable (Bow) -> Unit)? = when {
-        waits -> ({ bow -> Waiting(opened.books, opened.lit(settings.skyBook)?.id, bow, from, place.side, place.inner, settings.light == LightChoice.Book, lift!!) })
+        waits -> ({ bow -> Waiting(opened.books, opened.lit(settings.skyBook)?.id, bow, from, place.side, place.inner, settings.light == LightChoice.Book, lift) })
         counts -> ({ bow ->
             val read = opened.days
             if (read == null) Spacer(Modifier.height(high + bow.rise.dp)) else Skyline(read, settings.dailyGoal, days, bow, from, place.side, place.inner, high)

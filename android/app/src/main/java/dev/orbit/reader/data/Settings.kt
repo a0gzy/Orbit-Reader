@@ -577,7 +577,11 @@ class Settings(context: Context) {
     }
 }
 
-enum class TurnStyle { Curl, Slide, Fade, None }
+enum class TurnStyle(private val durationScale: Float = 1f) {
+    Curl(1.7f), Slide, Fade, None(0f), Cover(1.15f), Lift(1.25f);
+
+    fun millis(base: Int, speed: Float): Int = (base * durationScale / speed).toInt()
+}
 
 /** Whether the screen turns with the device or stays as it is. */
 enum class ScreenLock { Free, Portrait, Landscape }

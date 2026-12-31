@@ -48,12 +48,12 @@ internal fun SkyEmpty(frame: Frame, letters: SkyLetters, state: SkyState, add: (
             .drawBehind {
                 val c = look.now
                 val dashes = PathEffect.dashPathEffect(floatArrayOf(6f * density, 6f * density))
-                drawRoundRect(c.title.copy(alpha = if (c.eink) 1f else 0.5f), cornerRadius = CornerRadius(5f * density), style = Stroke(1.3f * density, pathEffect = dashes))
+                drawRoundRect(c.discInk.copy(alpha = if (c.eink) 1f else 0.5f), cornerRadius = CornerRadius(5f * density), style = Stroke(1.3f * density, pathEffect = dashes))
             }
             .clickable(remember { MutableInteractionSource() }, null, enabled = !state.adding, role = Role.Button, onClick = add)
             .semantics { contentDescription = t("ui.add") },
         contentAlignment = Alignment.Center
-    ) { Sign(Signs.PLUS, size = (cover.width * 0.3f).dp, line = 1.4f) { title } }
+    ) { Sign(Signs.PLUS, size = (cover.width * 0.3f).dp, line = 1.4f) { discInk } }
     Column(
         Modifier
             .absoluteOffset(box.left.dp, box.top.dp)

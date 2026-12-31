@@ -79,7 +79,7 @@ private fun breakable(c: CharArray, n: Int, at: Int): Boolean {
 private const val SOFT_HYPHEN = '­'
 
 /**
- * Whole words replaced in the displayed text ("Санни" shown as "Sunny"), and
+ * Name changes and collapsed paragraph separators in the displayed text, and
  * the way between positions in the original and in the replaced text. A
  * position inside a replaced word maps to the start of the word.
  */
@@ -89,9 +89,14 @@ class Replacement(original: String, rules: List<Pair<String, String>>) {
     private val replStart: IntArray
     private val replEnd: IntArray
     val text: String
+    val paragraphStarts: IntArray
 
     init {
         val found = ArrayList<Triple<Int, Int, String>>()
+        // Keep one newline. Positions in the removed blank rows follow the next paragraph.
+        for (match in PARAGRAPH_BREAK.findAll(original)) {
+            found += Triple(match.range.first + 1, match.range.last + 1, "")
+        }
         for ((from, to) in rules) {
             if (from.isEmpty()) continue
             var at = original.indexOf(from)
@@ -111,6 +116,7 @@ class Replacement(original: String, rules: List<Pair<String, String>>) {
         origEnd = IntArray(kept.size)
         replStart = IntArray(kept.size)
         replEnd = IntArray(kept.size)
+        val paragraphs = ArrayList<Int>()
         val out = StringBuilder(original.length)
         var from = 0
         kept.forEachIndexed { i, (start, end, to) ->
@@ -118,12 +124,14 @@ class Replacement(original: String, rules: List<Pair<String, String>>) {
             origStart[i] = start
             origEnd[i] = end
             replStart[i] = out.length
+            if (to.isEmpty() && original[end - 1] == '\n') paragraphs += out.length
             out.append(to)
             replEnd[i] = out.length
             from = end
         }
         out.append(original, from, original.length)
         text = if (kept.isEmpty()) original else out.toString()
+        paragraphStarts = paragraphs.toIntArray()
     }
 
     private fun last(starts: IntArray, at: Int): Int {
@@ -150,6 +158,8 @@ class Replacement(original: String, rules: List<Pair<String, String>>) {
         return if (at < replEnd[i]) origStart[i] else at - replEnd[i] + origEnd[i]
     }
 }
+
+private val PARAGRAPH_BREAK = Regex("""\n(?:[^\S\n]*\n)++""")
 
 /**
  * The text as it is laid out, and the way back to the text of the core.
@@ -185,6 +195,23 @@ class TextMap(
 
     /** Length of the original text in characters. */
     val chars: Int = if (plain) original.length else original.codePointCount(0, original.length)
+
+    private val paragraphStarts = IntArray(names.paragraphStarts.size) { i ->
+        val at = names.paragraphStarts[i]
+        at + insertsUpTo(at)
+    }
+
+    /** A hard line break within a paragraph has no extra space. */
+    fun paragraphEndsAt(end: Int): Boolean =
+        end in 1 until display.length && display[end - 1] == '\n' && paragraphStarts.binarySearch(end) >= 0
+
+    /** Copy the original words, with a single newline between nonempty lines. */
+    fun selectedText(start: Int, end: Int): String {
+        val from = unitOf(toChars(minOf(start, end)))
+        val to = unitOf(toChars(maxOf(start, end)))
+        return original.substring(from, to).replace('\uFFFC', ' ').lineSequence()
+            .filter { it.isNotBlank() }.joinToString("\n").trim()
+    }
 
     private fun insertsUpTo(index: Int): Int {
         // Number of inserts placed at a replaced-text index <= `index`.

@@ -67,7 +67,7 @@ internal fun TouchControls(settings: Settings, sample: Sample?, screen: DpSize) 
     val turner = remember { Turner() }
     val letters = LocalDensity.current.fontScale
     val picture = if (!upright) (if (roomy) all * 0.53f else all) else if (roomy) 230.dp else (all * 0.5f).coerceAtMost(230.dp)
-    // The longest of the four words beside its lamp.
+    // Leave room for the label beside the lamp.
     val fits = (all - picture - 18.dp).value >= 38f + 92f * letters
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (!roomy) ModeControl(settings, turner)
@@ -128,7 +128,8 @@ private fun TurnWays(settings: Settings, turner: Turner, across: Int = 1) {
     if (settings.eink && !settings.scrollMode) return Hint(t("app.settings.turn.eink"))
     Opening(!settings.scrollMode) {
         Column(Modifier.padding(bottom = if (across > 1) 10.dp else 0.dp)) {
-            for (row in TurnStyle.entries.chunked(across)) Row {
+            val ways = listOf(TurnStyle.Curl, TurnStyle.Slide, TurnStyle.Cover, TurnStyle.Lift, TurnStyle.Fade, TurnStyle.None)
+            for (row in ways.chunked(across)) Row {
                 for (style in row) Radio(turnTold(style), settings.turnStyle == style, Modifier.weight(1f)) {
                     settings.turnStyle = style
                     turner.turn()

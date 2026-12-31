@@ -98,9 +98,6 @@ internal class Turner {
     }
 }
 
-/** As long as a turn takes in the book. */
-internal fun turnMillis(style: TurnStyle, speed: Float): Int = (220 * (if (style == TurnStyle.Curl) 1.7f else 1f) / speed).toInt()
-
 @Composable
 internal fun ScreenPicture(settings: Settings, sample: Sample?, screen: DpSize, turner: Turner, wide: Dp, modifier: Modifier = Modifier) {
     val look = LocalLook.current
@@ -116,7 +113,7 @@ internal fun ScreenPicture(settings: Settings, sample: Sample?, screen: DpSize, 
         turner.way.snapTo(0f)
         turner.glass.animateTo(0f, tween(130, easing = Out))
         if (settings.scrollMode) turner.way.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
-        else if (settings.effectiveTurn != TurnStyle.None) turner.way.animateTo(1f, tween(turnMillis(settings.turnStyle, settings.turnSpeed), easing = FastOutSlowInEasing))
+        else if (settings.effectiveTurn != TurnStyle.None) turner.way.animateTo(1f, tween(settings.effectiveTurn.millis(220, settings.turnSpeed), easing = FastOutSlowInEasing))
         val next = turner.at + if (turner.forward) step else -step
         turner.at = if (next + step > pages.pageCount || next < 0) 0 else next
         turner.way.snapTo(0f)

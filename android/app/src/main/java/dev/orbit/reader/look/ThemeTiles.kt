@@ -203,7 +203,7 @@ private fun DrawScope.drawTile(s: TileScene, c: Night, book: TileBook, way: Floa
         val stops = arrayOf(0f to glow.copy(alpha = 0.62f), 0.43f to glow.copy(alpha = 0.55f), 0.7f to glow.copy(alpha = 0.16f), 1f to glow.copy(alpha = 0f))
         drawCircle(Brush.radialGradient(*stops, center = s.middle, radius = far), far, s.middle)
     }
-    drawCircle(Brush.verticalGradient(listOf(c.moonTop, c.moonLow), s.middle.y - s.r, s.middle.y + s.r), s.r, s.middle)
+    drawDisc(c, s.middle, s.r)
     drawCircle(c.line.copy(alpha = 0.55f), s.r, s.middle, style = Stroke(s.line * 0.9f))
     for (tick in 0 until 24) {
         val angle = (tick / 24f * 2 * PI).toFloat()

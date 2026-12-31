@@ -56,14 +56,28 @@ impl Library {
                 .child(round_button("clear", CROSS, 24., c).mr(px(-7.)).on_click(clear))
         });
         // The sign of the clouds stands at the same place on every screen.
-        vec![
+        let mut tools = vec![
             search_pill(self.search.clone(), 220., c).children(found).into_any_element(),
             pill("add", t(if adding { "ui.adding" } else { "ui.add" }), c)
                 .occlude()
                 .on_click(move |_, window, cx| kit.add(window, cx))
                 .into_any_element(),
-            SyncSign::lit(&self.sync, c, cx).into_any_element(),
-        ]
+        ];
+        let count = self.kit.cloud.read(cx).edition_offers().len();
+        if count > 0 {
+            let about = self.about.clone();
+            tools.push(
+                pill("book-updates", count.to_string(), c)
+                    .child(glyph(FETCH, 17.))
+                    .text_color(c.name)
+                    .occlude()
+                    .tooltip(hint(t("library.editions"), c))
+                    .on_click(move |_, window, cx| about.update(cx, |about, cx| about.offer_editions(true, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        tools.push(SyncSign::lit(&self.sync, c, cx).into_any_element());
+        tools
     }
 
     /// Groups, books that are only elsewhere, states with their numbers, the order.

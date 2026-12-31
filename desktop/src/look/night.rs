@@ -85,6 +85,28 @@ fn dawn(ground: Colours, a: &Colours, b: &Colours, share: f32) -> Colours {
 }
 
 impl Night {
+    /// Only the large disc is silver. Small satellites carry icons and need their original contrast.
+    pub fn disc(&self, out: &mut Drawing, x: f32, y: f32, r: f32) {
+        let top = self.moon[0].mix(white(), self.lunar);
+        let bottom = self.moon[1].mix(white().mix(self.rim, 0.39), self.lunar);
+        out.fill(&circle(x, y, r), down(top, bottom));
+        if self.lunar > 0. {
+            for (dx, dy, size) in [
+                (-0.63, -0.32, 0.15),
+                (-0.46, -0.57, 0.065),
+                (-0.76, 0.09, 0.05),
+                (0.61, 0.39, 0.12),
+                (0.72, 0.17, 0.055),
+                (0.39, 0.68, 0.045),
+            ] {
+                let at = (x + dx * r, y + dy * r);
+                out.dot((at.0, at.1 + size * r * 0.12), size * r, white().opacity(0.48 * self.lunar));
+                out.dot(at, size * r, self.rim.opacity(0.18 * self.lunar));
+            }
+            out.line(&circle(x, y, r), 1.5, self.rim.opacity(0.65 * self.lunar));
+        }
+    }
+
     /// What stands out most among things of its kind: at night the lightest one, on paper the colour of the lamp.
     pub fn peak(&self) -> Hsla {
         self.title.mix(self.lamp, self.day)
@@ -202,7 +224,8 @@ pub fn swatch_at(theme: Theme, size: f32, lamp: f32) -> Div {
         let left = (35.5 + 6. * n as f32) * u;
         sky.fill(&format!("M{left} {}H{}V{}H{left}Z", (92. - high) * u, left + 5. * u, 92. * u), colour);
     }
-    sky.fill(&circle(x, y, r), down(c.moon[0], c.moon[1])).line(&circle(x, y, r), 1.2 * u, c.line.opacity(0.5));
+    c.disc(&mut sky, x, y, r);
+    sky.line(&circle(x, y, r), 1.2 * u, c.line.opacity(0.5));
     let at = pt(x, y, r, lamp);
     sky.round(&arc(x, y, r, 0., lamp.clamp(1., 359.)), 4.5 * u, c.lamp);
     sky.dot(at, 9.5 * u, c.lamp.opacity(0.25)).dot(at, 5.5 * u, c.lamp);
@@ -230,6 +253,17 @@ mod tests {
         palette::of(Theme { light, day, black: false }).into()
     }
 
+    #[test]
+    fn silver_disc_only_appears_at_night() {
+        for light in [Light::Moon, Light::Pearl] {
+            let (night, day) = (of(light, Day::Dark), of(light, Day::Light));
+            assert_eq!(night.lunar, 1.);
+            assert_eq!(day.lunar, 0.);
+            assert_eq!(night.mix(day, 0.5).lunar, 0.5);
+            assert!(contrast(day.moon[0], day.room) > 1.3);
+        }
+    }
+
     /// Gold and blue: the one lamp goes down before the other one comes up, and the words on the button are read all the way.
     #[test]
     fn two_lights_are_not_mixed_like_paint() {
@@ -252,7 +286,7 @@ mod tests {
 
     #[test]
     fn words_pass_the_dawn_in_a_moment() {
-        for light in [Light::Sea, Light::Forest, Light::Dusk, Light::Lilac, Light::Ember] {
+        for light in [Light::Sea, Light::Forest, Light::Dusk, Light::Lilac, Light::Ember, Light::Moon, Light::Pearl] {
             let (night, day) = (of(light, Day::Dark), of(light, Day::Light));
             for i in (0..=40).filter(|i| !(17..=23).contains(i)) {
                 let c = night.mix(day, i as f32 / 40.);

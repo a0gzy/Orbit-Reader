@@ -142,7 +142,9 @@
     "Forest",
     "Dusk",
     "Lilac",
-    "Embers"
+    "Embers",
+    "Moon",
+    "Pearl"
   ],
   "app.charts.close.spoken": "Close",
   "app.charts.cancel.button": "Cancel",

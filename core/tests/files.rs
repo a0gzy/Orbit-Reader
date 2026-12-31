@@ -275,6 +275,88 @@ fn conditional_dropbox_update_is_shared_and_never_overwrites_a_rival() {
 }
 
 #[test]
+fn several_dropbox_editions_keep_independent_decisions_and_places_after_restart() {
+    use orbit_core::edition::Replacement;
+    let (client, _, there, _) = dropbox("several-editions");
+    let pc = Mutex::new(Shelf::open(&folder("several-pc"), "pc").unwrap());
+    let dir = folder("several-phone");
+    let phone = Mutex::new(Shelf::open(&dir, "phone").unwrap());
+    let names = ["later.txt", "changed.txt", "ready.txt"];
+    let original = |name: &str| format!("Volume {name}. The ship left the harbour before dawn.\n");
+    let revised = |name: &str| format!("{}A new ending for {name}.", original(name));
+    for name in names {
+        fs::write(there.join(name), original(name)).unwrap();
+    }
+    let files = cloud::remote_books(&client).unwrap();
+    let ids = names.map(|name| {
+        let file = files.iter().find(|f| f.name == name).unwrap();
+        let id = cloud::download(&pc, &client, file).unwrap().id;
+        assert_eq!(cloud::download(&phone, &client, file).unwrap().id, id);
+        let mut local = phone.lock().unwrap();
+        local.set_position(&id, 0, 9).unwrap();
+        local.toggle_bookmark(&id, 0, 16).unwrap();
+        id
+    });
+    for (name, id) in names.into_iter().zip(&ids) {
+        Replacement::prepare(&pc, id, Some(&client), Some((name, revised(name).into_bytes()))).unwrap()
+            .confirm(&pc, Some(&client)).unwrap();
+    }
+    let offers = |s: &Mutex<Shelf>| {
+        let files = cloud::remote_books(&client).unwrap();
+        let mut shelf = s.lock().unwrap();
+        cloud::follow_names(&mut shelf, &files).unwrap();
+        shelf.edition_offers(&files)
+    };
+    let found = offers(&phone);
+    assert_eq!(found.len(), 3);
+    for id in &ids {
+        assert_eq!(found.iter().filter(|(book, _, later)| book == id && !later).count(), 1);
+    }
+    let later = found.iter().find(|(id, _, _)| id == &ids[0]).unwrap();
+    phone.lock().unwrap().defer_editions(&[(ids[0].clone(), later.1.version.clone())]).unwrap();
+    let download = |i: usize, progress: &mut dyn FnMut(u64, u64) -> bool| {
+        let (_, offered, _) = found.iter().find(|(id, _, _)| id == &ids[i]).unwrap();
+        Replacement::prepare_offer(&phone, &ids[i], &client, &ids[i], offered, progress)
+    };
+    assert_eq!(download(2, &mut |_, _| false).err().unwrap().code, Code::Stopped);
+    let stale = Replacement::prepare(&phone, &ids[1], Some(&client), None).unwrap();
+    fs::write(there.join(names[1]), "Changed after the preview.").unwrap();
+    assert_eq!(stale.confirm(&phone, Some(&client)).unwrap_err().code, Code::Changed);
+    assert_eq!(download(1, &mut |_, _| true).err().unwrap().code, Code::Changed);
+    let ready = download(2, &mut |_, _| true).unwrap();
+    assert!(!ready.publishes());
+    ready.confirm(&phone, Some(&client)).unwrap();
+    assert_eq!(download(2, &mut |_, _| true).err().unwrap().code, Code::Changed);
+    drop(phone);
+
+    let phone = Mutex::new(Shelf::open(&dir, "phone").unwrap());
+    for _ in 0..2 {
+        let remaining = offers(&phone);
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().any(|(id, _, later)| id == &ids[0] && *later));
+        assert!(remaining.iter().any(|(id, _, later)| id == &ids[1] && !later));
+    }
+    {
+        let local = phone.lock().unwrap();
+        assert_eq!(local.books().len(), 3);
+        for (i, id) in ids.iter().enumerate() {
+            let expected = if i == 2 { revised(names[i]) } else { original(names[i]) };
+            assert_eq!(fs::read_to_string(local.source_path(id)).unwrap(), expected);
+            let place = local.progress(id).unwrap();
+            assert_eq!((place.chapter, place.offset), (0, 9));
+            assert_eq!(place.bookmarks, [(0, 16)]);
+        }
+    }
+    fs::write(there.join(names[1]), revised(names[1])).unwrap();
+    Replacement::prepare(&phone, &ids[1], Some(&client), None).unwrap().confirm(&phone, Some(&client)).unwrap();
+    fs::write(there.join(names[0]), format!("{}Another revision.", revised(names[0]))).unwrap();
+    let remaining = offers(&phone);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].0, ids[0]);
+    assert!(!remaining[0].2);
+}
+
+#[test]
 fn dropbox_update_adopts_a_different_local_edition_only_after_confirmation() {
     use orbit_core::{catalog::Edits, edition::Replacement};
     let (client, _, there, _) = dropbox("other-edition");

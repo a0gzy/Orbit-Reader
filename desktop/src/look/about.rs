@@ -5,6 +5,7 @@
 //! field when it is pressed (`words`). Under the words lies the whole book as the strip of its chapters (`strip`). At the right side stands
 //! when it was read (`days`), and its file with what can be done with that (`file`).
 mod days;
+mod editions;
 mod file;
 mod gone;
 mod strip;
@@ -36,6 +37,7 @@ const FILE: (f32, f32) = (884., 208.);
 pub struct About {
     kit: Kit,
     layer: Layer<usize>,
+    editions: Option<editions::Dialog>,
     text: ScrollHandle,
     /// The chapters as a strip, and the day under the mouse.
     strip: Strip,
@@ -89,6 +91,7 @@ impl About {
         .detach();
         Self {
             layer: Layer::new(cx),
+            editions: None,
             text: ScrollHandle::new(),
             strip: Strip::default(),
             day: None,
@@ -108,6 +111,10 @@ impl About {
     }
 
     pub fn open(&mut self, book: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editions.is_some() && self.layer.is_open() {
+            return;
+        }
+        self.editions = None;
         self.text.set_offset(Point::default());
         (self.day, self.edit, self.asks, self.anew, self.last) = (None, None, None, None, Some(book));
         self.all_tags = false;
@@ -371,6 +378,9 @@ impl Render for About {
         step(window, &mut moving);
         let back = self.line_back(cx);
         let layer = self.layer.show(window, cx).map(|(book, frame)| {
+            if self.editions.is_some() {
+                return self.edition_dialog(frame, cx);
+            }
             // Escape and a press beside the page are a no to what is asked, before they close it.
             let close = cx.listener(|this, _: &Close, window, cx| match this.asks.take() {
                 Some(_) => cx.notify(),
@@ -380,8 +390,12 @@ impl Render for About {
             let floor = colours(self.lamp_book(cx)).floor;
             popover(frame, close).veil(floor.opacity(0.72)).child(self.sheet(book, window, cx))
         });
+        // Release the parsed preview as soon as the closing animation ends.
+        if layer.is_none() {
+            self.editions = None;
+        }
         // Tab leads from word to word, with or without one that is a field already.
-        div().absolute().size_full().on_key_down(cx.listener(Self::on_tab)).children(back).children(layer)
+        div().absolute().size_full().when(self.editions.is_none(), |page| page.on_key_down(cx.listener(Self::on_tab))).children(back).children(layer)
     }
 }
 

@@ -75,12 +75,19 @@ internal fun LookPart(settings: Settings, opened: Opened, others: Boolean = fals
     val measurer = rememberTextMeasurer(2)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val roomy = maxWidth >= 560.dp
+        val across = when {
+            maxWidth.value >= 98f + 8 * 82f * LocalDensity.current.fontScale -> 8
+            maxWidth.value >= 42f + 4 * 82f * LocalDensity.current.fontScale -> 4
+            maxWidth.value >= 28f + 3 * 82f * LocalDensity.current.fontScale -> 3
+            else -> 2
+        }
         val shines = lightTold(settings.light, opened.lit(settings.skyBook)?.title, others && opened.books.size > 1)
         val tall = when {
             // In a low window the pictures are lower, too. Under them stand their names, the sentence and three rows of switches.
             roomy -> with(LocalDensity.current) {
                 val sentence = measurer.measure(shines, sayLetters(14f, FontWeight.Medium), constraints = Constraints(maxWidth = maxWidth.roundToPx())).size.height.toDp()
-                ((most - sentence - 155.dp - 101.dp * fontScale) / ((maxWidth - 70.dp) / 6)).coerceIn(1.05f, 1.44f)
+                val rows = (8 + across - 1) / across
+                ((most - sentence - 155.dp - 101.dp * fontScale) / rows / ((maxWidth - 14.dp * (across - 1)) / across)).coerceIn(1.05f, 1.44f)
             }
             maxWidth >= 420.dp -> 1.5f
             else -> 1.2f
@@ -89,7 +96,7 @@ internal fun LookPart(settings: Settings, opened: Opened, others: Boolean = fals
             // On e-ink there are no lights to choose from.
             Opening(!settings.eink) {
                 Column(Modifier.padding(bottom = 24.dp)) {
-                    ThemeTiles(settings.look, LocalLook.current.goal.dark, tileBook(settings, opened), if (roomy) 6 else 3, tall = tall) { settings.light = it }
+                    ThemeTiles(settings.look, LocalLook.current.goal.dark, tileBook(settings, opened), across, tall = tall) { settings.light = it }
                     // What nobody could guess: where these colours come from.
                     if (opened.known) Hint(shines, Modifier.padding(top = 14.dp))
                 }

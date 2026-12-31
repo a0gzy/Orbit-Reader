@@ -30,13 +30,40 @@ class PlanetsTest {
     }
 
     @Test
-    fun allPartsStandOverTheGround() {
-        // With the bars of the system, too, nobody has to scroll the list of a tablet.
+    fun moreSettingsKeepTheirSpacingAndScrollClearOfTheGround() {
         for ((w, h) in listOf(1280f to 752f, 1280f to 800f, 1100f to 720f, 800f to 1232f)) for ((top, foot) in listOf(0f to 0f, 30f to 24f)) {
             val land = landOf(w, h - foot, landHigh(Room.Wide, h))
-            val end = land.y(80f) - 6f
-            val orbit = orbitOf(Room.Wide, count, 0f, 330f, top + airOf(h - top - foot) + 78f, end)
-            assertTrue("$w x $h", orbit.middle(count - 1) + PLANET <= end)
+            val from = top + airOf(h - top - foot) + 78f
+            val end = land.y(330f)
+            fun menu(n: Int) = orbitOf(Room.Wide, n, 0f, 330f, from, land.y(80f) - 6f)
+            val original = menu(8)
+            for (n in listOf(count, count + 12)) {
+                val orbit = menu(n)
+                assertEquals(original.high, orbit.high, 0f)
+                assertTrue(orbit.high >= 58f)
+                val limit = (orbit.foot + 20f - end).coerceAtLeast(0f)
+                val offset = orbit.reveal(n - 1, 0f, end - from, limit)
+                assertTrue("$w x $h", orbit.middle(n - 1) + PLANET - offset <= end)
+                if (orbit.foot > end) assertTrue(offset > 0f)
+                assertEquals(0f, orbit.reveal(0, offset, end - from, limit), 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun scrollingFollowsTheChosenRowOnlyNearTheEdges() {
+        for (room in Room.entries) for (scale in listOf(1f, 1.3f)) {
+            val list = orbitOf(room, 20, 0f, 740f, 60f, 340f, scale)
+            assertEquals(orbitOf(room, 8, 0f, 740f, 60f, 340f, scale).high, list.high, 0f)
+            val limit = list.foot + 20f - 340f
+            var offset = 0f
+            for (i in 0 until 20) {
+                offset = list.reveal(i, offset, 280f, limit)
+                assertTrue(list.middle(i) - offset in (60f + PLANET)..(340f - PLANET))
+                assertEquals(offset, list.reveal(i, offset, 280f, limit), 0.01f)
+            }
+            assertEquals(40f, list.reveal(2, 40f, 280f, limit), 0.01f)
+            assertEquals(0f, list.reveal(0, offset, 280f, limit), 0.01f)
         }
     }
 
@@ -89,8 +116,7 @@ class PlanetsTest {
                 assertTrue("$w x $h: $at", orbit.x(at) >= PLANET + 4f && orbit.x(at) < list - 160f)
                 if (at % orbit.rows > 0) assertEquals(orbit.high, orbit.middle(at) - orbit.middle(at - 1), 0.01f)
             }
-            // Only on a small screen and with large letters somebody has to scroll.
-            if (h - 104f >= 58f * orbit.rows + 12f && letters == 1f) assertTrue("$w x $h", orbit.foot <= h - 20f)
+            if (h - 104f >= orbit.high * orbit.rows) assertTrue("$w x $h", orbit.foot <= h - 20f)
         }
     }
 

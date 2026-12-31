@@ -340,7 +340,7 @@ fun ScrollReader(
                     onLongPress = { point ->
                         val pages = chapter ?: return@detectTapGestures
                         val inside = point.y - topPx + y
-                        val at = pages.hitAbsolute(point.x - leftPx, inside)
+                        val at = pages.hitAbsolute(point.x - leftPx, inside) ?: return@detectTapGestures
                         val picture = pages.pictureAt(at)
                         if (picture != null) {
                             onPicture(picture.path)

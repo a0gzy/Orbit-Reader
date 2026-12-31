@@ -94,6 +94,7 @@ internal fun OrbitPercent(label: OrbitLabel, state: SkyState) {
         val words = measurer.measure(label.words(state.lamp.at), label.letters, softWrap = false, maxLines = 1)
         val c = look.now
         // On the disc, and by day, the colour of the lamp is too near to the ground for letters.
-        drawText(words, if (c.dark && !label.inside) c.lamp else c.title, Offset(box.x * density - words.size.width / 2f, box.y * density - words.size.height / 2f), alpha = light)
+        val ink = if (label.inside) c.discInk else if (c.dark) c.lamp else c.title
+        drawText(words, ink, Offset(box.x * density - words.size.width / 2f, box.y * density - words.size.height / 2f), alpha = light)
     })
 }

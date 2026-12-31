@@ -114,7 +114,7 @@ jobs:
           path: out/*
 
   windows:
-    needs: version
+    needs: [version, android]
     runs-on: windows-latest
     env:
       RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc

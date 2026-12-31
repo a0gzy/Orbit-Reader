@@ -234,8 +234,10 @@ le même programme avec un petit guide et les licences.
 - **Langue du programme :** l’une des sept mêmes langues ou celle de Windows ; le
   changement est immédiat.
 - **Transfert :** positions, signets et heures de lecture dans un seul fichier.
-- **Mises à jour :** le programme vous signale une nouvelle version sur GitHub (la
-  vérification peut être désactivée).
+- **Mises à jour à partir de la version 0.9.0 :** activez les téléchargements automatiques
+  depuis GitHub dans les paramètres. Après vérification du fichier, choisissez « Installer
+  et redémarrer ». Le dossier du programme doit être accessible en écriture. Vous pouvez
+  désactiver la recherche de mises à jour.
 
 </details>
 
@@ -405,7 +407,7 @@ et `GOOGLE_DEVICE_CLIENT_SECRET`. Configurez les quatre valeurs Google séparém
 
 ## ⚠️ Limites
 
-- Les PDF, les bandes dessinées, la lecture à voix haute, les DRM et le CSS complexe dans
+- Les PDF protégés par mot de passe, la lecture à voix haute, les DRM et le CSS complexe dans
   les EPUB ne sont pas pris en charge.
 - Les signets et les notes de Moon+ ne sont pas repris, seulement la position, et
   uniquement via Dropbox.

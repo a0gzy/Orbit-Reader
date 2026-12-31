@@ -228,8 +228,9 @@ programa con una guía breve y las licencias.
   instante.
 - **Exportación e importación:** posiciones, marcadores y horas de lectura en un solo
   archivo.
-- **Actualizaciones:** el programa te avisa si hay una versión nueva en GitHub (la
-  comprobación se puede desactivar).
+- **Actualizaciones desde la versión 0.9.0:** activa las descargas automáticas de GitHub
+  en los ajustes. Tras verificar el archivo, elige «Instalar y reiniciar». Se necesita
+  permiso de escritura en la carpeta del programa. Puedes desactivar la comprobación.
 
 </details>
 
@@ -396,7 +397,7 @@ y `GOOGLE_DEVICE_CLIENT_SECRET`. Configura los cuatro valores de Google por sepa
 
 ## ⚠️ Limitaciones
 
-- No se admiten PDF, cómics, lectura en voz alta, DRM ni CSS complejo en EPUB.
+- No se admiten PDF con contraseña, lectura en voz alta, DRM ni CSS complejo en EPUB.
 - Los marcadores y las notas de Moon+ no se importan, solo la posición, y solo a través
   de Dropbox.
 - El intercambio funciona mientras la aplicación está abierta o al salir de ella; no

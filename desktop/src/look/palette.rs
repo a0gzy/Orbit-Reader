@@ -58,6 +58,8 @@ macro_rules! roles {
         /// Colours of the window by their roles. The whole set moves to that of another book in one movement: `Ease<Colours>`.
         #[derive(Clone, Copy, PartialEq, Debug)]
         pub struct Colours {
+            /// Silver disc in the library. Kept separate from backgrounds behind text and icons.
+            pub lunar: f32,
             $($(#[$about])* pub $role: Hsla,)+
             /// Two tones of a spine in the half-dark, for odd and even volumes, each at its top and at its foot.
             pub dim: [[Hsla; 2]; 2],
@@ -70,6 +72,7 @@ macro_rules! roles {
         impl Colours {
             fn read(from: &Value) -> Option<Self> {
                 Some(Self {
+                    lunar: 0.,
                     $($role: colour(from.get(stringify!($role))?)?,)+
                     dim: list(from.get("dim")?, |tone| list(tone, colour))?,
                     lit: list(from.get("lit")?, colour)?,
@@ -84,6 +87,7 @@ macro_rules! roles {
                     std::array::from_fn(|i| a[i].mix(b[i], share))
                 }
                 Self {
+                    lunar: self.lunar.mix(to.lunar, share),
                     $($role: self.$role.mix(to.$role, share),)+
                     dim: std::array::from_fn(|i| all(self.dim[i], to.dim[i], share)),
                     lit: all(self.lit, to.lit, share),
@@ -175,11 +179,34 @@ impl Palette {
 
     /// The window in the light of this palette.
     fn window(&self, theme: Theme) -> Colours {
-        match () {
+        let mut c = match () {
             _ if is_day(theme) => self.day,
             _ if theme.black => on_black(self.night),
             _ => self.night,
+        };
+        if matches!(theme.light, Light::Moon | Light::Pearl) {
+            let pearl = theme.light == Light::Pearl;
+            let tint = |blue, violet| rgb(if pearl { violet } else { blue }).into();
+            c.rim = tint(0x658bb7, 0x9977bf);
+            if is_day(theme) {
+                c.lamp = tint(0x295880, 0x68428c);
+                c.title = c.lamp;
+                c.soft = c.lamp;
+                c.core = tint(0x89b6df, 0xb69ad8);
+                c.beam = tint(0xc3ddf2, 0xdecdf0);
+            } else {
+                c.lunar = 1.;
+                c.lamp = tint(0x9bd5ff, 0xd8b5ff);
+                c.ink = tint(0x07192b, 0x211432);
+                c.title = tint(0xe5f2ff, 0xf6ebff);
+                c.soft = c.lamp;
+                c.core = tint(0x325986, 0x59417b);
+                c.beam = tint(0x183757, 0x382951);
+            }
+            c.open = c.rim;
+            c.name2 = c.lamp;
         }
+        c
     }
 }
 
@@ -368,6 +395,8 @@ fn row(light: Light) -> Option<usize> {
         Light::Dusk => Some(8),
         Light::Lilac => Some(10),
         Light::Ember => Some(2),
+        Light::Moon => Some(7),
+        Light::Pearl => Some(9),
     }
 }
 
@@ -877,7 +906,7 @@ mod tests {
 
     #[test]
     fn a_light_of_the_theme_is_the_same_for_every_book() {
-        for light in [Light::Sea, Light::Forest, Light::Dusk, Light::Lilac, Light::Ember] {
+        for light in [Light::Sea, Light::Forest, Light::Dusk, Light::Lilac, Light::Ember, Light::Moon, Light::Pearl] {
             THEME.set(Theme { light, ..Theme::default() });
             assert!(colours(0) == colours(7) && colours(0) == of(THEME.get()) && own(0) != own(7), "{light:?}");
         }

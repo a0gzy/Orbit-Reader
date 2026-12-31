@@ -251,7 +251,7 @@ pub fn disc(sky: &Sky, here: bool, ring: bool, c: &Night) -> Drawing {
     let fade =
         linear_gradient(180., linear_color_stop(c.line.opacity(0.), share(50.)), linear_color_stop(c.line.opacity(0.4), share(110.)));
     out.line(&arc(sky.x, sky.y, sky.outer, from, 150.), 1., fade);
-    out.fill(&circle(sky.x, sky.y, sky.r), down(c.moon[0], c.moon[1]));
+    c.disc(&mut out, sky.x, sky.y, sky.r);
     let line = circle(sky.x, sky.y, sky.r);
     match (ring, here) {
         (false, _) => {}

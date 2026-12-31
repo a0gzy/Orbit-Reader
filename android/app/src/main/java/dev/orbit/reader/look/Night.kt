@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 /** Colours by roles. All of them go over to those of another book in one movement, see [Look]. Take them from there, not from here. */
 @Immutable
-class Night internal constructor(private val tones: IntArray, val dark: Boolean, val eink: Boolean = false) {
+class Night internal constructor(private val tones: IntArray, val dark: Boolean, val eink: Boolean = false, val lunar: Float = 0f) {
     private fun tone(at: Int) = Color(tones[at])
 
     // ---- Grounds, from the lowest to the highest, and what is written on them.
@@ -79,6 +79,7 @@ class Night internal constructor(private val tones: IntArray, val dark: Boolean,
     /** The disc behind the cover, its upper and its lower edge. */
     val moonTop get() = tone(36)
     val moonLow get() = tone(37)
+    val discInk get() = mix(title, ink, lunar)
     /** The ground, right under the horizon and at the foot of the screen. */
     val landTop get() = tone(38)
     val landLow get() = tone(39)
@@ -111,7 +112,7 @@ class Night internal constructor(private val tones: IntArray, val dark: Boolean,
     internal fun mix(to: Night, share: Float): Night {
         if (share <= 0f || to === this) return this
         if (share >= 1f) return to
-        return Night(IntArray(tones.size) { mixed(tones[it], to.tones[it], share) }, if (share < 0.5f) dark else to.dark, if (share < 0.5f) eink else to.eink)
+        return Night(IntArray(tones.size) { mixed(tones[it], to.tones[it], share) }, if (share < 0.5f) dark else to.dark, if (share < 0.5f) eink else to.eink, lunar + (to.lunar - lunar) * share)
     }
 
     companion object {
@@ -125,10 +126,11 @@ class Night internal constructor(private val tones: IntArray, val dark: Boolean,
         }
 
         /** The night while this palette is the light. On a `black` ground the light and the words stay as they are. */
-        fun dark(palette: Int, black: Boolean): Night {
+        fun dark(palette: Int, black: Boolean, light: LightChoice = LightChoice.Book): Night {
             val own = PALETTES[palette].colours
             val c = IntArray(COUNT)
             own.copyInto(c)
+            val lunar = moonlight(c, light, dark = true)
             if (black) {
                 c[ROOM] = BLACK
                 c[FLOOR] = BLACK
@@ -136,7 +138,7 @@ class Night internal constructor(private val tones: IntArray, val dark: Boolean,
                 c[SHELF] = mixed(BLACK, own[SHELF], 0.45f)
             }
             c[33] = mixed(c[FLOOR], c[ROOM], 0.5f)
-            c[34] = if (black) mixed(BLACK, own[BEAM], 0.22f) else mixed(c[SHELF], c[BEAM], 0.4f)
+            c[34] = if (black) mixed(BLACK, c[BEAM], 0.22f) else mixed(c[SHELF], c[BEAM], 0.4f)
             c[35] = c[CORE]
             c[36] = mixed(c[CORE], c[RIM], 0.22f)
             c[37] = mixed(c[BEAM], own[ROOM], 0.2f)
@@ -154,11 +156,11 @@ class Night internal constructor(private val tones: IntArray, val dark: Boolean,
             c[49] = c[TEXT]
             c[50] = c[INK]
             c[51] = 0xFFFFB4A6.toInt()
-            return Night(c, dark = true)
+            return Night(c, dark = true, lunar = if (lunar) 1f else 0f)
         }
 
         /** The same hue by day: very light paper, ink instead of light words, and the lamp as a strong dark colour that carries light words. */
-        fun light(palette: Int): Night {
+        fun light(palette: Int, light: LightChoice = LightChoice.Book): Night {
             val own = PALETTES[palette].colours
             val c = IntArray(COUNT)
             own.copyInto(c)
@@ -179,27 +181,50 @@ class Night internal constructor(private val tones: IntArray, val dark: Boolean,
             c[PAGE] = paper
             c[PRINT] = mixed(own[INK], own[ROOM], 0.35f)
             c[OPEN] = own[RIM]
+            val cool = moonlight(c, light, dark = false)
+            val glow = if (cool) c[CORE] else own[LAMP]
             c[33] = mixed(paper, WHITE, 0.12f)
             c[34] = paper
             // No light in the air by day: what is left of it is a breath of warmth.
-            c[35] = mixed(own[LAMP], paper, 0.3f)
-            c[36] = mixed(paper, own[LAMP], 0.34f)
-            c[37] = mixed(paper, own[LAMP], 0.12f)
+            c[35] = mixed(glow, paper, 0.3f)
+            c[36] = if (cool) mixed(c[BEAM], c[CORE], 0.6f) else mixed(paper, glow, 0.34f)
+            c[37] = if (cool) mixed(c[BEAM], paper, 0.25f) else mixed(paper, glow, 0.12f)
             c[38] = shade(0.13f)
             c[39] = shade(0.08f)
             c[40] = own[QUIET]
-            c[41] = mixed(own[RIM], paper, 0.38f)
-            c[42] = own[RIM]
-            c[43] = mixed(own[RIM], paper, 0.55f)
+            c[41] = mixed(c[RIM], paper, 0.38f)
+            c[42] = c[RIM]
+            c[43] = mixed(c[RIM], paper, 0.55f)
             c[44] = shade(0.46f)
             c[45] = shade(0.34f)
-            c[46] = mixed(own[RIM], own[CORE], 0.35f)
+            c[46] = if (cool) c[LAMP] else mixed(own[RIM], own[CORE], 0.35f)
             c[47] = own[QUIET]
             c[48] = own[INK]
             c[49] = own[ROOM]
             c[50] = WHITE
             c[51] = 0xFFA3261A.toInt()
             return Night(c, dark = false)
+        }
+
+        private fun moonlight(c: IntArray, light: LightChoice, dark: Boolean): Boolean {
+            if (light != LightChoice.Moon && light != LightChoice.Pearl) return false
+            fun tint(blue: Int, violet: Int) = BLACK or (if (light == LightChoice.Pearl) violet else blue)
+            c[RIM] = tint(0x658bb7, 0x9977bf)
+            c[OPEN] = c[RIM]
+            if (dark) {
+                c[LAMP] = tint(0x9bd5ff, 0xd8b5ff)
+                c[INK] = tint(0x07192b, 0x211432)
+                c[TITLE] = tint(0xe5f2ff, 0xf6ebff)
+                c[CORE] = tint(0x325986, 0x59417b)
+                c[BEAM] = tint(0x183757, 0x382951)
+            } else {
+                c[LAMP] = tint(0x295880, 0x68428c)
+                c[TITLE] = c[LAMP]
+                c[CORE] = tint(0x89b6df, 0xb69ad8)
+                c[BEAM] = tint(0xc3ddf2, 0xdecdf0)
+            }
+            c[SOFT] = c[LAMP]
+            return true
         }
 
         /** E-ink knows no colour and no shades: black on white, or white on black in a dark theme. */

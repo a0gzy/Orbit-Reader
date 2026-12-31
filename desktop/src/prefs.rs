@@ -101,6 +101,8 @@ pub enum Light {
     Dusk,
     Lilac,
     Ember,
+    Moon,
+    Pearl,
 }
 
 /// How the text of a book is set.
@@ -302,6 +304,8 @@ impl Default for Books {
 pub struct UpdatePrefs {
     /// Looks for a new version by itself.
     pub check: bool,
+    /// Fetch verified Windows builds in the background. Restart is always explicit.
+    pub download: bool,
     /// The version that somebody does not want.
     pub skipped: String,
     /// Seconds since 1970.
@@ -314,7 +318,7 @@ pub struct UpdatePrefs {
 
 impl Default for UpdatePrefs {
     fn default() -> Self {
-        Self { check: true, skipped: String::new(), checked_at: 0, known: None, later_at: 0 }
+        Self { check: true, download: false, skipped: String::new(), checked_at: 0, known: None, later_at: 0 }
     }
 }
 

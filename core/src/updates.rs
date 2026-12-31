@@ -4,6 +4,8 @@
 use crate::trouble::{Code, Trouble};
 use serde_json::Value;
 
+pub mod windows;
+
 /// Where the releases are published.
 pub const REPOSITORY: &str = "a0gzy/Orbit-Reader";
 

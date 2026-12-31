@@ -85,6 +85,7 @@ fn pretend() {
 }
 
 fn main() {
+    updates::install::wait_for_previous();
     win32::console();
     if let Some(filled) = fill() {
         match filled {
@@ -253,6 +254,7 @@ fn open(
         let Ok((app, Some(hwnd))) = window.update(cx, |_, window, cx| (cx.entity(), win32::hwnd(window))) else { return };
         // Windows gives it back at the end of the program, however that comes.
         claim.tell(hwnd);
+        updates::install::started();
         // gpui gives a hidden window its place only when it is activated, which takes the keyboard from everybody.
         win32::place(hwnd, first.x, first.y);
         win32::resize(hwnd, first.w, first.h);

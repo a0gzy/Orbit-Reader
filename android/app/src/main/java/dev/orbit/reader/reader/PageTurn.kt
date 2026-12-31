@@ -42,21 +42,24 @@ class PageTurn(private val fill: Paint) {
         previous: Screen?,
         draw: (Canvas, Screen) -> Unit,
     ) {
-        fun page(screen: Screen?, dx: Float = 0f, alpha: Int = 255) {
+        fun page(screen: Screen?, dx: Float = 0f, dy: Float = 0f, alpha: Int = 255) {
             screen ?: return
             canvas.save()
-            canvas.translate(dx, 0f)
+            canvas.translate(dx, dy)
+            canvas.clipRect(0f, 0f, width, height)
             if (alpha < 255) canvas.saveLayerAlpha(0f, 0f, width, height, alpha)
             canvas.drawRect(0f, 0f, width, height, fill)
             draw(canvas, screen)
             if (alpha < 255) canvas.restore()
             canvas.restore()
         }
-        if (shift == 0f) {
+        val neighbour = if (shift < 0f) next else previous
+        if (shift == 0f || width <= 0f || height <= 0f || neighbour == null || style == TurnStyle.None) {
             page(current)
             return
         }
-        val neighbour = if (shift < 0f) next else previous
+        val progress = (abs(shift) / width).coerceIn(0f, 1f)
+        if (progress >= 1f) return page(neighbour)
         when (style) {
             TurnStyle.None -> page(current)
             TurnStyle.Slide -> {
@@ -64,9 +67,28 @@ class PageTurn(private val fill: Paint) {
                 if (shift < 0f) page(next, shift + width) else page(previous, shift - width)
             }
             TurnStyle.Fade -> {
-                val progress = (abs(shift) / width).coerceIn(0f, 1f)
                 page(current)
-                if (neighbour != null) page(neighbour, alpha = (progress * 255).toInt())
+                page(neighbour, alpha = (progress * 255).toInt())
+            }
+            TurnStyle.Cover, TurnStyle.Lift -> {
+                val vertical = style == TurnStyle.Lift
+                val extent = if (vertical) height else width
+                val offset = sheetOffset(shift, width, extent)
+                val seam = extent + offset
+                val top = if (shift < 0f) current else previous
+                val below = if (shift < 0f) next else current
+                canvas.save()
+                if (vertical) canvas.clipRect(0f, seam, width, height) else canvas.clipRect(seam, 0f, width, height)
+                page(below)
+                val reach = minOf(width, height) * 0.058f
+                val startX = if (vertical) 0f else seam
+                val startY = if (vertical) seam else 0f
+                val strength = (minOf(progress, 1f - progress) * 9f).coerceAtMost(1f)
+                shade.shader = LinearGradient(startX, startY, if (vertical) 0f else seam + reach, if (vertical) seam + reach else 0f,
+                    Color.argb((92 * strength).toInt(), 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                canvas.drawRect(startX, startY, width, height, shade)
+                canvas.restore()
+                if (vertical) page(top, dy = offset) else page(top, dx = offset)
             }
             TurnStyle.Curl -> {
                 if (shift < 0f) {
@@ -134,9 +156,9 @@ class PageTurn(private val fill: Paint) {
         if (lifted.size >= 3) {
             canvas.save()
             canvas.clipPath(path(lifted))
-            val reachShadow = (length * 0.25f).coerceIn(12f, width * 0.08f)
+            val reachShadow = (length * 0.25f).coerceAtLeast(12f).coerceAtMost(width * 0.08f)
             shade.shader = LinearGradient(
-                mid.x, mid.y, mid.x + nx * reachShadow, mid.y + ny * reachShadow,
+                mid.x, mid.y, mid.x - nx * reachShadow, mid.y - ny * reachShadow,
                 Color.argb(110, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP
             )
             canvas.drawRect(0f, 0f, width, height, shade)
@@ -153,9 +175,9 @@ class PageTurn(private val fill: Paint) {
             val outline = path(back)
             canvas.save()
             canvas.clipPath(outline)
-            val far = back.maxOf { -side(it.x, it.y) }.coerceAtLeast(1f)
+            val far = back.maxOf { side(it.x, it.y) }.coerceAtLeast(1f)
             flap.shader = LinearGradient(
-                mid.x, mid.y, mid.x - nx * far, mid.y - ny * far,
+                mid.x, mid.y, mid.x + nx * far, mid.y + ny * far,
                 intArrayOf(mix(paper, Color.WHITE, 0.25f), mix(paper, Color.GRAY, 0.18f), mix(paper, Color.BLACK, 0.2f)),
                 floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP
             )
@@ -181,7 +203,7 @@ class PageTurn(private val fill: Paint) {
             canvas.save()
             canvas.clipPath(path(kept))
             shade.shader = LinearGradient(
-                mid.x, mid.y, mid.x - nx * 18f, mid.y - ny * 18f,
+                mid.x, mid.y, mid.x + nx * 18f, mid.y + ny * 18f,
                 Color.argb(70, 0, 0, 0), Color.TRANSPARENT, Shader.TileMode.CLAMP
             )
             canvas.drawPath(outline, shade)
@@ -224,4 +246,10 @@ class PageTurn(private val fill: Paint) {
         (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
         (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt(),
     )
+}
+
+/** Forward and back trace the same path. Input is always measured in screen widths. */
+internal fun sheetOffset(shift: Float, width: Float, extent: Float): Float {
+    val progress = (abs(shift) / width).coerceIn(0f, 1f)
+    return -extent * if (shift < 0f) progress else 1f - progress
 }

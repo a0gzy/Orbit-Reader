@@ -4,10 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
-import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -40,24 +40,52 @@ data class PageStyle(
     val names: List<Pair<String, String>> = emptyList(),
     /** Font key of [Fonts]. */
     val font: String = "serif",
-    /** Height of the empty line between paragraphs, in lines (1 = a whole line). */
+    /** Space between paragraphs in units of the body line height. */
     val paragraphSpacing: Float = 1f,
     /** Indent of the first line of a paragraph in widths of "м". */
     val indent: Float = 0f,
 )
 
-/** Gives the empty line between two paragraphs its own height. */
-private class GapSpan(private val factor: Float) : android.text.style.LineHeightSpan {
+/** Android's global spacing multiplier would also multiply a picture's entire height. */
+internal class LineSpacing(private val map: TextMap, private val style: PageStyle, bodyHeight: Int) :
+    android.text.style.LineHeightSpan {
+    val body = (bodyHeight * style.lineSpacing).roundToInt()
+    private val gap = (body * style.paragraphSpacing).roundToInt()
+
+    private fun gapAfter(end: Int) = if (map.paragraphEndsAt(end)) gap else 0
+
+    fun pictureLimit(at: Int): Int {
+        // Keep one preceding line with a tall illustration when this costs at most
+        // a quarter of the page. Covers and consecutive plates get the whole page.
+        val text = map.display
+        if (at < 2 || text[at - 1] != '\n' || text[at - 2] == '\uFFFC') return style.pageHeight
+        return style.pageHeight - (body + gapAfter(at)).coerceAtMost(style.pageHeight / 4)
+    }
+
+    fun rowHeight(height: Int, end: Int, picture: Boolean): Int {
+        val scaled = if (picture || end == map.display.length) height else (height * style.lineSpacing).roundToInt()
+        return scaled + gapAfter(end)
+    }
+
     override fun chooseHeight(
         text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt
     ) {
-        val height = fm.descent - fm.ascent
-        val wanted = (height * factor).roundToInt()
-        // The line keeps its top; only its depth changes.
-        fm.descent = fm.ascent + wanted
+        if (start >= end) return
+        val picture = if (text[start] == '\uFFFC' && (end == start + 1 || text[start + 1] == '\n')) {
+            (text as Spanned).getSpans(start, start + 1, PictureSpan::class.java).firstOrNull()
+        } else null
+        if (picture != null) {
+            // The newline after a picture can contribute font metrics of its own.
+            fm.ascent = -picture.height
+            fm.top = fm.ascent
+            fm.descent = 0
+        }
+        fm.descent = fm.ascent + rowHeight(fm.descent - fm.ascent, end, picture != null)
         fm.bottom = fm.descent
-        fm.top = fm.ascent
     }
+
+    /** The gap is only needed if the following paragraph is on the same page. */
+    fun bottom(layout: Layout, line: Int) = layout.getLineBottom(line) - gapAfter(layout.getLineEnd(line))
 }
 
 /**
@@ -204,7 +232,7 @@ private class PictureSpan(
     density: Float,
 ) : ReplacementSpan() {
     private val width: Int
-    private val height: Int
+    val height: Int
     private val readable: Boolean
     // Layout runs off the main thread. Retain the rendered page while its span is visible.
     private val rendered: Bitmap?
@@ -275,6 +303,7 @@ class ChapterPages private constructor(
     val style: PageStyle,
     private val layout: StaticLayout,
     private val map: TextMap,
+    private val spacing: LineSpacing,
     private val signs: SignColour,
     /** First line of every page, ascending; the first page starts at line 0. */
     private val breaks: IntArray,
@@ -384,23 +413,45 @@ class ChapterPages private constructor(
         return layout.getOffsetForHorizontal(line, x - more * passed)
     }
 
+    /** Bottom of the letters without line or paragraph spacing, in chapter pixels. */
+    private fun inkBottom(line: Int): Float {
+        val bottom = spacing.bottom(layout, line)
+        val top = layout.getLineTop(line)
+        if (line == layout.lineCount - 1 || map.display.getOrNull(layout.getLineStart(line)) == '\uFFFC') return bottom.toFloat()
+        return top + (bottom - top) / style.lineSpacing
+    }
+
+    internal fun inkBottomAt(y: Int): Float = inkBottom(layout.getLineForVertical(y))
+
     /** What lies under the letters `start..end`, in the pixels of the chapter. */
-    private fun under(start: Int, end: Int): android.graphics.Path {
-        val path = android.graphics.Path()
+    private fun under(start: Int, end: Int): Path {
+        val path = Path()
         val first = layout.getLineForOffset(start)
-        val last = layout.getLineForOffset(end)
+        val last = layout.getLineForOffset(end - 1)
         val back = (first..last).any { layout.getParagraphDirection(it) != Layout.DIR_LEFT_TO_RIGHT } || (start until end).any(layout::isRtlCharAt)
-        if (back) return path.also { layout.getSelectionPath(start, end, it) }
         for (line in first..last) {
-            // Its height is left to Android: not every version counts the air between the lines to it.
-            val high = RectF()
-            android.graphics.Path().also { layout.getSelectionPath(layout.getLineStart(line), layout.getLineStart(line) + 1, it) }.computeBounds(high, true)
-            // An empty line has no letter: there Android tells of the next line as well.
-            if (high.height() <= 0f) high.set(0f, layout.getLineTop(line).toFloat(), 0f, layout.getLineBottom(line).toFloat())
-            high.bottom = min(high.bottom, layout.getLineBottom(line).toFloat())
-            val left = if (line == first) xOf(line, start) else 0f
-            val right = if (line == last) xOf(line, end) else style.pageWidth.toFloat()
-            if (right > left) path.addRect(left, high.top, right, high.bottom, android.graphics.Path.Direction.CW)
+            val from = layout.getLineStart(line)
+            val to = layout.getLineEnd(line)
+            if (from >= to || map.display[from] == '\uFFFC' || map.display[from] == '\n') continue
+            val top = layout.getLineTop(line).toFloat()
+            val bottom = inkBottom(line)
+            if (back) {
+                path.addRect(0f, top, style.pageWidth.toFloat(), bottom, Path.Direction.CW)
+                continue
+            }
+            val left = if (line == first) xOf(line, start) else layout.getLineLeft(line)
+            val right = when {
+                end < to -> xOf(line, end)
+                map.display[to - 1] == '\n' -> xOf(line, to - 1)
+                to == map.display.length -> xOf(line, to)
+                else -> style.pageWidth.toFloat()
+            }
+            if (right > left) path.addRect(left, top, right, bottom, Path.Direction.CW)
+        }
+        if (back) {
+            val native = Path()
+            layout.getSelectionPath(start, end, native)
+            path.op(native, Path.Op.INTERSECT)
         }
         return path
     }
@@ -413,7 +464,7 @@ class ChapterPages private constructor(
         if (letters == 0) return null
         val right = if (wider(line) != 0f) style.pageWidth.toFloat() else layout.getLineRight(line)
         // Under the letters that reach below the line, and never in the next one.
-        val foot = min(layout.getLineBaseline(line) + style.textSize * 0.34f, layout.getLineBottom(line) - 1f)
+        val foot = min(layout.getLineBaseline(line) + style.textSize * 0.34f, spacing.bottom(layout, line) - 1f)
         return LampLine(layout.getLineLeft(line), right, foot - top, letters)
     }
 
@@ -427,7 +478,8 @@ class ChapterPages private constructor(
     /** Where the lamp is when the text is read to this height of the chapter; between two paragraphs it waits at the next one. */
     fun lampAt(y: Float): LampSpot? {
         val under = layout.getLineForVertical(y.toInt().coerceIn(0, height))
-        lampLine(under, 0)?.let { return it.at((y - layout.getLineTop(under)) / (layout.getLineBottom(under) - layout.getLineTop(under)).coerceAtLeast(1)) }
+        val bottom = spacing.bottom(layout, under)
+        if (y < bottom) lampLine(under, 0)?.let { return it.at((y - layout.getLineTop(under)) / (bottom - layout.getLineTop(under)).coerceAtLeast(1)) }
         return (under + 1 until min(under + 9, layout.lineCount)).firstNotNullOfOrNull { lampLine(it, 0) }?.at(0f)
     }
 
@@ -440,7 +492,7 @@ class ChapterPages private constructor(
         val end = if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount
         val top = layout.getLineTop(first)
         val line = layout.getLineForVertical((top + y).toInt())
-        if (line < first || line >= end) return null
+        if (line < first || line >= end || y < 0 || top + y >= spacing.bottom(layout, line)) return null
         return letterAt(line, x.coerceIn(0f, style.pageWidth.toFloat()))
     }
 
@@ -496,7 +548,7 @@ class ChapterPages private constructor(
     private fun letters(line: Int, from: Int, to: Int): RectF {
         val left = if (layout.getLineStart(line) >= from) layout.getLineLeft(line) else xOf(line, from)
         val right = if (layout.getLineEnd(line) <= to) layout.getLineRight(line) else xOf(line, to)
-        return RectF(min(left, right), layout.getLineTop(line).toFloat(), maxOf(left, right), layout.getLineBottom(line).toFloat())
+        return RectF(min(left, right), layout.getLineTop(line).toFloat(), maxOf(left, right), inkBottom(line))
     }
 
     /** The picture at a displayed index, if the index is (next to) one. */
@@ -527,18 +579,13 @@ class ChapterPages private constructor(
     }
 
     /** Text between two displayed indices as the core has it (no added hyphens or names). */
-    fun selectedText(start: Int, end: Int): String {
-        val text = content.text
-        val from = text.offsetByCodePoints(0, map.toChars(start).coerceIn(0, map.chars))
-        val to = text.offsetByCodePoints(0, map.toChars(end).coerceIn(0, map.chars))
-        return text.substring(minOf(from, to), maxOf(from, to)).replace('￼', ' ').trim()
-    }
+    fun selectedText(start: Int, end: Int): String = map.selectedText(start, end)
 
     /** Offset of a displayed index in characters of the core. */
     fun charsAt(display: Int): Int = map.toChars(display)
 
     /** Highlight of a selection on one page, in the coordinates of that page. */
-    fun selectionPath(page: Int, start: Int, end: Int): android.graphics.Path? {
+    fun selectionPath(page: Int, start: Int, end: Int): Path? {
         if (page !in 0 until pageCount || start >= end) return null
         return under(start, end).apply { offset(0f, -layout.getLineTop(breaks[page]).toFloat()) }
     }
@@ -573,7 +620,7 @@ class ChapterPages private constructor(
     fun placeAtY(y: Float): Int {
         val at = y.toInt().coerceIn(0, height)
         var line = layout.getLineForVertical(at)
-        if (line + 1 < layout.lineCount && layout.getLineBottom(line) - at < at - layout.getLineTop(line)) line++
+        if (line + 1 < layout.lineCount && spacing.bottom(layout, line) - at < at - layout.getLineTop(line)) line++
         // A page never starts with an empty line: a place on one would open past itself.
         while (line + 1 < layout.lineCount && blank(layout, line)) line++
         return map.toChars(layout.getLineStart(line))
@@ -588,15 +635,17 @@ class ChapterPages private constructor(
     fun yOf(offset: Int): Int = layout.getLineTop(layout.getLineForOffset(map.toDisplay(offset)))
 
     /** Height of one line of text. */
-    val lineHeight: Int get() = if (layout.lineCount > 1) layout.getLineBottom(1) - layout.getLineTop(1) else layout.height
+    val lineHeight: Int get() = spacing.body
 
     /** Index in the displayed text under a point of the whole chapter. */
-    fun hitAbsolute(x: Float, y: Float): Int {
-        return letterAt(layout.getLineForVertical(y.toInt().coerceIn(0, height)), x.coerceIn(0f, style.pageWidth.toFloat()))
+    fun hitAbsolute(x: Float, y: Float): Int? {
+        val line = layout.getLineForVertical(y.toInt().coerceIn(0, height))
+        if (y < 0 || y >= spacing.bottom(layout, line)) return null
+        return letterAt(line, x.coerceIn(0f, style.pageWidth.toFloat()))
     }
 
     /** Highlight of a selection in chapter pixels. */
-    fun selectionPathAbsolute(start: Int, end: Int): android.graphics.Path? = if (start >= end) null else under(start, end)
+    fun selectionPathAbsolute(start: Int, end: Int): Path? = if (start >= end) null else under(start, end)
 
     /** Words between two character offsets of the chapter. */
     fun wordsBetween(from: Int, to: Int): Int {
@@ -606,14 +655,17 @@ class ChapterPages private constructor(
         return countWords(text, minOf(a, b), maxOf(a, b))
     }
 
+    internal fun pageBottom(page: Int): Int {
+        var last = (if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount) - 1
+        while (last > breaks[page] && blank(layout, last)) last--
+        return spacing.bottom(layout, last)
+    }
+
     /** `sign`: the colour of the signs of footnotes. */
     fun draw(canvas: Canvas, page: Int, color: Int, sign: Int = color) {
         if (page !in 0 until pageCount) return
-        val first = breaks[page]
-        var last = (if (page + 1 < pageCount) breaks[page + 1] else layout.lineCount) - 1
-        while (last > first && blank(layout, last)) last--
-        val top = layout.getLineTop(first)
-        val bottom = layout.getLineBottom(last)
+        val top = layout.getLineTop(breaks[page])
+        val bottom = pageBottom(page)
         layout.paint.color = color
         signs.colour = sign
         canvas.save()
@@ -706,18 +758,6 @@ class ChapterPages private constructor(
             // After the headings: what is small in one of them is small beside its large letters.
             val signs = SignColour()
             dress(text, content, map, style.font, signs)
-            // Space between paragraphs: the empty line between them gets its height.
-            if (style.paragraphSpacing != 1f) {
-                var at = shown.indexOf("\n\n")
-                while (at >= 0) {
-                    var blank = at + 1
-                    while (blank < shown.length && shown[blank] == '\n') {
-                        text.setSpan(GapSpan(style.paragraphSpacing), blank, blank + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        blank++
-                    }
-                    at = shown.indexOf("\n\n", blank)
-                }
-            }
             // Indent of the first line of every paragraph of text.
             if (style.indent > 0f) {
                 val width = (style.textSize * 0.62f * style.indent).roundToInt()
@@ -734,17 +774,6 @@ class ChapterPages private constructor(
                     start = end + 1
                 }
             }
-            // A picture line must fit on one page together with its spacing.
-            val pictureHeight = if (content.text == "\uFFFC") style.pageHeight - 2 else (style.pageHeight / style.lineSpacing).toInt() - 2
-            for (image in content.images) {
-                val at = map.toDisplay(image.offset.toInt())
-                if (at < text.length && text[at] == '￼') {
-                    text.setSpan(
-                        PictureSpan(image, style.pageWidth, pictureHeight, style.density),
-                        at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                    )
-                }
-            }
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 textSize = style.textSize
                 typeface = Fonts.typeface(style.font)
@@ -755,9 +784,19 @@ class ChapterPages private constructor(
                     Locale.getDefault()
                 }
             }
+            val spacing = LineSpacing(map, style, paint.fontMetricsInt.let { it.descent - it.ascent })
+            for (image in content.images) {
+                val at = map.toDisplay(image.offset.toInt())
+                if (at < text.length && text[at] == '\uFFFC') {
+                    text.setSpan(
+                        PictureSpan(image, style.pageWidth, spacing.pictureLimit(at), style.density),
+                        at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                }
+            }
+            if (text.isNotEmpty()) text.setSpan(spacing, 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             val layout = StaticLayout.Builder
                 .obtain(text, 0, text.length, paint, style.pageWidth)
-                .setLineSpacing(0f, style.lineSpacing)
                 .setIncludePad(false)
                 .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
                 .setHyphenationFrequency(
@@ -770,20 +809,20 @@ class ChapterPages private constructor(
                 )
                 .build()
 
-            val canonical = forward(layout, map, 0, style.pageHeight)
+            val canonical = forward(layout, map, spacing, 0, style.pageHeight)
             if (anchor == null || anchor <= 0) {
-                return ChapterPages(index, content, style, layout, map, signs, canonical.toIntArray(), -1, headed)
+                return ChapterPages(index, content, style, layout, map, spacing, signs, canonical.toIntArray(), -1, headed)
             }
             var line = layout.getLineForOffset(map.toDisplay(anchor))
             while (line < layout.lineCount - 1 && blank(layout, line)) line++
             val known = canonical.binarySearch(line)
             if (known >= 0) {
                 // The anchor already is a page start of the natural paging.
-                return ChapterPages(index, content, style, layout, map, signs, canonical.toIntArray(), known, headed)
+                return ChapterPages(index, content, style, layout, map, spacing, signs, canonical.toIntArray(), known, headed)
             }
-            val before = backward(layout, map, line, style.pageHeight)
-            val breaks = before + forward(layout, map, line, style.pageHeight)
-            return ChapterPages(index, content, style, layout, map, signs, breaks.toIntArray(), before.size, headed)
+            val before = backward(layout, map, spacing, line, style.pageHeight)
+            val breaks = before + forward(layout, map, spacing, line, style.pageHeight)
+            return ChapterPages(index, content, style, layout, map, spacing, signs, breaks.toIntArray(), before.size, headed)
         }
 
         private const val NBSP = '\u00A0'
@@ -849,7 +888,7 @@ class ChapterPages private constructor(
         }
 
         /** Page starts from `from` to the end of the chapter. */
-        private fun forward(layout: Layout, map: TextMap, from: Int, height: Int): List<Int> {
+        private fun forward(layout: Layout, map: TextMap, spacing: LineSpacing, from: Int, height: Int): List<Int> {
             val starts = ArrayList<Int>()
             val count = layout.lineCount
             var line = from
@@ -857,7 +896,7 @@ class ChapterPages private constructor(
                 starts.add(line)
                 val top = layout.getLineTop(line)
                 var end = line
-                while (end + 1 < count && layout.getLineBottom(end + 1) - top <= height) end++
+                while (end + 1 < count && spacing.bottom(layout, end + 1) - top <= height) end++
                 // A word is not split between two pages when a line or two can
                 // be moved to the next page instead.
                 var moved = 0
@@ -868,8 +907,7 @@ class ChapterPages private constructor(
                     moved++
                 }
                 line = end + 1
-                // The empty line between paragraphs belongs to the page that
-                // ends there, so no page starts with an empty row.
+                // Skip any remaining whitespace at the edge of the source.
                 while (line < count && blank(layout, line)) line++
             }
             if (starts.isEmpty()) starts.add(0)
@@ -877,12 +915,12 @@ class ChapterPages private constructor(
         }
 
         /** Page starts covering the lines before `before`, filled from the end. */
-        private fun backward(layout: Layout, map: TextMap, before: Int, height: Int): List<Int> {
+        private fun backward(layout: Layout, map: TextMap, spacing: LineSpacing, before: Int, height: Int): List<Int> {
             val starts = ArrayList<Int>()
             var end = before - 1
             while (end >= 0 && blank(layout, end)) end--
             while (end >= 0) {
-                val bottom = layout.getLineBottom(end)
+                val bottom = spacing.bottom(layout, end)
                 var start = end
                 while (start > 0 && bottom - layout.getLineTop(start - 1) <= height) start--
                 while (start < end && blank(layout, start)) start++

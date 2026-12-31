@@ -93,6 +93,8 @@ private fun lightIn(light: LightChoice): String = when (light) {
     LightChoice.Dusk -> t("app.settings.light.dusk.in")
     LightChoice.Lilac -> t("app.settings.light.lilac.in")
     LightChoice.Ember -> t("app.settings.light.ember.in")
+    LightChoice.Moon -> t("app.settings.light.moon.in")
+    LightChoice.Pearl -> t("app.settings.light.pearl.in")
 }
 
 internal fun modeTold(mode: ThemeMode): String = when (mode) {
@@ -118,6 +120,8 @@ private fun marginsIn(margins: Float): String = when {
 internal fun controlTold(scroll: Boolean, turn: TurnStyle): String = if (scroll) t("app.settings.mode.scroll") else t("app.settings.control.now", "turn" to when (turn) {
     TurnStyle.Curl -> t("app.settings.turn.curl.in")
     TurnStyle.Slide -> t("app.settings.turn.slide.in")
+    TurnStyle.Cover -> t("app.settings.turn.cover.in")
+    TurnStyle.Lift -> t("app.settings.turn.lift.in")
     TurnStyle.Fade -> t("app.settings.turn.fade.in")
     TurnStyle.None -> t("app.settings.turn.none.in")
 })
@@ -125,6 +129,8 @@ internal fun controlTold(scroll: Boolean, turn: TurnStyle): String = if (scroll)
 internal fun turnTold(turn: TurnStyle): String = when (turn) {
     TurnStyle.Curl -> t("app.settings.turn.curl")
     TurnStyle.Slide -> t("app.settings.turn.slide")
+    TurnStyle.Cover -> t("app.settings.turn.cover")
+    TurnStyle.Lift -> t("app.settings.turn.lift")
     TurnStyle.Fade -> t("app.settings.turn.fade")
     TurnStyle.None -> t("app.settings.turn.none")
 }

@@ -41,7 +41,9 @@ enum class LightChoice(val key: String, /** A row of [PALETTES]; null: the one o
     Forest("forest", 5),
     Dusk("dusk", 8),
     Lilac("lilac", 10),
-    Ember("ember", 2);
+    Ember("ember", 2),
+    Moon("moon", 7),
+    Pearl("pearl", 9);
 
     val label: String get() = pick("app.charts.lights", ordinal)
 }
@@ -54,8 +56,8 @@ internal fun nightOf(theme: Theme, dark: Boolean, book: Int): Night {
     val palette = theme.light.palette ?: book
     return when {
         theme.eink -> Night.ink(dark)
-        dark -> Night.dark(palette, theme.black)
-        else -> Night.light(palette)
+        dark -> Night.dark(palette, theme.black, theme.light)
+        else -> Night.light(palette, theme.light)
     }
 }
 

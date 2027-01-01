@@ -25,8 +25,6 @@ pub const LARGEST: f32 = 32.;
 
 /// Fewer letters than this in a line of one of two pages are too few for words of ten: then one page is better.
 const LETTERS: f32 = 40.;
-/// Between paragraphs without an indent: something has to say where one begins.
-const APART: f32 = 0.5;
 
 /// Where the pages of a type stand in the window, and how large they are.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -79,12 +77,12 @@ impl Type {
 
     /// Room between two paragraphs, in lines.
     pub fn apart(&self) -> f32 {
-        if self.indent || self.space > 0. { self.space } else { APART }
+        self.space.clamp(0., 2.5)
     }
 
     /// From line to line.
     pub fn step(&self) -> f32 {
-        (self.size * self.line).round()
+        self.size * self.line.clamp(1.3, 2.2)
     }
 
     /// Pages beside each other. Two where there is room for them: not in a window that is as high as wide, and not with letters so large
@@ -704,9 +702,11 @@ mod tests {
     }
 
     #[test]
-    fn a_paragraph_is_always_seen_to_begin() {
+    fn spacing_is_independent_of_indentation() {
         let letters = |indent: bool, space: f32| Type { indent, space, ..Type::default() }.apart();
-        assert_eq!((letters(true, 0.), letters(true, 0.5), letters(false, 1.), letters(false, 0.)), (0., 0.5, 1., APART));
+        assert_eq!((letters(true, 0.), letters(true, 0.5), letters(false, 1.), letters(false, 0.)), (0., 0.5, 1., 0.));
+        let pitch = |line| Type { line, ..Type::default() }.step();
+        assert!((pitch(1.61) - pitch(1.60) - 0.19).abs() < 0.001);
         let other = Type { paper: Sort::Day, turn: Turn::Fade, ..Type::default() };
         assert!(other.is_usual() && !Type { hyphens: false, ..other.clone() }.is_usual() && other.usual() == other);
     }

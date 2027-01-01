@@ -197,7 +197,7 @@ class Settings(context: Context) {
     private val goalNumber = Whole("daily_goal", 30, 0..600)
     private val touchedFlag = Flag(STATS_TOUCHED, false)
     private val pulledFlag = Flag(SHELF_TOUCHED, false)
-    private val spacingNumber = Amount("line_spacing", 1.45f, 1.1f..2.2f)
+    private val spacingNumber = Amount("line_spacing", 1.45f, 1f..2.2f)
     private val marginNumber = Amount("margins", 1f, 0.3f..2.5f)
     private val gutterNumber = Amount("gutter", 1f, 0.2f..3f)
     private val edgeNumber = Amount("top_bottom", 1f, 0.6f..2.5f)

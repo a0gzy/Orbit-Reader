@@ -161,6 +161,56 @@ pub enum Width {
 }
 
 #[derive(Clone, Copy)]
+pub enum Spacing {
+    Lines,
+    Paragraphs,
+}
+
+impl Spacing {
+    pub const ALL: [Self; 2] = [Self::Lines, Self::Paragraphs];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Lines => "settings.lines",
+            Self::Paragraphs => "settings.paragraphGap",
+        }
+    }
+
+    // Work in integer ticks so the slider and the two buttons agree.
+    pub fn range(self) -> (i32, i32) {
+        match self {
+            Self::Lines => (130, 220),
+            Self::Paragraphs => (0, 50),
+        }
+    }
+
+    pub fn value(self, page: &Page) -> f32 {
+        match self {
+            Self::Lines => page.line,
+            Self::Paragraphs => page.space,
+        }
+    }
+
+    pub fn tick(self, page: &Page) -> i32 {
+        let (min, max) = self.range();
+        let ticks = match self {
+            Self::Lines => page.line * 100.,
+            Self::Paragraphs => page.space * 20.,
+        };
+        (ticks.round() as i32).clamp(min, max)
+    }
+
+    pub fn set(self, page: &mut Page, tick: i32) {
+        let (min, max) = self.range();
+        let tick = tick.clamp(min, max) as f32;
+        match self {
+            Self::Lines => page.line = tick / 100.,
+            Self::Paragraphs => page.space = tick / 20.,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub enum PageMargin {
     Side,
     Vertical,

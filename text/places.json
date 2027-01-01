@@ -20,6 +20,7 @@
     "ui.to.book": [140, 14, "Medium"],
     "settings.size": [128, 16, "SemiBold"],
     "settings.lines": [128, 16, "SemiBold"],
+    "settings.paragraphGap": [150, 16, "SemiBold"],
     "settings.root": [164, 16, "SemiBold"],
     "settings.black.about": [554, 15, "Medium"],
     "settings.look": [164, 18, "Bold"],
@@ -63,10 +64,6 @@
     "settings, pages": {
       "room": 376, "fixed": 106,
       "words": [["ui.pages", 16, "SemiBold"], ["settings.auto", 15, "Bold"], ["settings.one", 15, "Bold"], ["settings.two", 15, "Bold"]]
-    },
-    "settings, paragraphs": {
-      "room": 376, "fixed": 78,
-      "words": [["settings.paragraphs", 16, "SemiBold"], ["settings.indent", 15, "Bold"], ["settings.space", 15, "Bold"]]
     },
     "settings, just the page": {
       "room": 400, "fixed": 134,

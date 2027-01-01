@@ -61,13 +61,10 @@ impl Layout {
         Face { family: self.family.clone(), weight: self.weight, bold: self.bold, lining: false }
     }
 
-    /// The space between paragraphs in steps of a grid, and how many of them make a row: quarters are fine enough for everybody.
+    /// One slider tick is a twentieth of a row. Keep the usual zero-gap grid simple.
     fn apart(&self) -> (u16, u16) {
-        match (self.space.clamp(0., 3.) * 4.).round() as u16 {
-            quarters if quarters % 4 == 0 => (quarters / 4, 1),
-            quarters if quarters % 2 == 0 => (quarters / 2, 2),
-            quarters => (quarters, 4),
-        }
+        let ticks = (self.space.clamp(0., 3.) * 20.).round() as u16;
+        if ticks == 0 { (0, 1) } else { (ticks, 20) }
     }
 
     /// A line of a verse stands further to the right than a paragraph, also where paragraphs have no indent.
@@ -293,8 +290,6 @@ struct Plan {
     drafts: Vec<Draft>,
     pages: Vec<pages::PageParts>,
     grid: Grid,
-    /// Which drafts have room above them.
-    apart: Vec<bool>,
     plates: Vec<Plate>,
     cap: Option<Cap>,
     /// Rows of the first page that stay free, and whether a title goes there.
@@ -426,19 +421,7 @@ impl<'a> Setter<'a> {
             // In the middle of the page.
             opened = (rows - pages::filled(&pages[0], steps).end.div_ceil(steps) as usize) / 2;
         }
-        let apart = items.iter().map(|item| item.above > 0).collect();
-        Some(Plan { drafts, pages, grid, apart, plates, cap, opened, titled: opening > 0. })
-    }
-
-    /// Where paragraphs stand apart, what is left at the foot of a page goes between them: facing pages end at the same height again.
-    /// So much more is above every paragraph of this page, in rows.
-    fn stretched(&self, plan: &Plan, page: usize) -> f32 {
-        let (parts, steps) = (&plan.pages[page], plan.grid.parts);
-        let rows = if page == 0 { plan.grid.first } else { plan.grid.rows };
-        let free = rows as f32 - pages::filled(parts, steps).end as f32 / steps as f32;
-        let gaps = parts.iter().skip(1).filter(|part| plan.apart[part.item as usize]).count() as f32;
-        let last = page + 1 == plan.pages.len();
-        if self.layout.space <= 0. || last || gaps == 0. || free / gaps > 0.4 { 0. } else { free / gaps }
+        Some(Plan { drafts, pages, grid, plates, cap, opened, titled: opening > 0. })
     }
 
     fn finish(&self, mut plan: Plan, chapter: usize) -> Set {
@@ -459,11 +442,8 @@ impl<'a> Setter<'a> {
         };
         for (n, parts) in plan.pages.iter().enumerate() {
             let from = out.rows.len() as u32;
-            let (mut at, more) = (if n == 0 { plan.opened as f32 } else { 0. }, self.stretched(&plan, n));
-            for (k, part) in parts.iter().enumerate() {
-                if k > 0 && plan.apart[part.item as usize] {
-                    at += more;
-                }
+            let at = if n == 0 { plan.opened as f32 } else { 0. };
+            for part in parts {
                 let cap = plan.cap.as_ref().filter(|_| part.item == 0);
                 self.place(&plan.drafts[part.item as usize], part, at + part.at as f32 / plan.grid.parts as f32, cap, &mut out);
             }
@@ -1155,6 +1135,31 @@ mod tests {
     }
 
     #[test]
+    fn line_and_paragraph_advances_are_constant_across_pages() {
+        let paragraph = "A quiet morning by the river. ".repeat(12);
+        let source = Source { text: vec![paragraph; 34].join("\n\n"), ..Default::default() };
+        for gap in [0., 0.05, 0.1, 0.35, 0.6, 1.15, 2.5] {
+            for line in [28., 28.2, 32.4] {
+                let layout = Layout { line, space: gap, ..layout(440., 680., 2) };
+                let set = all(&source, &layout, 0.);
+                let mut gaps = 0;
+                for sheet in &set.sheets {
+                    let rows = &set.rows[sheet.rows.start as usize..sheet.rows.end as usize];
+                    assert_eq!(rows[0].at, 0.);
+                    for pair in rows.windows(2) {
+                        let start = pair[1].chars.start as usize;
+                        let between = set.chars[start - 1] == '\n';
+                        gaps += between as usize;
+                        let expected = 1. + if between { gap } else { 0. };
+                        assert!((pair[1].at - pair[0].at - expected).abs() < 0.0001);
+                    }
+                }
+                assert!(gaps > 0);
+            }
+        }
+    }
+
+    #[test]
     fn every_character_is_on_one_page_in_order() {
         let source = story(120);
         for (width, height) in [(500., 594.), (447., 588.), (260., 300.), (900., 700.), (120., 200.)] {
@@ -1195,7 +1200,7 @@ mod tests {
     }
 
     #[test]
-    fn paragraphs_that_stand_apart_fill_their_pages_to_the_foot() {
+    fn paragraphs_keep_their_spacing_and_leave_the_remainder_at_the_foot() {
         let layout = Layout { indent: 0., space: 0.5, ..layout(500., 594., 2) };
         let set = all(&story(120), &layout, 0.);
         let ends: Vec<f32> = set.sheets[..set.sheets.len() - 1]
@@ -1205,8 +1210,9 @@ mod tests {
                 last.at + last.tall as f32
             })
             .collect();
-        let full = ends.iter().filter(|end| (*end - 18.).abs() < 0.01).count();
-        assert!(full * 10 >= ends.len() * 8, "{full} of {}: {ends:?}", ends.len());
+        assert!(ends.iter().all(|end| (end * 2.).fract() == 0.), "{ends:?}");
+        let free: f32 = ends.iter().map(|end| layout.rows() as f32 - end).sum();
+        assert!(free <= ends.len() as f32, "{free} rows free on {} pages: {ends:?}", ends.len());
     }
 
     #[test]

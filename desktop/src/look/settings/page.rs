@@ -3,11 +3,10 @@ use super::{
     parts::{gap, line},
     *,
 };
-use crate::prefs::{Columns, Page, PageMargin, Paper as Sort, Turn};
+use crate::prefs::{Columns, Page, PageMargin, Paper as Sort, Spacing, Turn};
 
 const COLUMNS: [(&str, Columns); 3] = [("settings.auto", Columns::Auto), ("settings.one", Columns::One), ("settings.two", Columns::Two)];
 const TURNS: [(&str, Turn); 3] = [("settings.slide", Turn::Slide), ("settings.fade", Turn::Fade), ("settings.still", Turn::Still)];
-const PARAGRAPHS: [(&str, bool); 2] = [("settings.indent", true), ("settings.space", false)];
 const PAPERS: [(Sort, &str); 5] = [
     (Sort::Window, "reader.paper.window"),
     (Sort::Night, "reader.paper.night"),
@@ -15,11 +14,8 @@ const PAPERS: [(Sort, &str); 5] = [
     (Sort::Day, "reader.paper.day"),
     (Sort::Warm, "reader.paper.warm"),
 ];
-/// Sizes of the letters, and the distance of the lines as a share of them.
+/// Sizes of the letters.
 const SIZES: (f32, f32) = (14., 32.);
-const LINES: (f32, f32) = (1.3, 2.2);
-/// Between paragraphs without an indent, in lines.
-const SPACE: f32 = 0.6;
 /// A face in the row, and in the list of those of Windows.
 const CHIP: (f32, f32) = (88., 84.);
 const ROW: f32 = 38.;
@@ -141,14 +137,16 @@ impl Settings {
             Self::set_page(cx, |page| page.size = size);
         });
         let size = div().flex().items_center().gap(px(12.)).child(size).child(number(numbers::decimal(page.size)));
-        let lines = self.slider("lines", along(LINES, page.line), 170., c, cx, |_, share, cx| {
-            let line = ((LINES.0 + share * (LINES.1 - LINES.0)) * 20.).round() / 20.;
-            Self::set_page(cx, |page| page.line = line);
+        let spacing = Spacing::ALL.map(|kind| {
+            let (min, max) = kind.range();
+            let share = (kind.tick(&page) - min) as f32 / (max - min) as f32;
+            let slider = self.slider(kind.key(), share, 170., c, cx, move |_, share, cx| {
+                Self::set_page(cx, |page| kind.set(page, min + (share * (max - min) as f32).round() as i32));
+            });
+            let control = div().flex().items_center().gap(px(12.)).child(slider).child(number(numbers::decimals(kind.value(&page), 2)));
+            line(t(kind.key()), control, c)
         });
-        let lines = div().flex().items_center().gap(px(12.)).child(lines).child(number(numbers::decimals(page.line, 2)));
-        let paragraphs = self.choice("paragraphs", page.indent, &PARAGRAPHS, c, cx, |_, indent, cx| {
-            Self::set_page(cx, |page| (page.indent, page.space) = (indent, if indent { 0. } else { SPACE }));
-        });
+        let indent = self.toggle("indent", ("reader.indent", None), page.indent, c, |prefs, on| prefs.page.indent = on);
         let straight = self.toggle("justify", ("settings.justify", None), page.justify, c, |prefs, on| prefs.page.justify = on);
         let hyphens = self.toggle("hyphens", ("settings.hyphens", None), page.hyphens, c, |prefs, on| prefs.page.hyphens = on);
         let margins = PageMargin::ALL.map(|margin| {
@@ -172,9 +170,9 @@ impl Settings {
         div()
             .child(self.row_of_faces(&page, c, window, cx))
             .child(line(t("settings.size"), size, c).mt(px(8.)))
-            .child(line(t("settings.lines"), lines, c))
+            .children(spacing)
             .child(gap(c))
-            .child(line(t("settings.paragraphs"), paragraphs, c))
+            .child(indent)
             .child(straight)
             .child(hyphens)
             .child(gap(c))
@@ -249,6 +247,14 @@ mod tests {
     #[test]
     fn a_slider_ends_at_its_values() {
         assert_eq!((along(SIZES, 14.), along(SIZES, 32.), along(SIZES, 90.)), (0., 1., 1.));
-        assert!((along(LINES, 1.75) - 0.5).abs() < 1e-5);
+        for kind in Spacing::ALL {
+            let (min, max) = kind.range();
+            let mut page = Page::default();
+            for tick in min..=max {
+                kind.set(&mut page, tick);
+                assert_eq!(kind.tick(&page), tick);
+                assert!(page.indent);
+            }
+        }
     }
 }

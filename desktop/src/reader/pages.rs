@@ -144,8 +144,10 @@ fn expand(items: &[Item], start: Start, way: &Way, grid: Grid, table: &mut Vec<V
     let lines = |room: u16| room as f32 / parts as f32;
     let right = grid.columns > 1 && way.number % 2 == 1;
     let turns = grid.columns == 1 || right;
-    let width = room as usize + 1;
-    // `table[n][used]`: the best way to have the items from `first` to `first + n` whole on this page, so much of it filled.
+    // All choices for an item use whole rows and have the same gap. The fractional
+    // part is fixed for each prefix, so one cell per whole row is sufficient.
+    let width = (room / parts) as usize + 1;
+    let mut fraction = 0;
     let mut ends: Vec<(Start, f32, u16, usize, u16, Option<Part>)> = Vec::new();
     let uneven = |free: u16| if right { 9. * lines(free.abs_diff(way.free)) } else { 0. };
     let mut n = 0;
@@ -158,13 +160,13 @@ fn expand(items: &[Item], start: Start, way: &Way, grid: Grid, table: &mut Vec<V
         table[n].resize(width, NONE);
         let item = &items[index];
         let mut any = false;
-        for used in 0..=room {
+        let above = if n == 0 { 0 } else { item.above };
+        for used in (fraction..=room).step_by(parts as usize) {
             // What stood on the page before this item.
-            let base = if n == 0 { if used == 0 { 0. } else { break } } else { table[n - 1][used as usize].cost };
+            let base = if n == 0 { if used == 0 { 0. } else { break } } else { table[n - 1][(used / parts) as usize].cost };
             if !base.is_finite() {
                 continue;
             }
-            let above = if n == 0 { 0 } else { item.above };
             let edge = if n == 0 && item.inner { 45. } else { 0. };
             for (o, choice) in item.options.iter().enumerate() {
                 if n == 0 && row > 0 && o != option as usize {
@@ -173,8 +175,9 @@ fn expand(items: &[Item], start: Start, way: &Way, grid: Grid, table: &mut Vec<V
                 let (from, own) = if n == 0 && row > 0 { (row, 0.) } else { (0, choice.cost + edge) };
                 let rows = choice.rows - from;
                 let cost = base + own;
-                if used + above + rows * parts <= room {
-                    let cell = &mut table[n][(used + above + rows * parts) as usize];
+                let fits = room.saturating_sub(used + above) / parts;
+                if rows <= fits {
+                    let cell = &mut table[n][((used + above) / parts + rows) as usize];
                     if cost < cell.cost {
                         *cell = Cell { cost, option: o as u8, used };
                     }
@@ -182,7 +185,6 @@ fn expand(items: &[Item], start: Start, way: &Way, grid: Grid, table: &mut Vec<V
                 }
                 // Cut inside: the page is full, or nearly.
                 if !item.whole {
-                    let fits = room.saturating_sub(used + above) / parts;
                     for here in (fits.saturating_sub(2)..=fits).rev().filter(|k| *k >= 1 && *k < rows) {
                         let free = room - used - above - here * parts;
                         let at = from + here;
@@ -197,8 +199,9 @@ fn expand(items: &[Item], start: Start, way: &Way, grid: Grid, table: &mut Vec<V
             break;
         }
         let last = index + 1 == items.len();
-        for used in 1..=room {
-            let cost = table[n][used as usize].cost;
+        fraction = (fraction + above) % parts;
+        for used in (fraction..=room).step_by(parts as usize) {
+            let cost = table[n][(used / parts) as usize].cost;
             if !cost.is_finite() {
                 continue;
             }
@@ -249,7 +252,7 @@ fn expand(items: &[Item], start: Start, way: &Way, grid: Grid, table: &mut Vec<V
         let (mut n, mut used) = (whole, used);
         while n > 0 {
             n -= 1;
-            let cell = table[n][used as usize];
+            let cell = table[n][(used / parts) as usize];
             let index = first as usize + n;
             let from = if n == 0 { row } else { 0 };
             let to = items[index].options[cell.option as usize].rows;
@@ -344,7 +347,7 @@ mod tests {
 
     #[test]
     fn paragraphs_stand_apart_by_a_part_of_a_line() {
-        for (parts, above) in [(1, 1), (2, 1), (4, 1), (4, 3)] {
+        for (parts, above) in [(1, 1), (2, 1), (4, 1), (4, 3), (20, 5), (20, 10), (20, 15)] {
             let items: Vec<Item> = (0..150).map(|n| Item { above, ..text(&[([1, 2, 5, 3, 9, 4, 7][n % 7], 0.)]) }).collect();
             for columns in [1, 2] {
                 let pages = super::pages(&items, Grid { rows: 18, first: 13, columns, parts });
@@ -357,6 +360,25 @@ mod tests {
                 }
                 let free: u16 = pages[1..pages.len() - 1].iter().map(|p| 18 * parts - filled(p, parts).end).sum();
                 assert!(f32::from(free) <= pages.len() as f32 * 1.4 * f32::from(parts), "{parts} parts: {free} free on {}", pages.len());
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_gaps_survive_line_choices_and_page_breaks() {
+        let parts = 20;
+        for above in 0..=50 {
+            let items: Vec<Item> =
+                (0..100).map(|n| Item { above: if n % 7 == 0 { 0 } else { above }, ..text(&[(4, 0.), (3, 10.), (5, 12.)]) }).collect();
+            let pages = super::pages(&items, Grid { rows: 18, first: 13, columns: 2, parts });
+            check_parts(&items, &pages, 18, parts);
+            assert!(filled(&pages[0], parts).end <= 13 * parts);
+            for page in pages {
+                assert_eq!(page[0].at, 0);
+                for pair in page.windows(2) {
+                    let end = pair[0].at + (pair[0].to - pair[0].from) * parts;
+                    assert_eq!(pair[1].at - end, items[pair[1].item as usize].above);
+                }
             }
         }
     }

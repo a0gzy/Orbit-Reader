@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     app::Topic,
     book::letters::fold,
-    prefs::{Columns, PageMargin, Width},
+    prefs::{Columns, PageMargin, Spacing, Width},
 };
 
 /// Height of a line in the contents, of a bookmark, of a found place.
@@ -695,14 +695,7 @@ impl Reading {
             (INDENT, "reader.indent", letters.indent, |letters, on| letters.indent = on),
         ];
         let switches = div().flex().gap(px(3.)).children(switches.into_iter().enumerate().map(switch));
-        /// Shares of the size, and the widths, in the order of their signs.
-        const STEPS: [f32; 3] = [1.52, 33. / 19., 1.98];
         const WIDE: [Width; 3] = [Width::Narrow, Width::Normal, Width::Wide];
-        const LINES: [(&str, &str); 3] = [
-            ("M4 5H16M4 8.3H16M4 11.7H16M4 15H16", "reader.lines.0"),
-            ("M4 5H16M4 10H16M4 15H16", "reader.lines.1"),
-            ("M4 4H16M4 16H16", "reader.lines.2"),
-        ];
         const WIDTHS: [(&str, &str); 3] = [
             ("M7.5 5H12.5M7.5 8.3H12.5M7.5 11.7H12.5M7.5 15H12.5", "reader.width.0"),
             ("M5 5H15M5 8.3H15M5 11.7H15M5 15H15", "reader.width.1"),
@@ -717,19 +710,17 @@ impl Reading {
         const COLUMNS: [Columns; 3] = [Columns::Auto, Columns::One, Columns::Two];
         // The line stays when there is nothing to undo: the sheet stands on the bar, and all above it would move.
         let foot = div().mt(px(12.)).h(px(32.)).flex().items_center().justify_center();
-        let near = |step: &f32| (step - letters.line).abs();
-        let lines = (0..STEPS.len()).min_by(|&a, &b| near(&STEPS[a]).total_cmp(&near(&STEPS[b]))).unwrap_or(1);
         let width = WIDE
             .iter()
             .position(|&width| PageMargin::Side.get(&Type { width, ..Type::default() }) == PageMargin::Side.get(&letters))
             .unwrap_or(usize::MAX);
-        let margins = PageMargin::ALL.map(|margin| {
-            let value = margin.get(&letters);
-            let (min, max) = margin.bounds();
+        type Adjust = Rc<dyn Fn(&mut Type, i32)>;
+        let adjust_row = |key: &'static str, text: SharedString, value: i32, (min, max): (i32, i32), step: i32, set: Adjust| {
             let adjust = |more: bool| {
-                let next = if more { value + 8 } else { value - 8 };
+                let next = if more { value + step } else { value - step };
+                let set = set.clone();
                 let button = paper
-                    .press((margin.key(), more as usize))
+                    .press((key, more as usize))
                     .w(px(42.))
                     .h(px(34.))
                     .rounded(px(17.))
@@ -738,7 +729,7 @@ impl Reading {
                 if (more && value == max) || (!more && value == min) {
                     button.opacity(0.35)
                 } else {
-                    button.on_click(cx.listener(move |this, _, _, cx| this.change_type(|page| margin.set(page, next), cx)))
+                    button.on_click(cx.listener(move |this, _, _, cx| this.change_type(|page| set(page, next), cx)))
                 }
             };
             let controls = div()
@@ -747,9 +738,19 @@ impl Reading {
                 .rounded(px(17.))
                 .bg(paper.floor.opacity(0.6))
                 .child(adjust(false))
-                .child(figure(20., 24., value.to_string()).w(px(54.)).text_center())
+                .child(figure(20., 24., text).w(px(54.)).text_center())
                 .child(adjust(true));
-            div().mt(px(8.)).flex().items_center().justify_between().child(say(600., 15., 19., t(margin.key()))).child(controls)
+            div().mt(px(8.)).flex().items_center().justify_between().child(say(600., 15., 19., t(key))).child(controls)
+        };
+        let spacing = Spacing::ALL.map(|kind| {
+            let set = Rc::new(move |page: &mut Type, tick| kind.set(page, tick));
+            adjust_row(kind.key(), numbers::decimals(kind.value(&letters), 2), kind.tick(&letters), kind.range(), 1, set)
+        });
+        let margins = PageMargin::ALL.map(|margin| {
+            let value = margin.get(&letters);
+            let (min, max) = margin.bounds();
+            let set = Rc::new(move |page: &mut Type, next: i32| margin.set(page, next as u16));
+            adjust_row(margin.key(), value.to_string().into(), value.into(), (min.into(), max.into()), 8, set)
         });
         let columns = COLUMNS.iter().position(|columns| *columns == letters.columns).unwrap_or(0);
         let foot = if letters.is_usual() {
@@ -765,7 +766,7 @@ impl Reading {
             .p(px(18.))
             .child(div().flex().gap(px(8.)).children(faces.into_iter().enumerate().map(face)))
             .child(self.size_slider(cx))
-            .child(choice("ui.lines", lines, &LINES, |letters, n| letters.line = STEPS[n]))
+            .children(spacing)
             .child(choice("reader.width", width, &WIDTHS, |letters, n| {
                 letters.width = WIDE[n];
                 letters.side = None;

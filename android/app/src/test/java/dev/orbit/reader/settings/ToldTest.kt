@@ -175,6 +175,20 @@ class ToldTest {
     }
 
     @Test
+    fun fineSpacingWorksOnTheRailAndOnBothButtons() {
+        for (steps in listOf(LINES, PARAGRAPHS)) {
+            val ticks = if (steps === LINES) 120 else 50
+            for (i in 0..ticks) {
+                fun expected(tick: Int) = if (steps === LINES) (100 + tick) / 100f else tick / 20f
+                val value = expected(i)
+                assertEquals(value, steps.at(steps.share(value)), 0f)
+                assertEquals(expected((i + 1).coerceAtMost(ticks)), steps.next(value, true), 0f)
+                assertEquals(expected((i - 1).coerceAtLeast(0)), steps.next(value, false), 0f)
+            }
+        }
+    }
+
+    @Test
     fun aSliderGoesFromStepToStep() {
         val lines = Steps(1.1f, 2.2f, 0.05f, usual = 1.45f)
         assertEquals(1.1f, lines.at(0f), 0f)

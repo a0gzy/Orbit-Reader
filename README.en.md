@@ -205,8 +205,9 @@ program with a short guide and the licences.
 - **Full screen:** maximising the window or pressing F11 scales the spread as a whole,
   keeping the same line breaks and page numbers.
 - **A page to your taste:** fonts that come with the program and those of your Windows,
-  letter size, line spacing, paragraphs, margins, column gap, hyphenation, page turning, five
-  kinds of paper. A living page of your book stands beside the settings.
+  letter size, margins, column gap, hyphenation, page turning, five kinds of paper. In the
+  Text menu, adjust line spacing in steps of 0.01 and paragraph spacing in steps of 0.05.
+  First-line indentation is independent. Page settings have sliders and a live preview.
 - **The end of a book:** the ring closes, every evening you spent with the book rises on
   the horizon, and the next volume waits beside it.
 - **Statistics** from all devices: today, week, month, year and all time. Days, hours of

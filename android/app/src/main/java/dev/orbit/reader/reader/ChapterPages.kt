@@ -47,10 +47,10 @@ data class PageStyle(
 )
 
 /** Android's global spacing multiplier would also multiply a picture's entire height. */
-internal class LineSpacing(private val map: TextMap, private val style: PageStyle, bodyHeight: Int) :
-    android.text.style.LineHeightSpan {
-    val body = (bodyHeight * style.lineSpacing).roundToInt()
-    private val gap = (body * style.paragraphSpacing).roundToInt()
+internal class LineSpacing(private val map: TextMap, private val style: PageStyle, private val bodyHeight: Int) {
+    private val advance = bodyHeight * style.lineSpacing
+    val body = advance.roundToInt()
+    private val gap = (advance * style.paragraphSpacing).roundToInt()
 
     private fun gapAfter(end: Int) = if (map.paragraphEndsAt(end)) gap else 0
 
@@ -59,34 +59,52 @@ internal class LineSpacing(private val map: TextMap, private val style: PageStyl
         // a quarter of the page. Covers and consecutive plates get the whole page.
         val text = map.display
         if (at < 2 || text[at - 1] != '\n' || text[at - 2] == '\uFFFC') return style.pageHeight
-        return style.pageHeight - (body + gapAfter(at)).coerceAtMost(style.pageHeight / 4)
+        return style.pageHeight - (kotlin.math.ceil(advance).toInt() + gapAfter(at)).coerceAtMost(style.pageHeight / 4)
     }
 
-    fun rowHeight(height: Int, end: Int, picture: Boolean): Int {
-        val scaled = if (picture || end == map.display.length) height else (height * style.lineSpacing).roundToInt()
-        return scaled + gapAfter(end)
-    }
-
-    override fun chooseHeight(
-        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt
-    ) {
-        if (start >= end) return
-        val picture = if (text[start] == '\uFFFC' && (end == start + 1 || text[start + 1] == '\n')) {
-            (text as Spanned).getSpans(start, start + 1, PictureSpan::class.java).firstOrNull()
-        } else null
-        if (picture != null) {
-            // The newline after a picture can contribute font metrics of its own.
-            fm.ascent = -picture.height
-            fm.top = fm.ascent
-            fm.descent = 0
+    // Distribute subpixel advances instead of rounding away small changes to the slider.
+    fun rowHeight(end: Int, row: Int, picture: Int? = null, heading: Int? = null): Int {
+        val height = when {
+            picture != null -> picture
+            end == map.display.length -> heading ?: bodyHeight
+            heading != null -> (heading * style.lineSpacing).roundToInt()
+            else -> ((row + 1) * advance).roundToInt() - (row * advance).roundToInt()
         }
-        fm.descent = fm.ascent + rowHeight(fm.descent - fm.ascent, end, picture != null)
-        fm.bottom = fm.descent
+        return height + gapAfter(end)
+    }
+
+    fun span(paint: TextPaint, titles: List<IntRange>): android.text.style.LineHeightSpan {
+        // StaticLayout can feed the previous line's modified descent back into the next
+        // call within a run. Always start from the original font metrics instead.
+        val normal = paint.fontMetricsInt
+        val large = TextPaint(paint).apply {
+            RelativeSizeSpan(TITLE_SCALE).updateMeasureState(this)
+            StyleSpan(Typeface.BOLD).updateMeasureState(this)
+        }.fontMetricsInt
+        var row = 0
+        return android.text.style.LineHeightSpan { text, start, end, _, _, fm ->
+            if (start >= end) return@LineHeightSpan
+            val picture = if (text[start] == '\uFFFC' && (end == start + 1 || text[start + 1] == '\n')) {
+                (text as Spanned).getSpans(start, start + 1, PictureSpan::class.java).firstOrNull()?.height
+            } else null
+            val heading = if (titles.any { start in it }) large.descent - large.ascent else null
+            fm.ascent = when {
+                picture != null -> -picture
+                heading != null -> large.ascent
+                else -> normal.ascent
+            }
+            fm.top = fm.ascent
+            fm.descent = fm.ascent + rowHeight(end, row, picture, heading)
+            fm.bottom = fm.descent
+            if (picture == null && heading == null) row++
+        }
     }
 
     /** The gap is only needed if the following paragraph is on the same page. */
     fun bottom(layout: Layout, line: Int) = layout.getLineBottom(line) - gapAfter(layout.getLineEnd(line))
 }
+
+private const val TITLE_SCALE = 1.5f
 
 /**
  * Letters of `scale` of the size around them, so far over the line in parts of that size: signs of footnotes, powers, small capitals. They never reach
@@ -749,7 +767,7 @@ class ChapterPages private constructor(
             val titles = headings(content, map, toc)
             val headed = titles.any { shown.substring(0, it.first).isBlank() }
             for (range in titles) {
-                text.setSpan(RelativeSizeSpan(1.5f), range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                text.setSpan(RelativeSizeSpan(TITLE_SCALE), range.first, range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 text.setSpan(
                     android.text.style.StyleSpan(Typeface.BOLD), range.first, range.last + 1,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
@@ -794,7 +812,7 @@ class ChapterPages private constructor(
                     )
                 }
             }
-            if (text.isNotEmpty()) text.setSpan(spacing, 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (text.isNotEmpty()) text.setSpan(spacing.span(paint, titles), 0, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             val layout = StaticLayout.Builder
                 .obtain(text, 0, text.length, paint, style.pageWidth)
                 .setIncludePad(false)

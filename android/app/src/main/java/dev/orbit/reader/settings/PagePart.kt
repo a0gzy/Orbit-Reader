@@ -189,7 +189,7 @@ internal fun TextControls(settings: Settings, side: Dp) = Column(verticalArrange
     FontCards(settings, side)
     Slide(t("app.settings.lines"), decimalTold(settings.lineSpacing), settings.lineSpacing, LINES) { settings.lineSpacing = it }
     val space = settings.paragraphSpacing
-    Slide(t("app.settings.paragraphs"), if (space < 0.05f) t("app.settings.paragraphs.none") else decimalTold(space, 1), space, PARAGRAPHS) { settings.paragraphSpacing = it }
+    Slide(t("app.settings.paragraphs"), if (space == 0f) t("app.settings.paragraphs.none") else decimalTold(space), space, PARAGRAPHS) { settings.paragraphSpacing = it }
     Slide(t("app.settings.indent"), if (settings.indent < 0.1f) t("app.settings.indent.none") else decimalTold(settings.indent, 1), settings.indent, INDENTS) { settings.indent = it }
     Toggle(t("app.settings.justify"), settings.justify, hint = t("app.settings.justify.hint")) { settings.justify = it }
 }
@@ -233,8 +233,8 @@ internal fun MarginControls(settings: Settings, screen: DpSize, hold: (Margin?) 
 }
 
 private val SIZES = Steps(Settings.MIN_FONT, Settings.MAX_FONT, 1f, Settings.DEFAULT_FONT)
-private val LINES = Steps(1.1f, 2.2f, 0.05f, 1.45f)
-private val PARAGRAPHS = Steps(0f, 2.5f, 0.1f, 1f)
+internal val LINES = Steps(1f, 2.2f, 0.01f)
+internal val PARAGRAPHS = Steps(0f, 2.5f, 0.05f)
 private val INDENTS = Steps(0f, 3f, 0.1f)
 private val SIDES = Steps(0.3f, 2.5f, 0.05f, 1f)
 private val EDGES = Steps(0.6f, 2.5f, 0.05f, 1f)
